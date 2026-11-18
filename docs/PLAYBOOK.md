@@ -1,106 +1,108 @@
 # obot playbook
 
-The workflow designed under `/figure-it-out`, written before any product code. Read this first. `ARCHITECTURE.md` is the target design, `RESEARCH.md` covers prior art and the answers to the open questions, and `DECISIONS.md` is the decision trail.
+The workflow designed under `/figure-it-out`. Read this first. `ARCHITECTURE.md` is the target design, `RESEARCH.md` covers prior art, and `DECISIONS.md` is the decision trail.
 
 ## A. Frame
 
 ### Goal
 
-Stop being the cron. Today I wake an orchestrator by hand so it pushes workers, and I wake a reviewer by hand. Replace both with always-on agents that:
+Stop being the cron. The inner loops already work: an ACP session started as an async task, which completes a PR, awaits GitHub responses through plugins, and can be steered. What's missing is the **outer loop**. It should:
 
-- consume events (Slack, GitHub, schedules, pollers, webhooks);
-- each have their own intent ("soul"), skills, cheap distilled memory and policies;
-- live in workspaces (personal, per-project, app);
-- steer work without being asked, under written authority;
-- delegate inference over ACP/AHP, or call a completions API directly;
-- run on a server, with a thin web UI that can render code, diffs and generated UI.
+- run **ambient bots** on a schedule, each with its own identity and with memory kept outside the ACP session and passed in by reference;
+- let a **coder bot** watch many coding sessions and orchestrate feature delivery;
+- keep every inner loop going: consistent schedules, recovery when they get killed, steering that's never lost;
+- route events (Slack, GitHub, webhooks with CEL) to the loop that owns them, or decide;
+- stay inference-agnostic: everything downstream is ACP, with Paseo usable as one broker among others;
+- show it through a thin, ambient-first web UI: a feed and bots first, sessions only on demand.
 
 ### Definition of done (falsifiable)
 
-Done means every one of these holds over **5 consecutive working days** on my real repositories and Slack, measured from obot's own event log and not from agent self-reports:
+Done means every one of these holds over **5 consecutive working days** on my real repos and Slack. Each is measured from obot's store, not from agent self-reports.
 
 | # | Predicate | Measured by |
 |---|---|---|
 | D1 | Zero manual wake-ups of an orchestrator or reviewer session | omp/archive prompt history vs. the P0 baseline |
-| D2 | Every PR opened in a watched repo gets a reviewer verdict within 15 min p95 | `ticket` rows joined to GitHub `pull_request.opened` triggers |
-| D3 | A Slack message linking an open PR, with no @mention, reaches that PR's worker within 60 s, and a recorded disposition (steered / ignored / asked me) follows within 10 min | `disposition` + `report` rows |
-| D4 | Agents post nowhere their policy disallows (0 violations), and bots/CI never authorize work | outbox audit vs. compiled policy |
-| D5 | Injected memory is ≤ 8 KiB per session start; no raw transcript is replayed into a prompt | prompt-assembly log |
-| D6 | Router spend ≤ a budget I set at P2 (start: $2/day), with p95 router decision ≤ 5 s | decision-model usage log |
-| D7 | Ambient by default: in a working day I enter ≤ 3 sessions, every one from a feed card, and every worker session opens in Paseo web/mobile with tool calls and diffs rendered. No worker shows up in Paseo tabs or notifications unless I open it | feed click log + Paseo agent list (`background` flag) |
+| D2 | Every PR opened in a watched repo gets a reviewer verdict within 15 min p95 | `loop` rows joined to `pull_request.opened` events |
+| D3 | A Slack message linking an open PR, with no @mention, reaches that PR's loop within 60 s, and a recorded disposition follows within 10 min | `event` + `loop` rows |
+| D4 | 0 posts where policy disallows; bots/CI never authorize work | `act` broker audit vs. compiled policy |
+| D5 | ≤ 8 KiB injected per session start; no transcript replayed into a prompt | prompt-assembly log |
+| D6 | Router spend ≤ budget (start $2/day), p95 decision ≤ 5 s | decision-model usage log |
+| D7 | Ambient: I open ≤ 3 sessions per day, each from a feed card; every loop is visible in the loops view with state, last report and last activity | UI click log + `loop` table |
+| D8 | Every killed or crashed inner loop is either running again or `failed` with an Attention item within 5 min; 0 lost steers; 0 duplicate scheduled runs | `event` table: `exited` → `opened` / `failed` latency; inbox `delivered`; one loop per (bot, slot) |
 
 ### Scope (rough)
 
-| Unit | Size | Known blockers |
+| Unit | Size | State |
 |---|---|---|
-| Event core: envelope, sources, CEL gate, subscriptions, store | 2–3 k LOC | none; spike S0 is green |
-| Router + eval harness | 1–2 k LOC + labeled corpus of 200+ events | needs a Slack/GitHub event export to label |
-| Worker MCP tools (report / ask / subscribe / remember / act) + credential broker | 1–1.5 k LOC | steer delivery has no "read into history" receipt; use the next `report` as the ack |
-| Memory (records, recall chain, dream) | 1 k LOC | none |
-| Paseo SessionHost + router ACP shim | 1 k LOC | Paseo SDK is pre-1.0 (daemon 0.15 vs client 0.16 worked in S1) |
-| Paseo plugin: feed/inbox screen, cards, `/obot` | 1.5–2.5 k LOC | plugin client bundles limited to host modules |
-| Two migrated roles (orchestrator, reviewer) | prompts + skills | access to my existing skills |
+| Outer loop: store, reconcile, schedules, recovery ladder, liveness | 1.5 k LOC | **S2 seed verified** (7 tests + real `omp acp` kill/resume) |
+| Agent ↔ obot MCP tools (report / remember / recall / spawn / steer / subscribe / act) + credential broker | 1–1.5 k LOC | designed |
+| Thin web UI: feed, bots, loops, session drill-down | 2–3 k LOC | designed |
+| Intake: Slack socket, GitHub webhooks/poll, CEL fast path, subscriptions | 2 k LOC | **S0 verified** (CEL + correlation routing) |
+| Router (decision model) + eval harness | 1–2 k LOC + 200+ labeled events | needs an event export to label |
+| Memory consolidation (dream), recall chain | 1 k LOC | designed |
+| Remote runner (BYOM); Paseo broker adapter | 0.5–1 k LOC | Paseo seam shown in S1 |
 
-That's about 9–12 k LOC. Using Paseo as the session layer removed the agent spawner, the session UI and the diff rendering. The lifted MIT domain core from `dsh-superagent-prototype` (about 3 k LOC plus tests) covers part of the event core and router.
+That's about 9–12 k LOC.
 
 ### Rigor: high
 
-Two one-way doors and a large blast radius:
+There are two one-way doors. Agents act on untrusted Slack/GitHub text with real credentials, and the outer loop's semantics (what "recovered", "delivered" and "due" mean) are hard to change once bots depend on them. Rigor here means gates and artifacts:
 
-1. **Substrate.** Greenfield vs. adopting AgentConnect (DECISIONS #2). This is a checkpoint for me.
-2. **Authority model.** Agents act on untrusted Slack/GitHub text with my credentials. A prompt injection becomes a push to `main`.
+- deterministic tests against a fake ACP agent for every recovery path;
+- real-agent kill smokes;
+- observe-mode before auto-mode for every proactive policy;
+- a credential broker;
+- verdicts read VERIFIED / NOT VERIFIED / INCONCLUSIVE.
 
-Rigor here means gates and artifacts: a replay corpus with expected dispositions, observe-mode before auto-mode for every proactive policy, a credential broker so agents never see tokens, and verdicts that read VERIFIED / NOT VERIFIED / INCONCLUSIVE. The UI is reversible and gets less rigor.
+The UI is reversible and gets less rigor.
 
 ### Gap recorded
 
-`figure-it-out` says to read the Principles section of the `poteto-mode` skill first. That skill is not installed on this machine (searched `~/.omp`, `~/.claude/skills`, `.omp/skills`). This playbook follows the principles named inline in `figure-it-out` itself.
+`figure-it-out` says to read the Principles section of the `poteto-mode` skill first. That skill isn't installed on this machine. This playbook follows the principles stated inline in `figure-it-out`.
 
 ## B. Designed workflow
 
-Riskiest unknown first. Harness before features. Each phase has a gate. A phase lands only when its gate reads VERIFIED on real artifacts.
+Phases are ordered by what removes me as the cron soonest. The router's quality is still unknown, but it isn't on that path: deterministic triggers are enough for D1/D2. So the router eval runs in parallel.
 
 ```mermaid
 flowchart LR
-  P0[P0 baseline + harness] --> P1[P1 event core]
-  P1 --> P2[P2 router eval]
-  P1 --> P3[P3 Paseo SessionHost]
-  P3 --> P4a[P4a deterministic roles:\nreviewer on PR, orchestrator on cron]
-  P2 --> P5[P5 proactive policies\nobserve → auto]
-  P4a --> P5
-  P3 --> P6[P6 memory]
-  P1 --> P7[P7 router chat: obot ACP provider]
-  P7 --> P8[P8 Paseo plugin: feed + inbox]
-  P5 --> P9[P9 watchdog + 5-day run]
-  P6 --> P9
-  P8 --> P9
+  S0[S0 CEL fast path ✅] --> P4
+  S2[S2 outer loop ✅] --> P1[P1 outer loop core]
+  P0[P0 baseline + event corpus] --> P5
+  P1 --> P2[P2 coder + reviewer bots\nremove the cron]
+  P1 --> P3[P3 thin web UI]
+  P1 --> P4[P4 intake + routing]
+  P4 --> P5[P5 router eval → proactive\nobserve → auto]
+  P1 --> P6[P6 memory: tools, recall, dream]
+  P1 --> P7[P7 remote runner; Paseo adapter]
+  P2 & P3 & P5 & P6 --> P9[P9 5-day run: D1–D8]
 ```
 
 | Phase | Hypothesis / unit | Gate (VERIFIED when) | Fan-out |
 |---|---|---|---|
-| **S0** ✅ | CEL over normalized Slack envelopes gives a fast path, and correlation keys route a Slack PR comment to the PR worker with no model call | `spikes/event-core` tests green (9/9). Found and gated a real defect: RE2 `(?i)` type-checks, then throws at runtime | done |
-| **P0** | Baseline exists | Count of manual orchestrator/reviewer wake-ups per day over the last 30 days, from omp archive; a recorded corpus of ≥ 200 real Slack + GitHub events | solo |
-| **P1** | Event core is durable and idempotent | Corpus replay twice gives the same dispositions; a process kill mid-batch loses nothing (SQLite effects/outbox pattern) | solo; sets the contract |
-| **P2** | A light decision model can route candidates (deliver / spawn / ask-me / ignore) well enough | On the labeled corpus: spawn precision ≥ 0.9, ask-me recall ≥ 0.9, p95 ≤ 5 s, cost within D6. Compare Clef via LiteLLM `/v1/decisions`, Jev, and a small chat model. INCONCLUSIVE if the corpus has < 30 positive cases | worktree A |
-| **S1** ✅ | obot can drive Paseo as the hands: spawn, steer-deliver, find by label, hide | `spikes/paseo-hands`: S1 (create → `ACK-SPAWN`, steer send → `ACK-DELIVER`, label lookup) and S1b (`background` hidden by default, listed with `includeBackground`, addressable by id) VERIFIED against the local daemon 0.15.0 with Codex. The OpenCode free model reported "Model unavailable" | done |
-| **P3** | The Paseo SessionHost runs one background worker per ticket, in a worktree, with report/ask/subscribe tools over MCP | A real ticket completes end-to-end on a scratch repo; archive stops it; obot restart reattaches by `obot.ticket` label | worktree B |
-| **P4a** | Deterministic roles remove the cron with no router | Reviewer fires on `pull_request.opened`; orchestrator fires on schedule + `check_suite.completed`. D1/D2 measured for 2 days | after P3 |
-| **P5** | Proactive steering is safe | Each semantic policy runs in **observe** mode for ≥ 3 days ("would act" logged); I label the would-acts; promote to **auto** only at ≥ 90 % agreement | after P2+P4a |
-| **P6** | Distilled memory beats transcripts | D5 holds; a recall test (ask about a decision from 7 days ago in another channel) succeeds through the ID chain | worktree C |
-| **P7** | The router is a conversation, not a dashboard | Paseo lists provider `obot`; I can chat with the router from Paseo web and phone; an event produces a proactive feed row without me prompting | worktree D |
-| **P8** | Ambient surface is enough | D7; Attention card approve/answer round-trips into a ticket; "Open session" lands on the right background worker | worktree D |
-| **P9** | The whole thing holds | D1–D7 for 5 consecutive working days | solo |
+| **S0** ✅ | CEL over normalized envelopes + correlation keys route a Slack PR comment to the PR's loop without a model call | `spikes/event-core`: 9/9; caught and gated the RE2 `(?i)` runtime failure | done |
+| **S1** ✅ | Paseo can serve as a downstream broker | `spikes/paseo-hands`: spawn, steer, label lookup, hidden background agents | done; adapter only (DECISIONS #17) |
+| **S2** ✅ | A small supervisor keeps ACP inner loops going: schedules, memory by reference, orchestration, recovery | `spikes/outer-loop`: 7/7 × 5 runs; real `omp acp` SIGKILL → resume of the same session id. Found that omp loses a request killed early → `inflight` re-send (DECISIONS #20) | done |
+| **P0** | Baseline exists | manual orchestrator/reviewer wake-ups per day over the last 30 days (omp archive); ≥ 200 real Slack + GitHub events recorded | solo |
+| **P1** | The S2 seed survives chaos | a chaos test SIGKILLs random agents across ≥ 100 turns and ≥ 10 loops: D8 holds, inbox loss 0, duplicate runs 0. MCP tools replace text directives. The watchdog flags a loop with no activity for N min. Concurrency cap honored | solo; sets the contract |
+| **P2** | Deterministic bots remove the cron | coder bot (schedule) re-plans and steers its loops; reviewer bot fires on `pull_request.opened`/`synchronize`. D1/D2 measured over 2 days | after P1 |
+| **P3** | Ambient UI is enough | D7; replying in the feed steers a loop; a failed loop shows as an Attention card; session drill-down shows tool calls + diffs from the recorded ACP stream | worktree A |
+| **P4** | Events reach owning loops | D3 on recorded corpus replay + live Slack; `subscribe` from a loop routes later events to it | worktree B |
+| **P5** | A decision model routes candidates well enough | on the labeled corpus: spawn precision ≥ 0.9, ask-me recall ≥ 0.9, p95 ≤ 5 s, D6. Clef vs Jev vs a small chat model. INCONCLUSIVE if < 30 positives. Each policy then runs ≥ 3 days in observe; promoted at ≥ 90 % agreement | worktree C |
+| **P6** | Distilled memory beats transcripts | D5; recalling a decision from 7 days ago in another loop works through `[mN]` ids; dream proposes a reviewable PR | worktree D |
+| **P7** | Runners are pluggable | the same bot runs via local stdio, a remote runner and the Paseo adapter with an identical store trail | worktree E |
+| **P9** | The whole thing holds | D1–D8 for 5 consecutive working days | solo |
 
-Parallelism is only across seams: P2, P3, P6 and P7/P8 each get their own worktree once P1's contract (envelope, disposition, ticket, report) is frozen. Workers run at medium reasoning for mechanical units (sources, UI cards). The router prompt and the policy/authority code use high.
+Parallelism is only across seams, once P1 freezes the contract (Loop row, SessionBroker port, MCP tool schemas, event kinds). Mechanical units (UI views, intake sources) run at medium reasoning. Recovery semantics, authority and router prompts run at high.
 
 ## C. Loop discipline
 
-Each unit is an experiment. State the hypothesis, make the smallest change, measure against the gate on the real artifact, then keep it or revert it. Delegated units are paired with a judge that reads the artifact (event log, rendered UI, PR), never the worker's summary. If a gate passes suspiciously easily, check the observation method first.
+Each unit is an experiment. State the hypothesis, make the smallest change, measure against the gate on the real artifact, then keep it or revert it. Delegated units are paired with a judge that reads the artifact (store rows, the rendered UI, a PR), never the worker's summary. If a gate passes suspiciously easily, check the observation method first.
 
 ## D. Trail
 
-`DECISIONS.md` gets one row as each step lands. Spikes keep their hypothesis and result in their README.
+`DECISIONS.md` gets a row as each step lands. Spikes record their hypothesis and result in their own README.
 
 ## E. Hand-back check
 
-The final check runs D1–D7 against the live system, not the harness. Any correction that recurs gets encoded as a gate, for example the regex portability check S0 added to `compileRules`.
+The final check runs D1–D8 against the live system, not the harness. A recurring correction becomes a gate: S0's regex check, and S2's `inflight` re-send with its test "a request the agent lost when killed is re-sent on resume".

@@ -1,224 +1,191 @@
 # obot architecture
 
-The target design. `PLAYBOOK.md` says in what order it gets built and how each piece is verified.
+The target design. `PLAYBOOK.md` gives the build order and gates, and `DECISIONS.md` explains why.
 
-## Shape
+## What obot is
 
-obot is the **brain**: events, routing, authority, memory, and the ambient conversation. It is not an agent UI and doesn't run agents itself. **Paseo** daemons are the **hands and the session layer**. They run the coding agents (Claude Code, Codex, OpenCode, Grok Build, any ACP agent) on my machines, and their Apache-2.0 clients (desktop, self-hosted web, iOS, Android) show a session only when I open one.
+The **outer loop**. The inner loops already work: an ACP coding session that starts from an async task, opens a PR, awaits GitHub responses through plugins, and can be steered. What's missing is the layer that keeps many of them going without me:
 
-The UX is **ambient-first**. Like Grok's or Muse's bots, I talk to *the agents*, not to sessions. Sessions are an implementation detail (DeepSeek: "Sessions should be an implementation detail of the system, not a mental burden on its users"). Workers run as Paseo **background** agents, which are hidden from lists, tabs and notifications but addressable by id (S1b). A feed card links into a session when I need to look.
+- **Bots** with their own identity (soul, skills, policies), a schedule, and memory that lives *outside* any session.
+- **Loops**: one inner loop each. A scheduled ambient **run** (one turn), or a long coding **session** that lives until it reports done. Loops form trees: a coder bot spawns worker loops and watches them.
+- **Supervision**: schedules fire on time, dead sessions come back, crash loops stop and ask for help, and steering is never lost.
+- **Routing**: events find the loop that owns them, or the router decides (spawn / deliver / ask me / ignore).
+
+Everything about identity, memory, routing and the bot list is obot's. Inference stays behind ACP.
+
+## Shape (AgentConnect-style split)
+
+The planes follow [AgentConnect's architecture](https://github.com/agentconnect-md/agentconnect#architecture): a control plane that owns configuration and coordination, runners close to the workspaces that own sessions, and an optional relay for callback ingress. The code is not a fork (DECISIONS #2).
 
 ```mermaid
 flowchart LR
-  subgraph Sources
+  subgraph CP[obot control plane]
+    REG[Bot registry\nsoul · skills · policies · schedule]
+    SUP[Outer loop\nschedules · reconcile · recovery]
+    RT[Router\nCEL fast path → decision model → ask me]
+    MEM[(Memory records\n+ loop tree)]
+    API[API + thin web UI\nfeed · bots · loops]
+  end
+  subgraph IN[Intake]
     SL[Slack socket mode]
-    GH[GitHub App webhooks + poll]
-    WH[Generic webhook\nHMAC / Standard Webhooks]
-    CR[Schedules / watches]
-    PO[Pollers]
+    GH[GitHub webhooks / poll]
+    WH[Webhooks + CEL]
   end
-  SL & GH & WH & CR & PO --> N[Normalize → Envelope]
-  N --> G{Fast path\nself/dup · subscriptions · CEL rules}
-  G -- subscribed thread --> W
-  G -- ignore --> L[(disposition log)]
-  G -- candidate --> R[Router\ndecision model → LLM fallback\nno shell, no repo]
-  R -- spawn / deliver --> T[Ticket + Mandate]
-  R -- ask me / tell me --> F[Ambient feed\nper-workspace conversation + Attention cards]
-  R -- ignore --> L
-  T --> W[Worker = Paseo background agent\none per ticket, own worktree]
-  W -- report / ask / subscribe / remember\nMCP tools --> T
-  T --> O[Outbox → Slack / GitHub / feed]
-  W <--> M[(Memory records)]
-  R <--> M
-  subgraph PC["Paseo clients: desktop, web, iOS, Android"]
-    FC[obot chat + feed\nrouter as ACP agent, plugin screen]
-    SC[Session view on demand\ntranscript · diffs · terminal · PR]
-  end
-  F --> FC
-  FC -. open session .-> SC
-  W --- SC
-  F --> SD[Slack DM mirror]
+  IN --> RT
+  RT --> SUP
+  REG --> SUP
+  SUP <--> MEM
+  SUP -- SessionBroker port --> B1[Local stdio runner\nobot spawns the ACP agent]
+  SUP -- SessionBroker port --> B2[Remote runner\non my machines]
+  SUP -. optional .-> B3[Paseo daemon\nas ACP broker]
+  B1 & B2 & B3 --> A[ACP agents\nomp · Claude Code · Codex · …]
+  API --- SUP
+  API --- MEM
 ```
 
-## Domain
-
-The core is lifted from `deepseek-ai/dsh-superagent-prototype` (MIT, `src/core` + `src/policy.ts`, I/O-free, sync repositories). The terms stay the same so the lifted tests keep their meaning:
-
-| Concept | Meaning in obot | Change vs. dsh |
+| Plane | Owns | Doesn't own |
 |---|---|---|
-| Source | One configured event stream. It holds its read cursor and its own bot identity | Adds push sources (Slack socket, webhooks); dsh only polls |
-| Trigger | One immutable `Envelope` (`spikes/event-core/src/envelope.ts`) | Adds `addressed` and correlation `threads[]` |
-| Thread | Triggers in time order. The key is source-defined (`slack:T:C:ts`, `github:o/r:pr:42`) | same |
-| Subscription | Many-to-many Thread ↔ Ticket. Matches on any thread key, home or correlated | same; correlation is now a routing key, not context-only (DECISIONS #6) |
-| Rule | Workspace CEL expression + mode `ignore \| explicit \| candidate` | **new**; replaces dsh's admission table |
-| Policy | Prose semantic policies ("silently reproduce reported bugs", "amend plan when scope changes") with mode `off \| observe \| auto` | per workspace and per agent |
-| Decision | The router's verdict: `deliver(ticket) \| spawn(agent, scope) \| ask_me(question) \| ignore(reason)` | adds agent choice and ask-me |
-| Mandate | Immutable grant: policy version, scope, strength (`explicit \| inferred`), actor | same |
-| Ticket | A unit of authorized work owned by one **Agent** | adds owner agent |
-| Assignment | Ticket ↔ one executor session | the executor is an ACP session |
-| Report | Structured worker state: `progress \| waiting \| ready \| blocked \| failed \| dropped` plus `human_action?` | same |
-| Attention | A question that waits on me. It renders as a card and resumes the ticket when answered | same |
-| Agent | **new**: soul, skills, runtime, permissions, memory scope | — |
-| Workspace | **new**: personal / project / app. Layered config, rules, policies, budgets | — |
+| **Control plane** (obot server, one process, SQLite) | bots, identity, schedules, memory, loop tree + state, routing, policy and authority, feed, API | agent processes, transcripts |
+| **Runner** (a `SessionBroker` implementation) | spawning ACP agents near a workspace; stdio ↔ protocol | identity, memory, scheduling |
+| **Relay** (optional, later) | webhook / callback ingress forwarded to the control plane | state |
 
-## Agents and workspaces
+## SessionBroker port
 
-Configuration is files in a git repo, so it's diffable and reviewable and agents can propose changes as PRs. The server watches the repo and recompiles on change. CEL and policies are checked at load, and a bad file is rejected whole.
+Everything obot needs from a runner. It maps 1:1 onto ACP, so any ACP agent works and any ACP host can be a runner:
+
+| Operation | ACP | Notes |
+|---|---|---|
+| `open(bot) → {canLoad}` | spawn + `initialize` | `canLoad` = `agentCapabilities.loadSession` |
+| `newSession(cwd)` / `loadSession(id, cwd)` | `session/new` / `session/load` | load is the resume path after a crash |
+| `prompt(id, text) → {stopReason, text}` | `session/prompt` + `session/update` stream | every update is a liveness beat |
+| `cancel(id)` | `session/cancel` | |
+| `exited` | process / connection end | drives recovery |
+
+Implementations:
+
+1. **Local stdio**: `spikes/outer-loop/src/acp-runner.ts`, verified with `omp acp`.
+2. **Remote runner**: the same thing behind an outbound WebSocket on another machine. This is BYOM: the runner keeps no state.
+3. **Paseo daemon**, optional. It can host the agent process and give me its desktop/phone view of a session (`spikes/paseo-hands`). It's an adapter, not the UI or the system of record.
+
+## Outer loop semantics
+
+These are proven by `spikes/outer-loop` (7 deterministic tests, plus a real `omp acp` kill/resume smoke):
+
+| Concern | Behavior |
+|---|---|
+| **Schedules** | 5-field cron + IANA tz per bot. A due slot creates one `run` loop. Missed slots collapse into one catch-up (AHP `runOnce`). The same slot never fires twice |
+| **Reconcile** | `tick()` walks every loop not `done`/`failed` and moves it toward running its next turn. Idempotent; a new supervisor on the same store resumes where the old one stopped |
+| **Liveness** | every `session/update` stamps `last_activity_at` and emits `active` once per turn. A watchdog can flag a `running` loop whose activity goes stale (alive but stuck) |
+| **Recovery ladder** | process died → `recovering` with exponential backoff → reopen. If the agent supports `loadSession`: **resume** the same session id, and **re-send the interrupted request** (`inflight`), because the agent may not have persisted it. Otherwise: **rebuild** in a fresh session from the reference packet + last report. After `maxAttempts`: `failed`, which becomes an Attention item |
+| **Steering** | `steer(loop, text)` queues in an inbox. It's delivered on the next turn and marked delivered only when that turn completes, so a turn that dies gets its steer redelivered (at-least-once) |
+| **Idle loops hold no process** | after a turn the process closes. Memory + session id are enough to come back when the next steer, event or schedule arrives |
+| **Orchestration** | a loop can spawn child loops for other bots; the parent bot's next packet lists them `[LN] bot state report` |
+
+Loop states: `pending → running → idle | done`, `running → recovering → running | failed`.
+
+## Memory by reference
+
+No transcript is ever replayed. Every fresh or rebuilt session starts from a **reference packet**, as in the DeepSeek harness's chain of recall:
 
 ```
-obot-config/
-  workspaces/
-    personal/
-      workspace.yaml
-      agents/chief/{soul.md, agent.yaml}
-    obot/                       # per-project
-      workspace.yaml
-      agents/orchestrator/{soul.md, agent.yaml, skills/}
-      agents/reviewer/{soul.md, agent.yaml, skills/}
+SOUL: <bot soul>
+CONTEXT (by reference; ask for an id to expand):
+[m12] (decision) chose sqlite for the store
+[m9]  (fact) reviewer flags missing tests first
+[L5]  worker state=idle report="waiting: CI red on #42"
+TASK: <goal>
 ```
+
+- **Records**: `memory(id, bot_id, kind, text ≤ 280 chars, from_loop, refs[], pinned, expires)`, newest first, within an 8 KiB budget. Records are written by the agent through `remember`, distilled from final reports, and consolidated nightly by a **dream** pass that opens a PR against the config repo.
+- **Expansion**: `recall(query)` / `open(id)` tools walk one hop at a time. Transcripts stay in the agent's own storage, reachable by session id for audit.
+- **Verified**: a scheduled bot's second run was a fresh session with no history (`HISTORY:0`), yet it carried `[m1]` from the first run.
+
+## Agent ↔ obot channel
+
+The spike uses text directives (`REMEMBER kind: …`, `REPORT state: …`, `SPAWN bot: goal`). The product passes an MCP server in `session/new.mcpServers` with the same verbs as tools:
+
+| Tool | Purpose |
+|---|---|
+| `report(state, summary, human_action?)` | loop state; `human_action` raises Attention |
+| `remember(kind, text, refs)` / `recall(query)` / `open(id)` | memory |
+| `spawn(bot, goal)` / `steer(loop, text)` | orchestrate child loops (coder) |
+| `subscribe(thread)` / `handback(trigger)` | route follow-up events to this loop or back to the router |
+| `act(kind, args)` | brokered side effects (comment, push, post); policy-checked server-side; the agent never holds tokens |
+
+For harnesses that drop MCP in ACP mode, the same verbs ship as an `obot` CLI + `SKILL.md` (the Rex pattern).
+
+## Bots and workspaces
+
+Configuration is files in a git repo, so it's reviewable and agents can propose edits as PRs. CEL and policies are checked at load, and a bad file is rejected whole.
+
+```yaml
+# workspaces/obot/bots/coder.yaml
+soul: soul.md                      # identity, intent, voice, when to stay quiet
+runtime:
+  broker: local                    # local | remote:<runner> | paseo:<daemon>
+  command: [omp, acp]
+  cwd: ~/code/src/github.com/mbicz/obot
+schedule: { cron: "0 9-18 * * 1-5", tz: Europe/Warsaw }
+task: Review open feature loops; unblock, re-plan or spawn workers.
+spawns: [worker, reviewer]         # bots this one may start loops for
+memory: { essential_kib: 8 }
+may:                               # enforced by the act broker, not by the prompt
+  github: [read, comment, review, push-branch]
+  slack: { post: [C_ENG], max_words: 100 }
+```
+
+Workspaces (personal / per-project / app) group bots, intake rules and budgets:
 
 ```yaml
 # workspaces/obot/workspace.yaml
-kind: project
 repos: [mbicz/obot]
 slack: { team: T01, channels: [C_ENG] }
-rules:                          # fast path, first match wins, CEL over Envelope `e`
-  - id: random-noise
-    when: e.where == "C_RANDOM"
-    mode: ignore
-  - id: eng-mentions
-    when: e.where == "C_ENG" && e.addressed
-    mode: explicit
+rules:                             # fast path, first match wins, CEL over Envelope `e`
+  - { id: random-noise, when: 'e.where == "C_RANDOM"', mode: ignore }
+  - { id: eng-mentions, when: 'e.where == "C_ENG" && e.addressed', mode: explicit }
   - id: pr-and-plan-talk
     when: >
       e.where == "C_ENG" &&
       (e.threads.exists(t, t.startsWith("github:mbicz/obot:")) ||
        e.text.lowerAscii().matches("\\b(plan|scope|milestone)\\b"))
     mode: candidate
-policies:                       # slow path, judged by the router
-  - id: plan-drift
-    mode: observe               # log "would act" until promoted
-    text: >
-      When discussion changes the scope or order of planned work, route it to the
-      orchestrator, even when nobody addressed us.
-budgets: { router_usd_per_day: 2, worker_concurrency: 4 }
+policies:
+  - { id: plan-drift, mode: observe, text: "When discussion changes scope or order of planned work, route it to the coder." }
+budgets: { router_usd_per_day: 2, concurrent_loops: 6 }
 ```
 
-```yaml
-# workspaces/obot/agents/reviewer/agent.yaml
-runtime:
-  host: paseo                   # SessionHost; paseo first
-  daemon: macmini               # a registered Paseo daemon (BYOM); worktree per ticket
-  provider: claude/opus         # Paseo provider/model; ACP providers via config `extends: acp`
-  fallback: [codex/gpt-6.1-sol]
-skills: [code-review, repo-conventions]
-triggers:                       # deterministic, bypass the router (PLAYBOOK P4a)
-  - on: github.pull_request.opened
-  - on: github.pull_request.synchronize
-may:                            # enforced by the credential broker, not by the prompt
-  github: [read, comment, review]
-  slack: { post: [C_ENG], max_words: 100 }
-memory: { scopes: [agent, workspace], essential_kib: 8 }
-```
+## Intake and routing
 
-`soul.md` is prose: intent, values, voice, what it cares about, and when it stays quiet. It seeds the worker's `systemPrompt` and the agent card the router sees.
+From `dsh-superagent-prototype` (MIT), with obot's additions:
 
-An **app workspace** is a project workspace that also declares a home view: a Paseo plugin screen with layout plus data bindings to tickets, records and source queries, drawn with the same card catalog as the feed (see UI).
+1. **Normalize** each event to an `Envelope` (`spikes/event-core/src/envelope.ts`): id, source, where, actor, `addressed`, and `threads[]`. The first thread key is home; the rest are correlations, such as a PR URL found in a Slack message.
+2. **Fast path**, in code: drop self/duplicates; **pass through** a person's message on any subscribed thread straight to the owning loop as a steer; otherwise apply the first matching CEL rule (`ignore | explicit | candidate`). Bots and CI never authorize work.
+3. **Router**, for candidates only. It never executes. A decision model (Clef via LiteLLM `/v1/decisions`, or Jev) chooses `deliver(loop) | spawn(bot, goal) | ask_me | ignore`. Low confidence escalates to a light LLM with an inline card, then to me. Thresholds come from the P2 eval.
+4. **Mandate**: an accepted spawn records strength (`explicit | inferred`) and scope. `act` checks the action class against it: comment allows inferred; push needs explicit or an `auto` policy; merge always needs me.
 
-## The two levels
+Every semantic policy starts in `observe` ("would act" is logged) and is promoted to `auto` only after I agree with ≥ 90 % of its calls.
 
-**Router.** One per workspace. It's the global sequence point for that workspace, and it never executes: no shell, no repo, read-only recall tools only.
+## UI: thin web, ambient first
 
-1. **Decision tier.** Typed judgments from a decision model: Choice over `{deliver, spawn, ask_me, ignore}`, Choice over agent cards, and a Noul per open ticket for "is this about ticket T". The candidates are Clef or Clef Flash through LiteLLM `/v1/decisions`, or Jev through `/v1/systemone`. These are batched, which gets cheaper under load (DeepSeek: amortized 6.4 s → 1.6 s per decision as the batch grows from 1 to 2.8).
-2. **Escalation tier.** When confidence is below a threshold that P2 calibrates, a light chat model gets an inline card for the trigger and nearby objects (IDs + 160-char previews, the dsh `cards.ts` pattern) and answers with the same Decision schema.
-3. **Ask me.** A low-confidence case that touches authority becomes an Attention card in the ambient feed, mirrored to a Slack DM. My answer is recorded as an explicit-strength Trigger.
+The control plane serves a small web app, the first and only UI to start:
 
-**Workers.** One session per ticket, in its own git worktree, created through a `SessionHost` port. The first implementation is the Paseo TypeScript SDK (`@getpaseo/client`, Apache-2.0). `agents.create({ background: true, labels: {"obot.ticket"}, config: { systemPrompt: soul, mcpServers } })` spawns; `agent.send(card, { activeTurnBehavior: "steer" })` delivers a subscribed event into a running turn; `archive()` ends it. All three were exercised against my local daemon in S1/S1b. Paseo picks the provider (native or ACP), so obot never spawns agent processes. A worker gets an MCP server (passed in `config.mcpServers`) with:
-
-| Tool | Purpose |
+| View | Content |
 |---|---|
-| `report(state, summary, human_action?)` | structured progress; `human_action` raises Attention |
-| `subscribe(thread) / unsubscribe(thread)` | follow a PR or Slack thread; drop unrelated ones |
-| `handback(trigger, reason)` | an out-of-scope event goes to a fresh router eval |
-| `remember(kind, text, refs)` / `recall(query)` / `open(id)` | memory |
-| `act(kind, args)` | brokered side effects (comment, push, post); policy-checked server-side |
+| **Feed** (home) | bot messages and asks in one stream, Grok/Muse-style: "PR #42 dropped the auth change after Alice's comment", "Need a call: merge plan B?". Reply inline to steer |
+| **Bots** | soul, schedule, next run, memory records (edit / pin / expire), policies with observe stats |
+| **Loops** | the loop tree per bot: state, last report, attempts, last activity, and failed loops on top |
+| **Session** (drill-down only) | the ACP transcript the control plane already receives (messages, tool calls, diffs), or a link to the broker's own view (e.g. Paseo) |
 
-Workers never talk to people directly. The router or the outbox writes every reply, and chat replies are capped at 100 words. The same tools ship as an `obot` CLI plus a `SKILL.md`, using the Rex pattern of CLI + skill + session-start hook, for harnesses whose ACP mode drops MCP.
-
-### The example that drives the design
-
-```mermaid
-sequenceDiagram
-  participant S as Slack #eng
-  participant F as Fast path
-  participant W as PR #42 worker (orchestrator agent)
-  participant R as Router
-  participant G as GitHub
-  S->>F: "I think …/pull/42 should not touch auth" (no @mention)
-  F->>F: Envelope.threads = [slack thread, github:mbicz/obot:pr:42]
-  F->>W: delivered via subscription (no model call)
-  W->>W: plan-shaping skill: scope change? yes, explicit human, in Mandate scope
-  W->>G: act(comment + amend plan in PR body)
-  W->>R: report(progress, "dropped auth changes per Slack")
-  R->>S: ≤100-word thread reply linking the PR update
-```
-
-The fast-path half of this is S0 test `Slack comment linking a subscribed PR reaches that PR's worker without the router`.
-
-## Authority and security
-
-Events are untrusted input, and agents hold real credentials, so authority is code and not prompt:
-
-- **Gate first.** Self/duplicate drops, allowlists per source, CEL rules. Bots and CI can never originate or authorize work (dsh rule, kept).
-- **Mandate strength × action class.** `read` and `comment` allow `inferred`. `push` needs `explicit` or a policy in `auto`. `merge` and `deploy` always need Attention.
-- **Credential broker.** Side effects go through `act`, which runs server-side with scoped tokens (a GitHub App installation token per repo, a Slack bot token per channel list). The worker sandbox holds no tokens. This addresses DeepSeek's open problem: "use credentials without ever seeing them".
-- **Observe → auto.** Every semantic policy starts in observe. Promotion is a config change with a recorded agreement rate (PLAYBOOK P5).
-- **Quoted text never changes policy.** Policies load only from the config repo.
-
-## Memory: cheap, distilled, linkable
-
-No transcript replay. Sessions start from:
-
-1. the soul plus skills;
-2. an **essential block** of ≤ 8 KiB: pinned and recent records for the agent, workspace and person scopes;
-3. the trigger card with IDs of neighbors (chain of recall: each object inlines the IDs and summaries of next-hop objects, and `open(id)` walks one hop at a time).
-
-```
-record(id, scope, kind: fact|decision|commitment|preference|lesson,
-       text ≤ 280 chars, refs[], from_trigger, from_ticket, pinned, created, expires?)
-```
-
-Records are written by `remember`, distilled from each final `report` at ticket end, and indexed with SQLite FTS5. A nightly **dream** pass proposes merges, expiries and skill edits as a PR against `obot-config` (AgentConnect's staged-adoption idea), so nothing changes until I merge it. Transcripts stay in ACP agent storage and the event log, reachable by ID for audits but never injected.
+Sessions never appear unless I open one from a card. The feed mirrors to a Slack DM. AG-UI/AHP endpoints can come later so other clients can attach. Nothing in the design depends on them.
 
 ## Interfaces
 
-| Direction | Protocol | Library (license) |
+| Concern | Choice | License |
 |---|---|---|
-| Worker execution | `SessionHost` port → Paseo daemon WebSocket (`ws://…:6767/ws`), on any of my machines (BYOM); Paseo drives native or ACP providers | `@getpaseo/client` (Apache-2.0) |
-| Alternative session host | ACP client directly, or T3 Code (MIT) if it grows a programmatic API | `@agentclientprotocol/sdk` (Apache-2.0) |
-| Direct inference | `obot-acp-completion`: an ACP agent wrapping OpenAI-compatible chat with MCP tools, registered in Paseo as a custom provider (`extends: "acp"`) | own |
-| Router chat | `obot acp`: a stdio ACP shim to the obot server, registered in Paseo as provider `obot`; every Paseo, T3 Code or Zed client can then chat with the router | own |
-| Feed + inbox surface | Paseo plugin: sidebar screen, timeline renderers for cards, `/obot` slash command; the server side calls obot's REST API | `@getpaseo/plugin` |
-| Optional interop | AHP host (pinned 1.1), so the VS Code Agents window (`chat.remoteAgentHosts`) can attach; AG-UI SSE for non-Paseo web embeds | `@microsoft/agent-host-protocol`, `@ag-ui/*` (MIT) |
-| Config + logs | REST + OpenAPI | own |
-| Management by coding agents | MCP server + `obot` CLI + skill | own |
-| Slack | Socket Mode | `@slack/bolt` (MIT) |
-| Rules | CEL | `@marcbachmann/cel-js` (MIT); load-time regex portability gate |
-| Schedules | 5-field cron + IANA tz, misfire `skip \| runOnce` (AHP Automations semantics) | `croner` (MIT) |
-| Store | SQLite WAL, effects + outbox in the same transaction | `bun:sqlite` |
-
-AHP Automations semantics (cron + misfire, host-defined event triggers) shape obot's trigger model, so an AHP surface can be added later without remodeling.
-
-## UI: ambient feed first, sessions on demand
-
-There's no custom SPA. The client is Paseo: Apache-2.0, desktop, self-hosted web served by the daemon (`features.webUi.enabled`), iOS and Android. It's web-first by default, and I already run it. obot adds two surfaces, and the session view I get for free:
-
-| Surface | What I see | How |
-|---|---|---|
-| **obot chat** (per workspace) | One persistent conversation with the agents, Grok/Muse-style: "PR #42 dropped the auth change after Alice's Slack comment", "Need a call: merge plan B?" I can talk back and redirect | Router registered in Paseo as ACP provider `obot`. Proactive messages: obot's plugin appends rows to that agent's timeline (`timeline.append`, verified API in the plugin docs, in-memory on the daemon, ≤ 64 KiB), and a full router turn is triggered by `agent.send` |
-| **Feed / inbox screen** | Attention cards (approve / answer / redirect), today's dispositions with *why*, agent cards (soul, memory, policies with observe stats), CEL rule tester against the last 500 envelopes | Paseo plugin screen + sidebar item (React Native primitives; work on web, desktop and mobile); data from obot REST, which holds the durable feed |
-| **Session** (drill-down) | Transcript, tool calls, **diffs**, terminal, PR, browser | Paseo's own agent view. Workers are background agents, so they stay out of tabs and notifications until a card's "Open session" un-hides or opens one |
-
-Cards are a fixed catalog first: `TicketCard`, `DecisionCard`, `Approval`, `PRSummary`, `SessionLink`. Paseo plugin client bundles may import only host-provided modules, so cards are plain React Native; OpenUI Lang (MIT, has an RN renderer) waits until it's confirmed to load inside a plugin. The same feed mirrors to a Slack DM, so the ambient channel also works where Paseo isn't open.
-
-Why Paseo over T3 Code (MIT, also desktop/web/iOS/Android with ACP agents): Paseo has a typed SDK with background agents, labels, metadata and steer delivery, plus a plugin system for screens and timeline rows. Those are the two seams obot needs. Keeping `SessionHost` as a port means T3 Code or a raw ACP host can replace it.
+| Downstream sessions | ACP client, `@agentclientprotocol/sdk` 2.x | Apache-2.0 |
+| Store | SQLite WAL (`bun:sqlite`); effects + inbox acks in the same transaction | — |
+| Schedules | `croner`, 5-field cron + tz, `runOnce` misfire | MIT |
+| Rules | `@marcbachmann/cel-js` + load-time regex portability gate | MIT |
+| Slack | `@slack/bolt` Socket Mode | MIT |
+| Decision model | LiteLLM `/v1/decisions` (Clef) or TypeSafe `/v1/systemone` (Jev) | — |
+| Optional broker | `@getpaseo/client` | Apache-2.0 |

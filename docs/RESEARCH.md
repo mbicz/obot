@@ -90,7 +90,7 @@ Licenses are from the GitHub API, 2026-11-17.
 
 | Client | License | Platforms | Seam for obot |
 |---|---|---|---|
-| **Paseo** (getpaseo/paseo) | Apache-2.0 (LICENSE; the API reports NOASSERTION because of a third-party preamble) | desktop, self-hosted web from the daemon, iOS, Android, CLI | TS SDK (`@getpaseo/client`): spawn, steer, labels, `background`, `mcpServers`; plugins: screens, sidebar, timeline rows, slash commands; custom ACP providers. **Chosen** (DECISIONS #14) |
+| **Paseo** (getpaseo/paseo) | Apache-2.0 (LICENSE; the API reports NOASSERTION because of a third-party preamble) | desktop, self-hosted web from the daemon, iOS, Android, CLI | TS SDK (`@getpaseo/client`): spawn, steer, labels, `background`, `mcpServers`; plugins; custom ACP providers. Used only as an **optional downstream broker** (DECISIONS #17); its API surface is broad, so obot doesn't build on it |
 | T3 Code (pingdotgg/t3code) | MIT | desktop, web, iOS, Android | Runs ACP agents. No programmatic/plugin seam verified |
 | Orca (stablyai/orca) | MIT per API (its ACP listing says AGPL-3.0) | desktop, iOS, Android | ACP sessions, DAG orchestration |
 | Superset, OpenChamber, Happy | MIT | desktop/web/mobile variants | session remotes; no ambient layer |

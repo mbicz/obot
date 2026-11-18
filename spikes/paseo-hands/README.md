@@ -1,6 +1,6 @@
-# S1: Paseo as obot's hands and session layer
+# S1: Paseo as an optional downstream broker
 
-**Hypothesis.** obot can drive a Paseo daemon so that workers exist, receive events, and stay out of sight until opened. That's the ambient UX.
+**Hypothesis.** A Paseo daemon can implement obot's `SessionBroker` port: spawn a worker, deliver steering into it, find it by label, and keep it out of sight. If so, Paseo can host agent processes and offer its own session view without obot depending on Paseo for identity, memory or UI (DECISIONS #17).
 
 **Result: VERIFIED** against the local daemon (0.15.0, `@getpaseo/client` 0.16.1, provider `codex/gpt-6.1-sol`).
 
