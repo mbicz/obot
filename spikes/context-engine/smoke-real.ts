@@ -21,7 +21,7 @@ const engine = new TaskEngine({
     id: "coder",
     instructions: { text: "You are planning a change; do not edit files or run commands in this task.", version: 1 },
     recipe: recipe("coder", TASK),
-    session: { keepWarmSeconds: 0, rollover: { atContextFraction: 0.99, onAgentCompaction: "rollover" }, continuity: "resume" },
+    session: { keepWarmSeconds: 0, rollover: { atContextFraction: 0.99, onAgentCompaction: "rollover" }, continuity: "resume", correctiveWakes: 1, maxAttempts: 3, stuckAfter: "PT10M" },
   },
   task: { id: TASK, goal: "Plan rate limiting for the public API", mandate: "explicit: planning only" },
   runtimes,

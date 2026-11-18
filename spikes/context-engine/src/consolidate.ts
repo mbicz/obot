@@ -1,4 +1,4 @@
-import type { Scope, Trust } from "../../../contract/obot";
+import type { Scope, Trust } from "../../../contract";
 import type { Store } from "./store";
 
 /**

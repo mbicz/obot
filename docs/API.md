@@ -1,6 +1,16 @@
-# obot ontology and API (v0 draft)
+# obot ontology and API (v1 draft)
 
-The typed contract is `contract/obot.ts` (`tsc` clean). This page explains it. `REVIEW.md` covers why it replaces the S2 model, and `BACKTEST.md` covers how it holds up against concrete scenarios and other systems.
+The typed contract is `contract/*.ts` (v1, `tsc` clean). This page explains the model behind it.
+
+| Document | Covers |
+|---|---|
+| `REQUIREMENTS.md` | what we're building: 80 numbered requirements with the products they were distilled from |
+| `API-REFERENCE.md` | every operation, tool and event (generated) |
+| `WALKTHROUGHS.md` | ten end-to-end journeys |
+| `REVIEW.md` | why this model replaced S2 |
+| `BACKTEST.md` | scenario results |
+
+`bun contract/check.ts` enforces traceability: every requirement is tagged on the contract, every operation and tool is tagged and documented, and every walkthrough reference exists and exercises its requirements. `bun contract/gen.ts --check` keeps OpenAPI 3.1, the MCP tool schemas, the runner-protocol schema and the reference doc in sync. The OpenAPI file lints clean with Redocly (0 errors, 0 warnings).
 
 ## The idea in one paragraph
 
@@ -67,26 +77,40 @@ Trust rules the compiler enforces:
 
 ## Control API
 
-REST + SSE under `/v0`. Every write takes `Idempotency-Key`, and lists paginate with `cursor`. The full list is in `ControlApi` in the contract. The shape:
+REST + SSE under `/v1`: 130 operations across 38 areas. The full table, with scopes, rate classes and requirement tags, is in `API-REFERENCE.md`. The machine-readable form is `contract/generated/openapi.json`.
 
-| Area | Endpoints | Note |
-|---|---|---|
-| Config | `agents`, `roles`, `triggers`, `webhooks/{id}/rotate-secret` | also file-backed in a config repo; the API writes the same objects |
-| Work | `POST /tasks`, `GET /tasks/{id}` (with runs, children), `POST /tasks/{id}/inputs`, `/cancel`, **`/rollover`**, **`GET /tasks/{id}/brief`** | `brief` previews exactly what the next session would see |
-| Drill-down | `GET /runs/{id}`, `GET /runs/{id}/transcript` | raw ACP updates; never needed for continuity |
-| Context | `GET /entries`, **`POST /entries:query`** (read-only SQL over ledger views), `GET/PUT /notes`, `POST /consolidations` | SQL is the cheap "search forever" path, as in Conductor's `/v0/sql` |
-| People | `GET /attention`, `POST /attention/{id}/answer`, `GET /feed`, `GET /stream` (SSE) | the feed is the ambient UI; `quiet` never shows |
-| Intake | `POST /events` (Envelope; `Idempotency-Key` = envelope id) + Slack socket + signed webhooks | everything lands as `event` entries first |
+| Area | What it adds over v0 |
+|---|---|
+| `tokens`, `me`, `health`, `metrics` | scoped owner/runner tokens; component health; Prometheus |
+| `workspaces` (+ `views`, `chat`), `config` | coordinator agent per workspace; app-workspace views; owner ↔ coordinator chat; git-backed config with activation |
+| `agents`, `roles`, `skills`, `knowledge` | pause/resume/archive, export/import agent files, per-agent identities and active hours, versioned skills, read-only knowledge |
+| `templates`, `policies` | playbooks with approval gates; prose policies with observe → auto and labeled agreement |
+| `runners`, `sources`, `triggers`, `hooks`, `events` | remote/Paseo runners with probing; Slack/GitHub/Linear/email/webhook sources with allowlists; schedule/event/check/intent/webhook triggers with firing history and CEL dry-run; event dispositions |
+| `tasks`, `inputs`, `runs` | priority, visibility, completion contracts, follow, pause, rollover, brief preview, timeline, subscriptions; reorderable input queue; transcripts |
+| `entries`, `recall`, `query`, `notes`, `proposals`, `consolidations` | owner entries, redaction, search, SQL, note versions, staged consolidation adopt/reject |
+| `grants`, `actions`, `credentials` | Muse-style scoped capabilities; brokered action log with owner resolution of unknown outcomes; secrets vault |
+| `feed`, `attention`, `outbox`, `notifications` | typed cards; needs-you with kinds; outbound delivery states; channels, digest, quiet hours |
+| `usage`, `exports`, `imports`, `stream`, `webhooks` | budgets and cost; backup/restore; resumable SSE; signed outbound webhooks |
+
+Conventions: bearer tokens with scopes, `Idempotency-Key` on every write, cursor pages, one `ApiError` envelope, `:verb` custom methods, `Last-Event-ID` = ledger seq.
 
 ## Agent API
 
-MCP tools injected per run. The token is bound to `(run, fence)`, so a stale run is rejected:
+17 MCP tools injected per run (schemas in `contract/generated/agent-tools.json`). The token is bound to `(run, fence)`, so a stale run is rejected:
 
-`report` (required disposition) · `checkpoint` · `propose_memory` · `recall` / `open` (chain of recall; results marked `recalled`) · `spawn_task` · `send_input` · `subscribe` / `unsubscribe` · `schedule_check` · `ask` · `act` (brokered side effect, idempotent per key; uncertain → Attention, never auto-retried).
+- `report` (required disposition; completion contracts checked) · `checkpoint`
+- `propose_memory` · `recall` / `open`
+- `spawn_task` · `get_tasks` · `send_input`
+- `subscribe` / `unsubscribe` / `handback`
+- `schedule_check` · `create_intent`
+- `ask` · `say` · `reply`
+- `act` (brokered, idempotent; mandate, grants and taint checked; unknown → Attention)
+
+Coding agents can also manage obot itself through `contract/generated/management-tools.json`: one MCP tool per operation, mirrored by a CLI.
 
 ## Runner port
 
-`Runner.open → RunnerConnection {capabilities, newSession, loadSession, forkSession?, prompt(idempotencyKey), cancel, onUpdate(usage, compaction, …), exited, close}`. It maps 1:1 onto ACP v1 plus the unstable fork. Implementations: local stdio (done), remote runner, Paseo adapter.
+`RunnerPort.open → RunnerConnection {capabilities, newSession, loadSession, forkSession?, prompt(idempotencyKey), cancel, onUpdate, onPermission, exited, close}`. It maps 1:1 onto ACP v1 plus the unstable fork. Remote runners dial `wss://…/v1/runner` and tunnel ACP frames, with the lease fence on every control message (`contract/runner.ts`, `contract/generated/runner-protocol.json`).
 
 ## State machines
 
@@ -108,11 +132,8 @@ stateDiagram-v2
   blocked --> cancelled
 ```
 
-An Input moves `accepted → claimed (by run) → consumed (turn completed) | uncertain (run died after claim)`. An uncertain input is re-delivered once, wrapped in a recovery note ("this may have partly happened; check the repo/PR before repeating actions"). Outbound actions are idempotent per key and are never re-executed when their outcome is unknown.
+A task can also be `paused` from any open state and resumed back to `queued`. An Input moves `queued → claimed (by run) → consumed (turn completed) | uncertain (run died after claim) | cancelled`. An uncertain input is re-delivered once, wrapped in a recovery note ("this may have partly happened; check the repo/PR before repeating actions"). Outbound actions are idempotent per key and are never re-executed when their outcome is unknown.
 
-## Deliberately not in v0
+## Deliberately not in v1
 
-- **Agent-to-agent chat.** Agents coordinate through tasks, inputs and the ledger (Hermes: "comments are the inter-agent protocol").
-- **A plugin system.**
-- **Multi-tenant auth beyond owner + agent tokens.**
-- **AHP / AG-UI surfaces.** They're possible later as projections of `/stream`.
+See `REQUIREMENTS.md` §Non-goals: multi-tenant SaaS, agent-to-agent chat outside tasks, a plugin marketplace, our own computer-use runtime, model hosting. AHP / AG-UI surfaces remain possible as projections of `/stream`.

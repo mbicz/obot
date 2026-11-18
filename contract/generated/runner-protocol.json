@@ -1,0 +1,471 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RunnerToServer"
+    },
+    {
+      "$ref": "#/$defs/ServerToRunner"
+    }
+  ],
+  "$defs": {
+    "Id_rnr": {
+      "type": "string",
+      "description": "Prefixed opaque id, e.g. `task_01J…`."
+    },
+    "Id_ses": {
+      "type": "string",
+      "description": "Prefixed opaque id, e.g. `task_01J…`."
+    },
+    "RunnerId": {
+      "$ref": "#/$defs/Id_rnr"
+    },
+    "RunnerToServer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "hello"
+            },
+            "runner": {
+              "$ref": "#/$defs/RunnerId"
+            },
+            "version": {
+              "type": "string"
+            },
+            "runtimes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RuntimeInfo"
+              }
+            },
+            "maxConcurrentSessions": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "t",
+            "runner",
+            "version",
+            "runtimes",
+            "maxConcurrentSessions"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "opened"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "pid": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "t",
+            "conn",
+            "pid"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "acp"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "frame": {}
+          },
+          "required": [
+            "t",
+            "conn",
+            "frame"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "exited"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "code": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "signal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "conn",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "heartbeat"
+            },
+            "load": {
+              "type": "object",
+              "properties": {
+                "sessions": {
+                  "type": "number"
+                },
+                "memMb": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "sessions",
+                "memMb"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "load"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "error"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "code",
+            "message"
+          ]
+        }
+      ],
+      "description": "Remote runner wire protocol: the runner dials out to `wss://<obot>/v1/runner` with a runner token, so machines behind NAT work (BYOM). The runner is stateless: it spawns ACP agents and tunnels their stdio frames. `fence` on every control message rejects stale instructions."
+    },
+    "RuntimeChoice": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "acp"
+            },
+            "runner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunnerId"
+                },
+                {
+                  "type": "string",
+                  "const": "local"
+                }
+              ]
+            },
+            "command": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "model": {
+              "type": "string"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "runner",
+            "command"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "completion"
+            },
+            "runner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunnerId"
+                },
+                {
+                  "type": "string",
+                  "const": "local"
+                }
+              ]
+            },
+            "endpoint": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "credential": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "runner",
+            "endpoint",
+            "model",
+            "credential"
+          ]
+        }
+      ]
+    },
+    "RuntimeInfo": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "load": {
+              "type": "boolean"
+            },
+            "resume": {
+              "type": "boolean"
+            },
+            "fork": {
+              "type": "boolean"
+            },
+            "usage": {
+              "type": "boolean"
+            },
+            "compaction": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "load",
+            "resume",
+            "fork",
+            "usage",
+            "compaction"
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "available": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "name",
+        "capabilities",
+        "models",
+        "available"
+      ],
+      "description": "Discovered by probing `initialize` on the runner."
+    },
+    "ServerToRunner": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "welcome"
+            },
+            "heartbeatMs": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "t",
+            "heartbeatMs"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "open"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionRef"
+            },
+            "fence": {
+              "type": "number"
+            },
+            "runtime": {
+              "$ref": "#/$defs/RuntimeChoice"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "worktree": {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "repo",
+                "branch",
+                "base"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "conn",
+            "session",
+            "fence",
+            "runtime",
+            "env",
+            "cwd"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "acp"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "fence": {
+              "type": "number"
+            },
+            "frame": {}
+          },
+          "required": [
+            "t",
+            "conn",
+            "fence",
+            "frame"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "kill"
+            },
+            "conn": {
+              "type": "string"
+            },
+            "fence": {
+              "type": "number"
+            },
+            "signal": {
+              "type": "string",
+              "enum": [
+                "SIGTERM",
+                "SIGKILL"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "conn",
+            "fence",
+            "signal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "probe"
+            }
+          },
+          "required": [
+            "t"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "drain"
+            }
+          },
+          "required": [
+            "t"
+          ]
+        }
+      ]
+    },
+    "SessionRef": {
+      "$ref": "#/$defs/Id_ses"
+    }
+  }
+}

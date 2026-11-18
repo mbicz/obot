@@ -5,7 +5,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { Checkpoint, SessionPolicy } from "../../../contract/obot";
+import type { Checkpoint, SessionPolicy } from "../../../contract";
 import { adopt } from "../src/consolidate";
 import { candidates, compile, delta, renderEntry, type CompileInput } from "../src/compiler";
 import { recipe, TaskEngine } from "../src/engine";
@@ -28,6 +28,9 @@ const policy = (at: number, onAgentCompaction: "rollover" | "record" = "rollover
   keepWarmSeconds: 0,
   rollover: { atContextFraction: at, onAgentCompaction },
   continuity: "resume",
+  correctiveWakes: 1,
+  maxAttempts: 3,
+  stuckAfter: "PT10M",
 });
 const task = { id: TASK, goal: "Add rate limiting to the API", mandate: "explicit: PR #42 only" };
 

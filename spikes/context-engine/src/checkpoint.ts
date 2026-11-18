@@ -1,4 +1,4 @@
-import type { Checkpoint } from "../../../contract/obot";
+import type { Checkpoint } from "../../../contract";
 
 /**
  * Stand-in for the `checkpoint` MCP tool: obot asks for JSON in the agent's reply.

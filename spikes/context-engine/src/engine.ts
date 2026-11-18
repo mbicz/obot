@@ -1,9 +1,9 @@
-import type { ContextRecipe, SessionPolicy, TaskId } from "../../../contract/obot";
+import type { ContextRecipe, SessionPolicy, TaskId } from "../../../contract";
 import { AcpRunner } from "../../outer-loop/src/acp-runner";
 import { CHECKPOINT_REQUEST, parseCheckpoint, verify } from "./checkpoint";
 import { compile, delta, type BriefOut, type CompileInput } from "./compiler";
 import type { Store } from "./store";
-import type { Checkpoint } from "../../../contract/obot";
+import type { Checkpoint } from "../../../contract";
 
 /**
  * Drives one task across sessions. The ACP window is a cache: each turn carries only the

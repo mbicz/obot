@@ -1,0 +1,17 @@
+{
+  "name": "obot-contract",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "check": "bun check.ts",
+    "gen": "bun gen.ts",
+    "lint": "redocly lint generated/openapi.json --config redocly.yaml"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.80.0",
+    "@types/bun": "latest",
+    "ts-json-schema-generator": "2.9.0",
+    "typescript": "5.9.3"
+  }
+}

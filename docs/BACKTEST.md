@@ -1,6 +1,6 @@
 # Backtest: the v0 contract against scenarios and other systems
 
-Each scenario was run against three things: the S2 design (`167fd69`), the v0 contract (`contract/obot.ts`), and how the strongest comparable systems handle it. **Executed** means a test or a real-agent run in `spikes/context-engine`. **Paper** means reasoned only; each paper row names the P1 test that will execute it.
+Each scenario was run against three things: the S2 design (`167fd69`), the v0 contract (`contract/obot.ts` at `5ad22a8`; now `contract/` v1), and how the strongest comparable systems handle it. **Executed** means a test or a real-agent run in `spikes/context-engine`. **Paper** means reasoned only; each paper row names the P1 test that will execute it.
 
 ## Results
 

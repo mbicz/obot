@@ -1,0 +1,78 @@
+{
+  "$ref": "#/$defs/Deployment",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Deployment": {
+      "type": "object",
+      "properties": {
+        "listen": {
+          "type": "string"
+        },
+        "publicUrl": {
+          "type": "string"
+        },
+        "dataDir": {
+          "type": "string"
+        },
+        "configRepo": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "ref"
+          ],
+          "description": "Config repo synced by `POST /v1/config:sync`."
+        },
+        "vault": {
+          "type": "object",
+          "properties": {
+            "keyFrom": {
+              "type": "string",
+              "enum": [
+                "env",
+                "file"
+              ]
+            },
+            "ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyFrom",
+            "ref"
+          ],
+          "description": "Vault key for credentials at rest (from env or a keyfile)."
+        },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "cert": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cert",
+            "key"
+          ]
+        }
+      },
+      "required": [
+        "listen",
+        "publicUrl",
+        "dataDir",
+        "vault"
+      ],
+      "description": "Server deployment contract (config file / env). One process, one SQLite file, no external control plane; runners and sources connect to it."
+    }
+  }
+}

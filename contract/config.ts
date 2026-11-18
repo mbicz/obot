@@ -1,0 +1,234 @@
+import type { ActionClass } from "./authority";
+import type { EntryKind } from "./context";
+import type { Card } from "./people";
+import type {
+  AgentId,
+  Cel,
+  Duration,
+  Instant,
+  KnowledgeId,
+  PolicyId,
+  RevisionId,
+  RoleId,
+  RunnerId,
+  Scope,
+  SkillId,
+  TemplateId,
+  VersionedText,
+  ViewId,
+  WorkspaceId,
+} from "./primitives";
+import type { CompletionContract, Disposition, TaskState } from "./work";
+
+/** @req IDN-6 */
+export interface Workspace {
+  id: WorkspaceId;
+  name: string;
+  kind: "personal" | "project" | "app";
+  repos: string[];
+  /** The agent that owns the conversation with the owner, routes and dispatches. @req IDN-3 */
+  coordinator: AgentId;
+  budget?: Budget;
+  /** Concurrent live runs across the workspace. @req EXE-6 */
+  maxConcurrentRuns: number;
+  /** Router decision-model configuration. @req RTE-6 */
+  router: RouterConfig;
+  archivedAt?: Instant;
+}
+
+/** Saved home-screen view for app workspaces: a filtered feed rendered as cards. @req IDN-6 HUM-7 */
+export interface View {
+  id: ViewId;
+  workspace: WorkspaceId;
+  title: string;
+  /** CEL over FeedItem `f`. */
+  filter: Cel;
+  layout: "feed" | "board" | "table";
+  pinnedCards?: Card[];
+}
+
+/**
+ * WHO: identity that persists across tasks, roles and runtimes.
+ * @req IDN-1 IDN-4 AUT-6
+ */
+export interface Agent {
+  id: AgentId;
+  workspace: WorkspaceId;
+  name: string;
+  /** Pinned into every brief (stable prefix). */
+  soul: VersionedText;
+  roles: RoleId[];
+  memory: { read: Scope[]; pinnedBudgetBytes: number };
+  /** Own identities per external system; never shared with another agent. @req AUT-6 */
+  identities: Array<{ system: "github" | "slack" | "linear" | "email"; handle: string; credential: string }>;
+  activeHours?: ActiveHours;
+  budget?: Budget;
+  state: "active" | "paused" | "archived";
+}
+
+/** @req TRG-10 */
+export interface ActiveHours {
+  tz: string;
+  /** e.g. `["MON-FRI 08:00-19:00"]`. Outside them only `urgent` notifications are delivered. */
+  windows: string[];
+}
+
+/**
+ * HOW: a reusable way of working. Cheap context per role comes from its recipe.
+ * @req IDN-2
+ */
+export interface Role {
+  id: RoleId;
+  name: string;
+  instructions: VersionedText;
+  runtime: RuntimeSpec;
+  context: ContextRecipe;
+  session: SessionPolicy;
+  skills: SkillId[];
+  knowledge: KnowledgeId[];
+  /** Agent tools exposed to sessions of this role. */
+  tools: string[];
+  /** Minimum mandate strength per action class, or `attention` to always ask. @req AUT-1 */
+  may: Partial<Record<ActionClass, "inferred" | "explicit" | "attention">>;
+  dispositions: Disposition["kind"][];
+  /** Coordinator roles may not hold execution tools (`act` with write classes, shell). @req IDN-3 */
+  executes: boolean;
+}
+
+/** Ordered runtime preference; rollover moves along it on quota, outage or cost. @req EXE-1 EXE-3 */
+export interface RuntimeSpec {
+  prefer: RuntimeChoice[];
+  /** Switch to the next runtime when the current one reports quota or errors this many times in a row. */
+  fallbackAfterErrors: number;
+}
+
+export type RuntimeChoice =
+  | { kind: "acp"; runner: RunnerId | "local"; command: string[]; model?: string; env?: Record<string, string> }
+  /** A chat-completions model wrapped by obot's ACP adapter (MCP tools still available). */
+  | { kind: "completion"; runner: RunnerId | "local"; endpoint: string; model: string; credential: string };
+
+/**
+ * What a role sees. Compiled deterministically, sections in volatility order:
+ * soul → role → pinned notes → task → checkpoint → observations → entries.
+ * @req CTX-4
+ */
+export interface ContextRecipe {
+  version: number;
+  budgetBytes: number;
+  /** `fork`: ACP session/fork from the source run (cheap, inherits reasoning). `compile`: fresh brief. */
+  inherit: "compile" | "fork";
+  sections: ContextSection[];
+}
+
+export type ContextSection =
+  | { kind: "notes"; scopes: Scope[]; pinnedOnly?: boolean }
+  | { kind: "checkpoint" }
+  | { kind: "observations"; of: Array<"branch" | "pr" | "ci" | "issue" | "review"> }
+  | { kind: "entries"; kinds: EntryKind[]; trust?: Array<"owner" | "observed" | "system" | "agent" | "untrusted">; scope: Scope; last?: number }
+  | { kind: "children"; states?: TaskState[] }
+  | { kind: "attention" }
+  | { kind: "thread"; inlineMessages: number }
+  | { kind: "skills" }
+  | { kind: "knowledge" };
+
+/** @req CTX-6 EXE-6 */
+export interface SessionPolicy {
+  keepWarmSeconds: number;
+  rollover: {
+    /** From ACP usage_update used/size. */
+    atContextFraction: number;
+    maxTurns?: number;
+    onAgentCompaction: "rollover" | "record";
+  };
+  /** Ambient roles start fresh per scheduled run; long work resumes its session. */
+  continuity: "fresh-per-run" | "resume";
+  /** Corrective wake count before Attention when a run ends without a disposition. @req WRK-3 */
+  correctiveWakes: number;
+  maxAttempts: number;
+  /** Mark a working run stuck after this long without a session/update. @req EXE-5 */
+  stuckAfter: Duration;
+}
+
+/** @req CTX-10 */
+export interface Skill {
+  id: SkillId;
+  name: string;
+  description: string;
+  /** SKILL.md and files, content-addressed. */
+  bundle: { sha256: string; files: string[] };
+  version: number;
+  state: "active" | "archived";
+  source?: { repo: string; path: string; ref: string };
+}
+
+/** Read-only material reachable by reference. @req CTX-11 */
+export interface Knowledge {
+  id: KnowledgeId;
+  name: string;
+  kind: "repo" | "url" | "file" | "notes-scope";
+  ref: string;
+  scope: Scope;
+}
+
+/**
+ * Reusable task or task tree, including approval gates and completion contracts.
+ * @req WRK-7 WRK-8
+ */
+export interface Template {
+  id: TemplateId;
+  name: string;
+  steps: TemplateStep[];
+}
+
+export type TemplateStep =
+  | { id: string; kind: "task"; agent: AgentId; role: RoleId; goal: string; after?: string[]; contract?: CompletionContract[] }
+  | { id: string; kind: "approval"; question: string; options?: string[]; after?: string[] };
+
+/**
+ * Prose policy judged by the router. `observe` logs "would act"; promotion to `auto` is explicit.
+ * @req TRG-6 TRG-7
+ */
+export interface Policy {
+  id: PolicyId;
+  workspace: WorkspaceId;
+  text: string;
+  mode: "off" | "observe" | "auto";
+  /** What an accept starts. `silent` tasks report only when they have a result. */
+  action: { agent: AgentId; role: RoleId; visibility: "normal" | "silent" };
+  stats: { wouldAct: number; labeled: number; agreed: number };
+  version: number;
+}
+
+/** @req RTE-6 RTE-5 */
+export interface RouterConfig {
+  decision: { provider: "litellm-decisions" | "typesafe-systemone" | "chat"; endpoint: string; model: string; credential: string };
+  escalation: { endpoint: string; model: string; credential: string };
+  /** Below this confidence the decision escalates; below `askBelow` it asks the owner. */
+  thresholds: { escalateBelow: number; askBelow: number };
+  batch: { maxEvents: number; maxWait: Duration };
+}
+
+/** @req OPS-1 */
+export interface Budget {
+  monthly: { amount: number; currency: string };
+  warnAt: number;
+  /** At 100 %: no new runs; live runs finish their turn. */
+  onExhausted: "pause" | "notify";
+}
+
+/** @req HUM-6 */
+export interface NotificationPrefs {
+  channels: Array<{ kind: "slack-dm" | "email" | "webhook"; target: string; minUrgency: "info" | "action" | "urgent" }>;
+  digest?: { cron: string; tz: string };
+  quietHours?: ActiveHours;
+}
+
+/** Git-backed configuration revision. @req OPS-3 */
+export interface ConfigRevision {
+  id: RevisionId;
+  repo: string;
+  commit: string;
+  state: "active" | "failed" | "superseded";
+  errors: Array<{ file: string; path: string; message: string }>;
+  activatedAt?: Instant;
+}

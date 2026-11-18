@@ -2,7 +2,7 @@
 
 This review covers `ARCHITECTURE.md` as of commit `167fd69` and the `spikes/outer-loop` code. It's measured against what the strongest systems actually ship: Conductor's API, Paperclip, OpenClaw, Hermes, Devin, AgentConnect, Letta, Anthropic Managed Agents, the OpenAI Responses API, Google ADK, and ACP's own RFDs. Sources are listed in `RESEARCH.md` §Context and §Orchestrators.
 
-**Verdict.** The S2 spike proves that supervision works: schedules, kill/resume, and child loops. Its *ontology* and its *context model* are the wrong foundation for "forever context applied cheaply to roles". The context model is the core of the product. Today it's a 280-char record table filled by an agent's free-text `REMEMBER` lines and truncated by recency. Every serious system treats context as a compiled view over an append-only log, and treats memory as a curated, versioned artifact that the working agent doesn't write directly. The fixes below are the API contract in `API.md` and `contract/obot.ts`.
+**Verdict.** The S2 spike proves that supervision works: schedules, kill/resume, and child loops. Its *ontology* and its *context model* are the wrong foundation for "forever context applied cheaply to roles". The context model is the core of the product. Today it's a 280-char record table filled by an agent's free-text `REMEMBER` lines and truncated by recency. Every serious system treats context as a compiled view over an append-only log, and treats memory as a curated, versioned artifact that the working agent doesn't write directly. The fixes below are the API contract in `API.md` and `contract/` (v1).
 
 Severity: **S1** blocks the product thesis · **S2** causes a real failure under load or over time · **S3** quality.
 

@@ -1,4 +1,4 @@
-import type { Checkpoint, ContextRecipe, ContextSection, Scope, TaskId, Trust } from "../../../contract/obot";
+import type { Checkpoint, ContextRecipe, ContextSection, Scope, TaskId, Trust } from "../../../contract";
 import { sha256, type EntryRow, type NoteRow } from "./store";
 
 /**

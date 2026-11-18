@@ -36,7 +36,7 @@ Done means every one of these holds over **5 consecutive working days** on my re
 
 | Unit | Size | State |
 |---|---|---|
-| Supervisor on Task / Run / Session: leases, dispositions, input lifecycle, schedules, recovery, liveness | 1.5–2 k LOC | **S2 seed verified** (7 tests + real omp kill/resume); contract `contract/obot.ts` |
+| Supervisor on Task / Run / Session: leases, dispositions, input lifecycle, schedules, recovery, liveness | 1.5–2 k LOC | **S2 seed verified** (7 tests + real omp kill/resume); contract `contract/` (v1) |
 | Context engine: ledger, notes, compiler, delta, checkpoint, rollover, consolidation | 1.5 k LOC | **S3 seed verified** (10 backtests + real omp → opencode rollover) |
 | Agent MCP tools (report / checkpoint / propose_memory / recall / open / spawn_task / send_input / subscribe / schedule_check / ask / act) + credential broker | 1–1.5 k LOC | contract typed |
 | Thin web UI: feed, needs-you, tasks, memory, session drill-down | 2–3 k LOC | designed |
@@ -89,7 +89,7 @@ flowchart LR
 | **S2** ✅ | A small supervisor keeps ACP inner loops going: schedules, memory by reference, orchestration, recovery | `spikes/outer-loop`: 7/7 × 5 runs; real `omp acp` SIGKILL → resume of the same session id. Found that omp loses a request killed early → `inflight` re-send (DECISIONS #20) | done |
 | **S3** ✅ | Ledger-as-truth + compiled briefs + external rollover gives forever context, cheap per role | `spikes/context-engine`: B1–B10 green ×3; real `omp acp` → checkpoint → `opencode acp` fresh session answered every fact correctly, ×2. Added checkpoint `assert` and the "rebuild from ledger alone" invariant | done |
 | **P0** | Baseline exists | manual orchestrator/reviewer wake-ups per day over the last 30 days (omp archive); ≥ 200 real Slack + GitHub events recorded | solo |
-| **P1** | The contract runs for real | implement `contract/obot.ts` on SQLite: supervisor on Task/Run/Session (lease, disposition, input lifecycle), context engine from S3, MCP agent tools served to the session. Gates: a chaos test SIGKILLs random agents across ≥ 100 turns and ≥ 10 tasks with D8 holding; B11–B14 executed; D5 replay check; rollover with the MCP `checkpoint` tool on two real runtimes | solo; freezes the contract |
+| **P1** | The contract runs for real | implement `contract/` (v1) on SQLite: supervisor on Task/Run/Session (lease, disposition, input lifecycle), context engine from S3, MCP agent tools served to the session. Gates: a chaos test SIGKILLs random agents across ≥ 100 turns and ≥ 10 tasks with D8 holding; B11–B14 executed; D5 replay check; rollover with the MCP `checkpoint` tool on two real runtimes | solo; freezes the contract |
 | **P2** | Deterministic agents remove the cron | the orchestrator role re-plans and steers child tasks on events and `schedule_check`; the reviewer role fires on `pull_request.opened`/`synchronize`. D1/D2 measured over 2 days | after P1 |
 | **P3** | Ambient UI is enough | D7; replying in the feed becomes an Input; a failed run shows as an Attention card; session drill-down shows tool calls + diffs from the recorded ACP stream | worktree A |
 | **P4** | Events reach owning tasks | D3 on recorded corpus replay + live Slack; `subscribe` from a task routes later events to it | worktree B |
@@ -98,7 +98,7 @@ flowchart LR
 | **P7** | Runners are pluggable | the same bot runs via local stdio, a remote runner and the Paseo adapter with an identical store trail | worktree E |
 | **P9** | The whole thing holds | D1–D9 for 5 consecutive working days | solo |
 
-Parallelism is only across seams, once P1 freezes the contract (`contract/obot.ts`: Task/Run/Session rows, Runner port, MCP tool schemas, entry kinds). Mechanical units (UI views, intake sources) run at medium reasoning. Recovery semantics, context compilation, authority and router prompts run at high.
+Parallelism is only across seams, once P1 freezes the contract (`contract/` (v1): Task/Run/Session rows, Runner port, MCP tool schemas, entry kinds). Mechanical units (UI views, intake sources) run at medium reasoning. Recovery semantics, context compilation, authority and router prompts run at high.
 
 ## C. Loop discipline
 

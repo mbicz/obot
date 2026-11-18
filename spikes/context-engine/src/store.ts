@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import type { EntryKind, Scope, Trust } from "../../../contract/obot";
+import type { EntryKind, Scope, Trust } from "../../../contract";
 
 /**
  * Ledger (append-only Entries) + curated Notes (versioned) + attention, per the v0 contract.
