@@ -99,3 +99,32 @@ Licenses are from the GitHub API, 2026-11-17.
 | Linear Agent Interaction | SaaS | web + mobile | AgentSession + activities (thought / action / elicitation / response) as a ticket + attention surface |
 
 None of these clients is ambient by itself: each one is session-first. The ambient layer (a conversation with the agents, a feed, asks) is what obot adds on top. Sessions stay one click away in whichever client hosts them.
+
+## Context and memory prior art (2026-11-18)
+
+Primary sources were read by a scout; full report: `history://ContextPriorArt`.
+
+| System | Truth | Memory | Compaction: who / readable? | Handoff and roles |
+|---|---|---|---|---|
+| Letta | messages + git-backed MemFS | root files pinned in the prompt, `MEMORY.md`-indexed subdirs on demand; shared blocks | harness / yes; "dreaming" on step count or compaction event | Agent → Conversation → Session; `.af` agent file |
+| Anthropic | client-held messages; Managed Agents session event log | memory stores: path-addressed, versioned (`memver`), `content_sha256` precondition, read_only/read_write mounts, injection warning | client-triggered `compaction` with custom instructions; signed readable block | Claude Code `PreCompact` / `SessionStart(source=compact\|fork)` hooks |
+| OpenAI | Conversations / Responses items | — | server or `compaction_trigger`; **encrypted**, not human-readable | Codex local handoff "Another language model started to solve this problem…" |
+| ACP | agent-owned | — | **agent only**; client observes `compaction_update`, `usage_update`; no trigger, no instructions | `session/fork` (unstable, with system prompt), `systemPrompt append\|override`, v2 `idempotencyKey` |
+| Google ADK | typed Session event log | Memory + Artifacts by handle | framework; summary written back as an event | "context is a compiled view"; `include_contents:none`; narrative casting |
+| DeepSeek dsh | ledger of Triggers / Tickets | prompt sections versioned per session | — | inline / spill / chain of recall; recovery note; structured `human_action` |
+
+## Orchestrator infra prior art (2026-11-18)
+
+Full report: `history://OrchestratorPriorArt`.
+
+| System | License | Borrowed |
+|---|---|---|
+| Paperclip | MIT | disposition per run + corrective wake; task checkout 409; no-progress cooldown 2→30 min; timer heartbeats off by default; routines create tasks; `heartbeat-context` preview endpoint; budgets warn 80 % / pause 100 % |
+| OpenClaw | MIT | input lifecycle `accepted→claimed→consumed\|uncertain`, uncertain never replayed; steer/followup/collect/interrupt; dreaming as the sole writer of core memory; source tag on every entry; recalled text never re-saved; standing intents with fire budget/cooldown/expiry; quiet result |
+| Hermes Agent | MIT | fresh session per cron run; frozen memory snapshot per session (cache-stable); fire-claim lease + pending slot; delivery `unknown` never retried; kanban "comments are the protocol"; checkpoint notice at 90 % budget |
+| Devin | proprietary | memory entries tagged `[source: session; added: date]`; automation sessions don't write memory; Bots with "Needs you"; Recycle = fresh session, same memory; orchestration calls cached by hash |
+| AgentConnect | Apache-2.0 | Dream: staged rebuild, digest precondition, corrections cite sessions, drops need a reason, omission carries forward; follow-ups with `nextCheck`; coordinator gives every message exactly one outcome |
+| Conductor | proprietary | Project→Workspace(branch)→Session; client `messageId` idempotency; `source{kind,url}`; read-only SQL over transcripts; routines with rotatable webhook URL; `.context` handoff folder |
+| Grok Bot / dots / Muse | proprietary | per-bot memory + shared user facts ("memory is not a source of truth"); self-decided wake-ups; Muse Sentinel: surrogate tokens, approvals as scoped capabilities |
+
+Anti-patterns these sources document: timer heartbeats by default, never-ending sessions, auto-captured runtime noise saved as memory, two writers to one memory, claiming a save without the tool call, retrying sends whose outcome is unknown, trusting `idle` before `working`, one shared login across bots.

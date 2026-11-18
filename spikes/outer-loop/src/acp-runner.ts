@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
-import { client, ndJsonStream, PROTOCOL_VERSION, type ClientConnection } from "@agentclientprotocol/sdk";
+import { client, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type SessionUpdate } from "@agentclientprotocol/sdk";
 
 export interface TurnResult {
   stopReason: string;
@@ -31,13 +31,13 @@ export class AcpRunner {
   }
 
   /**
-   * `onActivity` fires on every `session/update`: proof the agent is alive and working,
-   * which the outer loop records for liveness (a process can be up yet stuck).
+   * `onUpdate` fires on every `session/update`: proof the agent is alive and working
+   * (liveness), plus usage_update / compaction_update for external compaction.
    */
   static async spawn(
     command: string[],
     env: Record<string, string> = {},
-    onActivity?: (sessionId: string) => void,
+    onUpdate?: (sessionId: string, update: SessionUpdate) => void,
   ): Promise<AcpRunner> {
     const [bin, ...args] = command;
     if (!bin) throw new Error("empty agent command");
@@ -49,7 +49,7 @@ export class AcpRunner {
     const texts = new Map<string, string[]>();
     const app = client({ name: "obot" })
       .onNotification("session/update", ({ params }) => {
-        onActivity?.(params.sessionId);
+        onUpdate?.(params.sessionId, params.update);
         const u = params.update;
         if (u.sessionUpdate !== "agent_message_chunk" || u.content.type !== "text") return;
         let buf = texts.get(params.sessionId);
@@ -66,7 +66,8 @@ export class AcpRunner {
     const runner = new AcpRunner(proc, app.connect(stream), texts);
     const init = await runner.#conn.agent.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      // Ask agents to report their own compactions, so obot can audit them and roll over.
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { compaction: {} } },
     });
     runner.#canLoad = Boolean(init.agentCapabilities?.loadSession);
     return runner;
