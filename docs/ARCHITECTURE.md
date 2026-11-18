@@ -4,7 +4,9 @@ The target design. `PLAYBOOK.md` says in what order it gets built and how each p
 
 ## Shape
 
-A single server process. It owns events, routing, authority, memory and the UI. Inference lives elsewhere: in ACP agents (Claude Code, Codex, Grok Build, OpenCode, Pi, …), spawned locally or on my machines through a thin runner, or in one small ACP adapter that wraps a chat-completions API.
+obot is the **brain**: events, routing, authority, memory, and the ambient conversation. It is not an agent UI and doesn't run agents itself. **Paseo** daemons are the **hands and the session layer**. They run the coding agents (Claude Code, Codex, OpenCode, Grok Build, any ACP agent) on my machines, and their Apache-2.0 clients (desktop, self-hosted web, iOS, Android) show a session only when I open one.
+
+The UX is **ambient-first**. Like Grok's or Muse's bots, I talk to *the agents*, not to sessions. Sessions are an implementation detail (DeepSeek: "Sessions should be an implementation detail of the system, not a mental burden on its users"). Workers run as Paseo **background** agents, which are hidden from lists, tabs and notifications but addressable by id (S1b). A feed card links into a session when I need to look.
 
 ```mermaid
 flowchart LR
@@ -21,20 +23,21 @@ flowchart LR
   G -- ignore --> L[(disposition log)]
   G -- candidate --> R[Router\ndecision model → LLM fallback\nno shell, no repo]
   R -- spawn / deliver --> T[Ticket + Mandate]
-  R -- ask me --> A[Attention inbox\nweb + Slack DM]
+  R -- ask me / tell me --> F[Ambient feed\nper-workspace conversation + Attention cards]
   R -- ignore --> L
-  T --> W[Worker session\nACP agent, one per ticket]
+  T --> W[Worker = Paseo background agent\none per ticket, own worktree]
   W -- report / ask / subscribe / remember\nMCP tools --> T
-  T --> O[Outbox → Slack / GitHub / web]
+  T --> O[Outbox → Slack / GitHub / feed]
   W <--> M[(Memory records)]
   R <--> M
-  subgraph Clients
-    UI[Web UI]
-    AHPc[AHP clients]
-    CLI[obot CLI + skill]
+  subgraph PC["Paseo clients: desktop, web, iOS, Android"]
+    FC[obot chat + feed\nrouter as ACP agent, plugin screen]
+    SC[Session view on demand\ntranscript · diffs · terminal · PR]
   end
-  UI & AHPc & CLI <--> API[AHP host · REST · AG-UI SSE · MCP]
-  API --- T
+  F --> FC
+  FC -. open session .-> SC
+  W --- SC
+  F --> SD[Slack DM mirror]
 ```
 
 ## Domain
@@ -104,9 +107,10 @@ budgets: { router_usd_per_day: 2, worker_concurrency: 4 }
 ```yaml
 # workspaces/obot/agents/reviewer/agent.yaml
 runtime:
-  kind: acp                     # acp | acp-remote | completion
-  command: [claude-code-acp]
-  model: { prefer: sonnet, fallback: [codex:gpt-6] }
+  host: paseo                   # SessionHost; paseo first
+  daemon: macmini               # a registered Paseo daemon (BYOM); worktree per ticket
+  provider: claude/opus         # Paseo provider/model; ACP providers via config `extends: acp`
+  fallback: [codex/gpt-6.1-sol]
 skills: [code-review, repo-conventions]
 triggers:                       # deterministic, bypass the router (PLAYBOOK P4a)
   - on: github.pull_request.opened
@@ -117,9 +121,9 @@ may:                            # enforced by the credential broker, not by the 
 memory: { scopes: [agent, workspace], essential_kib: 8 }
 ```
 
-`soul.md` is prose: intent, values, voice, what it cares about, and when it stays quiet. It seeds the worker's instructions (ACP `session/new` + `_meta` custom instructions) and the agent card the router sees.
+`soul.md` is prose: intent, values, voice, what it cares about, and when it stays quiet. It seeds the worker's `systemPrompt` and the agent card the router sees.
 
-An **app workspace** is a project workspace that also declares a home view: an OpenUI Lang layout plus data bindings to tickets, records and source queries. The same renderer as the chat cards draws it (see UI).
+An **app workspace** is a project workspace that also declares a home view: a Paseo plugin screen with layout plus data bindings to tickets, records and source queries, drawn with the same card catalog as the feed (see UI).
 
 ## The two levels
 
@@ -127,9 +131,9 @@ An **app workspace** is a project workspace that also declares a home view: an O
 
 1. **Decision tier.** Typed judgments from a decision model: Choice over `{deliver, spawn, ask_me, ignore}`, Choice over agent cards, and a Noul per open ticket for "is this about ticket T". The candidates are Clef or Clef Flash through LiteLLM `/v1/decisions`, or Jev through `/v1/systemone`. These are batched, which gets cheaper under load (DeepSeek: amortized 6.4 s → 1.6 s per decision as the batch grows from 1 to 2.8).
 2. **Escalation tier.** When confidence is below a threshold that P2 calibrates, a light chat model gets an inline card for the trigger and nearby objects (IDs + 160-char previews, the dsh `cards.ts` pattern) and answers with the same Decision schema.
-3. **Ask me.** A low-confidence case that touches authority becomes an Attention card in the web inbox, mirrored to a Slack DM. My answer is recorded as an explicit-strength Trigger.
+3. **Ask me.** A low-confidence case that touches authority becomes an Attention card in the ambient feed, mirrored to a Slack DM. My answer is recorded as an explicit-strength Trigger.
 
-**Workers.** One ACP session per ticket, in its own git worktree. A worker gets an MCP server (passed in ACP `session/new.mcpServers`) with:
+**Workers.** One session per ticket, in its own git worktree, created through a `SessionHost` port. The first implementation is the Paseo TypeScript SDK (`@getpaseo/client`, Apache-2.0). `agents.create({ background: true, labels: {"obot.ticket"}, config: { systemPrompt: soul, mcpServers } })` spawns; `agent.send(card, { activeTurnBehavior: "steer" })` delivers a subscribed event into a running turn; `archive()` ends it. All three were exercised against my local daemon in S1/S1b. Paseo picks the provider (native or ACP), so obot never spawns agent processes. A worker gets an MCP server (passed in `config.mcpServers`) with:
 
 | Tool | Purpose |
 |---|---|
@@ -190,11 +194,12 @@ Records are written by `remember`, distilled from each final `report` at ticket 
 
 | Direction | Protocol | Library (license) |
 |---|---|---|
-| Worker execution | ACP client | `@agentclientprotocol/sdk` (Apache-2.0) |
-| Remote machines (BYOM) | `obot-runner`: spawns ACP agents, tunnels stdio over an outbound WebSocket; keeps no state | own |
-| Direct inference | `obot-acp-completion`: an ACP agent wrapping OpenAI-compatible chat with MCP tools, so there's one executor path | own |
-| Multi-client sessions + automations | AHP host, pinned to 1.1 | `@microsoft/agent-host-protocol` (MIT) |
-| Chat / gen-UI stream | AG-UI SSE | `@ag-ui/core`, `@ag-ui/client` (MIT) |
+| Worker execution | `SessionHost` port → Paseo daemon WebSocket (`ws://…:6767/ws`), on any of my machines (BYOM); Paseo drives native or ACP providers | `@getpaseo/client` (Apache-2.0) |
+| Alternative session host | ACP client directly, or T3 Code (MIT) if it grows a programmatic API | `@agentclientprotocol/sdk` (Apache-2.0) |
+| Direct inference | `obot-acp-completion`: an ACP agent wrapping OpenAI-compatible chat with MCP tools, registered in Paseo as a custom provider (`extends: "acp"`) | own |
+| Router chat | `obot acp`: a stdio ACP shim to the obot server, registered in Paseo as provider `obot`; every Paseo, T3 Code or Zed client can then chat with the router | own |
+| Feed + inbox surface | Paseo plugin: sidebar screen, timeline renderers for cards, `/obot` slash command; the server side calls obot's REST API | `@getpaseo/plugin` |
+| Optional interop | AHP host (pinned 1.1), so the VS Code Agents window (`chat.remoteAgentHosts`) can attach; AG-UI SSE for non-Paseo web embeds | `@microsoft/agent-host-protocol`, `@ag-ui/*` (MIT) |
 | Config + logs | REST + OpenAPI | own |
 | Management by coding agents | MCP server + `obot` CLI + skill | own |
 | Slack | Socket Mode | `@slack/bolt` (MIT) |
@@ -202,19 +207,18 @@ Records are written by `remember`, distilled from each final `report` at ticket 
 | Schedules | 5-field cron + IANA tz, misfire `skip \| runOnce` (AHP Automations semantics) | `croner` (MIT) |
 | Store | SQLite WAL, effects + outbox in the same transaction | `bun:sqlite` |
 
-AHP Automations map onto obot directly. Schedule triggers are AHP `schedule`. Source/CEL triggers are AHP host-defined `event` triggers, listed via `listAutomationTriggerDefinitions`. Every run is an ordinary session. Stock AHP clients (VS Code agent host, AgentConnect's AHP playground) can therefore list and run obot automations without an obot-specific client.
+AHP Automations semantics (cron + misfire, host-defined event triggers) shape obot's trigger model, so an AHP surface can be added later without remodeling.
 
-## UI
+## UI: ambient feed first, sessions on demand
 
-Thin React (Vite) SPA served by the server, built on AHP + AG-UI only, so it holds no private API surface:
+There's no custom SPA. The client is Paseo: Apache-2.0, desktop, self-hosted web served by the daemon (`features.webUi.enabled`), iOS and Android. It's web-first by default, and I already run it. obot adds two surfaces, and the session view I get for free:
 
-| View | Content |
-|---|---|
-| Inbox | Attention cards (approve / answer / redirect); the only view that needs me |
-| Tickets | stage, Mandate, owner agent, subscriptions, reports; open the worker session |
-| Session | ACP transcript: messages, tool calls, **diffs** (ACP `tool_call` diff content via `@pierre/diffs` or `@git-diff-view/react`), terminal output, Shiki highlighting |
-| Triggers | every event with its disposition and *why*: rule id, decision distribution, policy |
-| Workspaces | rules editor with a **live CEL tester against the last 500 envelopes**, policies with observe stats, budgets |
-| Agents | soul, skills, memory records (edit, pin, expire), dream proposals |
+| Surface | What I see | How |
+|---|---|---|
+| **obot chat** (per workspace) | One persistent conversation with the agents, Grok/Muse-style: "PR #42 dropped the auth change after Alice's Slack comment", "Need a call: merge plan B?" I can talk back and redirect | Router registered in Paseo as ACP provider `obot`. Proactive messages: obot's plugin appends rows to that agent's timeline (`timeline.append`, verified API in the plugin docs, in-memory on the daemon, ≤ 64 KiB), and a full router turn is triggered by `agent.send` |
+| **Feed / inbox screen** | Attention cards (approve / answer / redirect), today's dispositions with *why*, agent cards (soul, memory, policies with observe stats), CEL rule tester against the last 500 envelopes | Paseo plugin screen + sidebar item (React Native primitives; work on web, desktop and mobile); data from obot REST, which holds the durable feed |
+| **Session** (drill-down) | Transcript, tool calls, **diffs**, terminal, PR, browser | Paseo's own agent view. Workers are background agents, so they stay out of tabs and notifications until a card's "Open session" un-hides or opens one |
 
-Generative UI uses **OpenUI Lang** (`@openuidev/react-lang`, MIT) with a static catalog first: `TicketCard`, `DecisionCard`, `Approval`, `Diff`, `PRSummary`, `Table`, `Chart`. That covers AG-UI's "tool-based" style. Declarative composition from the same catalog comes next, and a sandboxed `GeneratedView` escape hatch is an opt-in catalog entry. The CopilotKit runtime isn't needed. AG-UI is the protocol and the renderer is ours. A2UI (Apache-2.0) is the alternative if native or Flutter renderers ever matter.
+Cards are a fixed catalog first: `TicketCard`, `DecisionCard`, `Approval`, `PRSummary`, `SessionLink`. Paseo plugin client bundles may import only host-provided modules, so cards are plain React Native; OpenUI Lang (MIT, has an RN renderer) waits until it's confirmed to load inside a plugin. The same feed mirrors to a Slack DM, so the ambient channel also works where Paseo isn't open.
+
+Why Paseo over T3 Code (MIT, also desktop/web/iOS/Android with ACP agents): Paseo has a typed SDK with background agents, labels, metadata and steer delivery, plus a plugin system for screens and timeline rows. Those are the two seams obot needs. Keeping `SessionHost` as a port means T3 Code or a raw ACP host can replace it.

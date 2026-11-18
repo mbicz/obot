@@ -83,3 +83,19 @@ Landscape summary: <https://www.openui.com/blog/state-of-generative-ui-report>. 
 ## Rex agent skill (superlogical.com)
 
 Rex's pattern is a CLI + an installed `SKILL.md` + a session-start hook that tells the agent where it runs. obot copies the shape for workers whose ACP mode drops MCP: an `obot` CLI + skill + an env var with the ticket id. <https://www.superlogical.com/rex/docs/automate/agent-skill>
+
+## Standard clients to build the server for
+
+Licenses are from the GitHub API, 2026-11-17.
+
+| Client | License | Platforms | Seam for obot |
+|---|---|---|---|
+| **Paseo** (getpaseo/paseo) | Apache-2.0 (LICENSE; the API reports NOASSERTION because of a third-party preamble) | desktop, self-hosted web from the daemon, iOS, Android, CLI | TS SDK (`@getpaseo/client`): spawn, steer, labels, `background`, `mcpServers`; plugins: screens, sidebar, timeline rows, slash commands; custom ACP providers. **Chosen** (DECISIONS #14) |
+| T3 Code (pingdotgg/t3code) | MIT | desktop, web, iOS, Android | Runs ACP agents. No programmatic/plugin seam verified |
+| Orca (stablyai/orca) | MIT per API (its ACP listing says AGPL-3.0) | desktop, iOS, Android | ACP sessions, DAG orchestration |
+| Superset, OpenChamber, Happy | MIT | desktop/web/mobile variants | session remotes; no ambient layer |
+| VS Code Agents window | — | desktop + browser via tunnel | AHP: `chat.remoteAgentHosts` → any AHP 1.x host. Proven by `formulahendry/ahp-acp-gateway` (MIT) |
+| Any ACP client (Zed, JetBrains, Neovim, Obsidian, Toad, ACP UI) | various | many | obot router exposed as an ACP agent |
+| Linear Agent Interaction | SaaS | web + mobile | AgentSession + activities (thought / action / elicitation / response) as a ticket + attention surface |
+
+None of these clients is ambient by itself: each one is session-first. The ambient layer (a conversation with the agents, a feed, asks) is what obot adds on top. Sessions stay one click away in whichever client hosts them.

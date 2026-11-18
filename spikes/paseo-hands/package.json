@@ -1,0 +1,15 @@
+{
+  "name": "paseo-hands",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "@getpaseo/client": "^0.16.1"
+  }
+}
