@@ -1,0 +1,14 @@
+{
+  "name": "event-core",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "@marcbachmann/cel-js": "^8.0.0"
+  }
+}
