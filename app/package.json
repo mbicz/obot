@@ -1,0 +1,12 @@
+{
+  "name": "obot-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "server": "bun server/index.ts",
+    "web": "bun web/serve.ts",
+    "cli": "bun clients/cli.ts",
+    "e2e": "bun test/e2e.ts",
+    "typecheck": "../contract/node_modules/.bin/tsc -p tsconfig.json"
+  }
+}

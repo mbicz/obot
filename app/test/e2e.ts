@@ -1,0 +1,263 @@
+import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { runUiHarness } from "./ui.ts";
+
+const APP_DIR = new URL("..", import.meta.url).pathname.replace(/\/+$/, "");
+const TMP = process.env.OBOT_E2E_TMP ?? join(process.env.TMPDIR ?? "/tmp", "obot-e2e");
+mkdirSync(TMP, { recursive: true });
+
+const API_PORT = Number(process.env.OBOT_E2E_API_PORT ?? 8791);
+const WEB_PORT = Number(process.env.OBOT_E2E_WEB_PORT ?? 5191);
+const ACP_PORT = Number(process.env.OBOT_E2E_ACP_PORT ?? 8792);
+const api = `http://127.0.0.1:${API_PORT}`;
+const web = `http://127.0.0.1:${WEB_PORT}`;
+const acpApi = `http://127.0.0.1:${ACP_PORT}`;
+const nonce = Math.random().toString(36).slice(2, 10).toUpperCase();
+
+const results: string[] = [];
+function check(name: string, ok: boolean, detail = ""): void {
+  if (!ok) throw new Error(`FAIL ${name}${detail ? ` — ${detail}` : ""}`);
+  results.push(`PASS ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+async function waitFor(url: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await Bun.sleep(200);
+  }
+  throw new Error(`timed out waiting for ${url}`);
+}
+
+/** Read a bounded prefix of a long-lived SSE stream, then cancel it. */
+async function readSseUntil(url: string, headers: Record<string, string>, done: (text: string) => boolean): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 4000);
+  let text = "";
+  try {
+    const res = await fetch(url, { headers, signal: ac.signal });
+    const reader = res.body!.getReader();
+    while (true) {
+      const { done: ended, value } = await reader.read();
+      if (ended) break;
+      text += new TextDecoder().decode(value);
+      if (done(text)) break;
+    }
+    await reader.cancel().catch(() => {});
+  } catch {
+    /* aborted by the timer */
+  } finally {
+    clearTimeout(timer);
+  }
+  return text;
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await Bun.sleep(150);
+  }
+  throw new Error("timed out waiting for predicate");
+}
+
+const children: Array<{ kill(): void }> = [];
+function start(cmd: string[], extraEnv: Record<string, string>): void {
+  const proc = Bun.spawn(cmd, {
+    cwd: APP_DIR,
+    env: { ...process.env, ...extraEnv },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  children.push(proc);
+}
+function stopAll(): void {
+  for (const p of children) p.kill();
+}
+
+interface Workspace { id: string; coordinator: string }
+interface ChatMessage {
+  id: string; workspace: string; from: string; text: string;
+  cards: Array<{ kind: string; text: string }>; via: string; at: string;
+}
+interface FeedItem { seq: number; kind: string; text: string; agent: string }
+
+async function post(path: string, body: unknown): Promise<{ status: number; data: any }> {
+  const res = await fetch(`${api}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+async function get(path: string): Promise<any> {
+  return (await fetch(`${api}${path}`)).json();
+}
+
+async function main(): Promise<void> {
+  const db = join(TMP, "e2e.db");
+  for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true });
+
+  start(["bun", "server/index.ts"], {
+    OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_PROVIDER: "litellm",
+  });
+  start(["bun", "web/serve.ts"], { OBOT_WEB_PORT: String(WEB_PORT) });
+  await waitFor(`${api}/v1/health`);
+  await waitFor(`${web}/`);
+
+  // 1. health + provider discovery
+  const h = await get("/v1/health");
+  check("backend health", h.status === "ok", `components=${h.components?.length}`);
+  const runner = h.components?.find((c: any) => c.kind === "runner");
+  check("provider is litellm", runner?.detail?.includes("provider=litellm") === true, runner?.detail);
+  check("model is the configured local model", runner?.detail?.includes("deepseek-v4.1-flash-1017") === true, runner?.detail);
+
+  // 2. web is a separate process serving a self-contained client
+  const html = await (await fetch(`${web}/`)).text();
+  check("web index served by separate process", html.includes("obot") && html.includes("app.js"));
+  const appJs = await (await fetch(`${web}/app.js`)).text();
+  check("web client speaks the /v1 API", ["/v1/health", "/v1/workspaces", "/v1/feed", "/v1/stream", "/chat"].every((s) => appJs.includes(s)));
+  check("web client is dependency-free", !/\bfrom\s+["']https?:/.test(appJs) && !/<script[^>]+src=["']https?:/i.test(html));
+  check("web client only posts from the composer", appJs.includes("addEventListener('submit'") && appJs.includes("EventSource"));
+  const css = await fetch(`${web}/style.css`);
+  check("web stylesheet served", css.status === 200 && (css.headers.get("content-type") ?? "").includes("text/css"));
+
+  // 3. workspace creation
+  const created = await post("/v1/workspaces", { name: "E2E", kind: "app" });
+  check("workspace created", created.status === 201 && /^ws_/.test(created.data.id), created.data.id);
+  const ws: Workspace = created.data;
+  check("coordinator agent assigned", /^agt_/.test(ws.coordinator), ws.coordinator);
+
+  // 4. no synthetic greeting on connect
+  const empty = await get(`/v1/workspaces/${ws.id}/chat`);
+  check("no spammy 'hi' on connect", Array.isArray(empty.data) && empty.data.length === 0, `messages=${empty.data?.length}`);
+
+  // 5. open the resumable stream before sending
+  const ac = new AbortController();
+  const sseRes = await fetch(`${api}/v1/stream?after=0`, { signal: ac.signal });
+  check("SSE stream opens as text/event-stream", (sseRes.headers.get("content-type") ?? "").includes("text/event-stream"));
+  let sseBuf = "";
+  const reader = sseRes.body!.getReader();
+  const sseTask = (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuf += new TextDecoder().decode(value);
+      }
+    } catch {
+      /* aborted */
+    }
+  })();
+  await waitUntil(() => sseBuf.includes(": connected"));
+  check("SSE connected", sseBuf.includes(": connected"));
+
+  // 6. real message → real model reply
+  const prompt = `Reply with exactly OBOT-E2E-${nonce}. No preamble.`;
+  const msgId = `in_e2e_${nonce.toLowerCase()}`;
+  const started = Date.now();
+  const sent = await post(`/v1/workspaces/${ws.id}/chat`, { id: msgId, text: prompt, via: "api" });
+  const elapsed = Date.now() - started;
+  check("chat POST succeeded", sent.status === 200, `status=${sent.status} ${sent.data?.userMessage ?? ""}`);
+  const reply: ChatMessage = sent.data;
+  check("reply is from the coordinator, not an echo", reply.from !== "owner" && /^agt_/.test(reply.from), reply.from);
+  check("reply contains the real model's answer", reply.text.includes(`OBOT-E2E-${nonce}`), reply.text.slice(0, 120));
+  check("reply is not the prompt", reply.text !== prompt);
+  check("reply carries a markdown card", reply.cards?.[0]?.kind === "markdown");
+  console.log(`    inference ${elapsed}ms provider=litellm reply=${JSON.stringify(reply.text.slice(0, 140))}`);
+
+  // 7. history + feed projections
+  const history = await get(`/v1/workspaces/${ws.id}/chat`);
+  check("history has owner + coordinator turns", history.data.length === 2, `count=${history.data.length}`);
+  check("history order is owner then coordinator", history.data[0]?.from === "owner" && history.data[1]?.from !== "owner");
+  const feed = await get("/v1/feed");
+  check("ambient feed has the coordinator turn", feed.data.some((f: FeedItem) => f.text.includes(`OBOT-E2E-${nonce}`)));
+
+  // 8. live sync + resumable seq
+  await waitUntil(() => sseBuf.includes("event: feed.item") && sseBuf.includes(nonce));
+  check("SSE delivered feed.item live", sseBuf.includes(`event: feed.item`) && sseBuf.includes(nonce));
+  const sseId = /id: (\d+)\nevent: feed.item/.exec(sseBuf)?.[1];
+  check("SSE id is a ledger seq", Number(sseId) > 0, `seq=${sseId}`);
+  const replayFull = await readSseUntil(`${api}/v1/stream?after=0`, {}, (t) => t.includes("event: entry.appended") && t.includes("event: feed.item"));
+  check("after= replay returns both ledger events", replayFull.includes("event: entry.appended") && replayFull.includes("event: feed.item"));
+  const replayResume = await readSseUntil(`${api}/v1/stream`, { "Last-Event-ID": "1" }, (t) => t.includes("event: feed.item"));
+  check("Last-Event-ID resume skips earlier events", replayResume.includes("event: feed.item") && !replayResume.includes("event: entry.appended"));
+
+  ac.abort();
+  await sseTask.catch(() => {});
+
+  // 9. idempotency
+  const repeat = await post(`/v1/workspaces/${ws.id}/chat`, { id: msgId, text: prompt, via: "api" });
+  check("idempotent replay returns the same reply", repeat.data?.id === reply.id);
+  const afterRepeat = await get(`/v1/workspaces/${ws.id}/chat`);
+  check("idempotent replay adds no messages", afterRepeat.data.length === 2, `count=${afterRepeat.data.length}`);
+  const mismatch = await post(`/v1/workspaces/${ws.id}/chat`, { id: msgId, text: "different text" });
+  check("same id with different text is rejected", mismatch.status === 409 && mismatch.data?.code === "idempotency_mismatch");
+
+  // 10. a second, independent client (CLI) attaches to the same API
+  const cliNonce = `CLI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const cli = Bun.spawn(["bun", "clients/cli.ts", "--api", api, "--workspace", ws.id, "--text", `Reply with exactly ${cliNonce}. No preamble.`], {
+    cwd: APP_DIR, stdio: ["ignore", "pipe", "inherit"],
+  });
+  const cliOut = await new Response(cli.stdout).text();
+  const cliCode = await cli.exited;
+  check("CLI client works against the same API", cliCode === 0 && cliOut.includes(cliNonce), `rc=${cliCode} out=${cliOut.trim().slice(0, 100)}`);
+
+  // 10b. the real shipped web/app.js, driven through a minimal DOM against the live backend
+  const uiNonce = `UI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const ui = await runUiHarness(api, uiNonce);
+  check("web UI sends no greeting on load", ui.postsOnLoad === 0, ui.detail);
+  check("web UI posts exactly one message on submit", ui.postsAfterSubmit === 1, ui.detail);
+  check("web UI renders the real model reply", ui.ok, ui.detail);
+  console.log(`    ${ui.detail}`);
+
+  // 11. the ACP provider (pointed at the local model) also answers end to end
+  const acpDb = join(TMP, "e2e-acp.db");
+  for (const f of [acpDb, `${acpDb}-wal`, `${acpDb}-shm`]) rmSync(f, { force: true });
+  start(["bun", "server/index.ts"], {
+    OBOT_PORT: String(ACP_PORT), OBOT_DB: acpDb, OBOT_PROVIDER: "acp",
+  });
+  await waitFor(`${acpApi}/v1/health`);
+  const acpWs = (await (await fetch(`${acpApi}/v1/workspaces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "ACP", kind: "app" }) })).json()) as Workspace;
+  const acpPrompt = `Reply with exactly OBOT-ACP-${nonce}. No preamble.`;
+  const acpReply = (await (await fetch(`${acpApi}/v1/workspaces/${acpWs.id}/chat`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: `in_acp_${nonce.toLowerCase()}`, text: acpPrompt }),
+    signal: AbortSignal.timeout(120_000),
+  })).json()) as ChatMessage;
+  check("ACP provider answers end to end", typeof acpReply.text === "string" && acpReply.text.includes(`OBOT-ACP-${nonce}`), String(acpReply.text ?? acpReply).slice(0, 140));
+  const acpHistory = await (await fetch(`${acpApi}/v1/workspaces/${acpWs.id}/chat`)).json();
+  check("ACP path sends no greeting", acpHistory.data.length === 2, `count=${acpHistory.data.length}`);
+}
+
+let verdict = "NOT VERIFIED";
+let failure = "";
+try {
+  await main();
+  verdict = "VERIFIED";
+  console.log(`\nVERIFIED — ${results.length} checks passed\n`);
+  for (const r of results) console.log(`  ${r}`);
+  process.exitCode = 0;
+} catch (err) {
+  failure = String(err);
+  console.error(`\nNOT VERIFIED — ${results.length} checks passed before failure\n`);
+  for (const r of results) console.error(`  ${r}`);
+  console.error(`\n${failure}`);
+  process.exitCode = 1;
+} finally {
+  // Durable evidence: the gate writes its own verdict instead of relying on a transcript.
+  writeFileSync(join(APP_DIR, "test/last-run.log"), [
+    `ts=${new Date().toISOString()}`,
+    `verdict=${verdict}`,
+    `checks=${results.length}`,
+    ...(failure ? [`failure=${failure.replace(/\n/g, " ")}`] : []),
+    ...results,
+    "",
+  ].join("\n"));
+  stopAll();
+  await Bun.sleep(400);
+}
