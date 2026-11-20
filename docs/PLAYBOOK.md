@@ -111,3 +111,72 @@ Each unit is an experiment. State the hypothesis, make the smallest change, meas
 ## E. Hand-back check
 
 The final check runs D1–D9 against the live system, not the harness. A recurring correction becomes a gate: S0's regex check, S2's `inflight` re-send with its test "a request the agent lost when killed is re-sent on resume", and S3's brief-rebuild invariant.
+
+## F. Refined plan (2026-11-20): local inference first, thin slice before the full build
+
+Written under `/poteto-mode` after re-reading the contract, all four spikes, REQUIREMENTS, REVIEW, BACKTEST and DECISIONS. It refines §B. §A's five-day D1–D9 predicate is unchanged and still the real definition of done.
+
+### What the experiments actually established
+
+| Spike | VERIFIED | Still unproven |
+|---|---|---|
+| S0 `event-core` | 9/9 CEL fast path; caught the `(?i)` RE2-at-runtime trap | no durable store, no live sources |
+| S1 `paseo-hands` | Paseo can broker; `status:"error"` must be treated as a failed run | no reattach after restart |
+| S2 `outer-loop` | 7/7 × 5 runs; real `omp acp` SIGKILL → resume; `inflight` re-send | MCP tools, remote runner, watchdog |
+| S3 `context-engine` | B1–B10 green ×3; real `omp acp` → `opencode acp` rollover ×2 | session cursor persistence, model-driven consolidation |
+
+The `AcpRunner` in `spikes/outer-loop/src/acp-runner.ts` is real, reusable code, not a sketch.
+
+### The premise that needed fixing
+
+§B sequenced P1 (10–13 k LOC of supervisor + context engine + MCP tools on SQLite) **before anything a person could use**. README said "No product code yet". Every gate in §B is a harness gate: no real client, no real inference, no real UI. A plan that cannot be falsified by a human sending one message is not yet testable.
+
+Two findings changed it:
+
+1. **Local inference is already a first-class contract choice.** `RuntimeChoice` includes `{ kind: "completion"; runner; endpoint; model; credential }` — "A chat-completions model wrapped by obot's ACP adapter" (`contract/config.ts:105-109`). `RouterConfig.decision` already allows `"chat"` over a LiteLLM endpoint (`config.ts:203-209`). Leveraging local inference needs no new ontology, only a working runtime.
+2. **Both inference paths must be probed, not assumed.** Plain `opencode acp` reaches a real ACP session but fails at inference with `provider.quota` ("Insufficient balance", OpenCode Models credits). Pointed at `gx10-litellm/deepseek-v4.1-flash-1017` via `OPENCODE_MODEL`, it answers `PONG-ACP.` in 7.4 s. Direct LiteLLM returns `PONG-42` in <1 s. Both now sit behind one provider port.
+
+### Reordered phases
+
+```mermaid
+flowchart LR
+  S0[S0 ✅] --> P0b
+  S2[S2 ✅] --> P0b[P0' baseline gates + inference probes ✅]
+  S3[S3 ✅] --> P0b
+  P0b --> P1a[P1a thin slice: backend + web + CLI ✅]
+  P1a --> P1b[P1b full supervisor + context engine on SQLite]
+  P1b --> P2[P2 coder + reviewer bots]
+  P1b --> P3b[P3b ambient UI: needs-you, cards, session drill-down]
+  P1b --> P4[P4 intake + routing]
+  P4 --> P5[P5 router eval]
+  P2 & P3b & P4 & P5 --> P9[P9 5-day D1–D9]
+```
+
+Changes from §B:
+
+- **P0'** (new, done): capture the four contract gates as a baseline and probe both inference paths before writing product code.
+- **P1a** (new, done): a thin vertical slice — 8 of the contract's 130 operations, one append-only ledger, one provider port, one web client, one CLI client. Pulls the web UI forward from P3, as DECISIONS #18 ("Web first") asked.
+- **P1b** = the old P1 (supervisor + context engine + MCP tools). Now it lands on a running front door instead of a harness.
+- P5 stays off the critical path, as §B already argued.
+- **Added constraint**: connecting never emits a greeting. A synthetic "hi" is not a message; it is noise that corrupts both the ledger and trust. Encoded as a gate, not a preference.
+
+### Slice gate (falsifiable)
+
+`cd app && bun run e2e` starts four child processes (LiteLLM backend, web server,
+a second backend running the ACP provider, and a CLI client) and checks 34
+predicates against the real artifact. Result on 2026-11-20: **VERIFIED, 34/34**, including real model replies through both `litellm` and `acp`, zero `/chat` POSTs on connect (server and the real `web/app.js`), `Last-Event-ID` resume, idempotency, and a rendered reply. The gate writes its own verdict to `app/test/last-run.log`. `bun run typecheck` is clean; all four `contract/` gates remain green and `contract/` was not modified.
+
+### Requirement mapping for the slice
+
+HUM-3 (chat with coordinator), IDN-3 (coordinator never executes), HUM-1 (ambient feed), HUM-7 (typed cards), HUM-8 (multi-client live sync), API-1 (versioned `/v1` from the typed contract), API-2 (idempotent writes), API-5 (resumable SSE), EXE-1 / EXE-3 (inference-agnostic, runtime fallback), RTE-6 (pluggable decision endpoint), CTX-1 (ledger as truth), OPS-6 (self-hosted single process).
+
+**Gap to close when requirements are next revised:** no numbered requirement says "local inference". It is currently covered only by EXE-1, EXE-3 and RTE-6, and RESEARCH.md:80 calls a local router on the GX10 "an option". Adding one would mean a new `@req` tag and re-running `bun run check` / `gen --check`; deliberately not done in this slice to keep the traceability gate stable.
+
+### Open
+
+- Pixel-level UI appearance is **INCONCLUSIVE** (no headless browser installed); verified structurally and behaviorally.
+- Token-level streaming is absent because `POST /v1/workspaces/{ws}/chat` returns one `ChatMessage`. Decide in P3b whether to add a stream endpoint or keep SSE projections.
+- The feed carries coordinator turns only; owner turns arrive live via `entry.appended`.
+- P1b still owns the chaos test, MCP tools, and the D5 brief-rebuild invariant.
+
+Decision trail: `docs/TRAIL-SLICE-1.tsv`. Decision rows: `docs/DECISIONS.md` #33–#41.
