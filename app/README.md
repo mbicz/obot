@@ -1,11 +1,13 @@
-# obot — product slice 1
+# obot — ambient core
 
-The first runnable product code in this repo. Before this, `obot` was requirements +
-a typed contract + four spikes, with **no product code**. This slice implements the
-smallest real vertical path: a human types a message in a web UI, a **separate
-backend process** records it in a ledger, asks a **local inference model** for a
-reply, and pushes the reply back over a client-agnostic `/v1` API and a resumable
-event stream.
+The first complete vertical of the ambient agent framework. A human talks to a
+coordinator, but the primary surface is an ambient workspace: durable tasks run as
+leased runs in replaceable sessions, results and questions reach a typed feed, and
+only what needs the owner reaches **Needs you**. The backend is a separate process;
+the web client, CLI and any HTTP/SSE client attach to the same `/v1` API.
+
+See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md) for architecture, configuration,
+CLI presets, verification evidence and remaining gaps.
 
 ## Run it
 
@@ -24,6 +26,11 @@ bun run cli -- --text "What is the ledger?"
 # one command that proves the whole thing
 bun run e2e
 bun run typecheck
+bun test
+
+# deterministic ambient proof (no external inference)
+cd ..
+bun .cursor/skills/verify-obot/scripts/prove.ts
 ```
 
 Open `http://127.0.0.1:5173/?api=http://127.0.0.1:8787`. Nothing is sent until you
@@ -35,11 +42,18 @@ type; connecting never manufactures a "hi".
   web SPA (port 5173) ─┐
   CLI client          ─┼─ HTTP /v1 + SSE ─> backend (port 8787)
   future mobile/Slack ─┘                     │
-                                            ├─ Ledger (bun:sqlite, append-only)
-                                            ├─ InferenceProvider port
-                                            │    ├─ litellm  (default)
-                                            │    └─ acp      (opencode acp)
-                                            └─ projections: chat / feed / stream
+                                            ├─ Ledger (bun:sqlite, versioned migrations)
+                                            ├─ ChatService (durable claims, coalescing)
+                                            ├─ Supervisor (leases, recovery, watchdog)
+                                            ├─ AmbientLoop (schedules, triggers, intake)
+                                            ├─ ContextCompiler (deterministic briefs)
+                                            ├─ AuthorityBroker (grants, actions, Attention)
+                                            ├─ RuntimeRegistry
+                                            │    ├─ acp         (direct ACP process)
+                                            │    ├─ cli         (argv-only shell-out + resume)
+                                            │    ├─ completion  (LiteLLM chat completion)
+                                            │    └─ fake        (deterministic tests)
+                                            └─ projections: chat / feed / tasks / stream
 ```
 
 The backend is a **separate process** from every client. The contract between them
@@ -47,10 +61,10 @@ is HTTP + SSE only, so a mobile app, a Slack DM mirror, or an AG-UI/AHP surface
 attaches without changing the server (DECISIONS #18, API-5, HUM-8).
 
 The **append-only ledger is the truth** (DECISIONS #24). Chat history, the ambient
-feed, and stream events are projections of the same `seq`; the SSE `id` is that
-`seq`, so `Last-Event-ID` resumes without gaps (API-5). An owner input is durable
-*before* inference starts (DECISIONS #20: zero lost inputs). `POST .../chat` is
-idempotent on the client-supplied `InputId` (API-2).
+feed, task rows, and stream events are projections of durable state; the SSE `id` is
+the durable event sequence, so `Last-Event-ID` resumes without gaps (API-5). An owner
+input is durable *before* inference starts (DECISIONS #20: zero lost inputs).
+`POST .../chat` is idempotent on the client-supplied `InputId` (API-2).
 
 ## Inference
 
@@ -72,45 +86,50 @@ opens a session, it does not prompt.
 
 ## The `/v1` subset implemented
 
-The typed contract has 130 operations; this slice implements the eight on the
-critical path. Response shapes match `contract/*.ts`.
+The typed contract has 130 operations; this vertical implements the critical ambient
+core plus the client-facing controls. Response shapes follow `contract/*.ts`.
 
-| Operation | Purpose |
+| Group | Operations |
 |---|---|
-| `GET /v1/health` | provider/model/status for client chrome |
-| `GET /v1/workspaces` | list workspaces |
-| `POST /v1/workspaces` | create workspace + coordinator agent (IDN-3) |
-| `GET /v1/workspaces/{ws}` | workspace |
-| `GET /v1/workspaces/{ws}/chat` | conversation history (HUM-3) |
-| `POST /v1/workspaces/{ws}/chat` | send a message, get the reply (HUM-3) |
-| `GET /v1/feed` | ambient feed (HUM-1) |
-| `GET /v1/stream` | resumable SSE: `entry.appended`, `feed.item` (HUM-8, API-5) |
+| system | health, metrics, me |
+| workspaces | list/create/get/patch, coordinator chat/history |
+| identity | agents, pause/resume/archive, roles |
+| work | tasks and controls, inputs, runs, sessions, transcripts |
+| ambient | schedules, checks, event triggers, firings, webhooks, generic intake |
+| people | feed, Attention and answers |
+| authority | grants, actions, runtime probes, sources |
+| stream | durable resumable SSE for all server event types |
 
-Deliberate simplifications, documented rather than hidden: workspace creation
-accepts `{name, kind}` and the server fills `router`/`repos`/`maxConcurrentRuns`;
-bearer auth is off unless `OBOT_TOKEN` is set; the feed currently contains
-coordinator turns only; there is no token-level streaming (the contract's chat
-operation returns one `ChatMessage`). Everything else in `contract/` is untouched.
+Deliberate simplifications are documented in [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md):
+workspace creation accepts `{name, kind}` and fills the rest; bearer auth is optional;
+templates, policies, skills, knowledge, consolidation, views, exports, budgets, tokens,
+outbound deliveries, and the remaining contract operations are not in this vertical.
 
 ## Verification
 
-`bun run e2e` starts four child processes — the LiteLLM backend, the web server,
-a second backend running the ACP provider, and a CLI client — then checks 34
-predicates against the real artifact: real model replies from both providers,
-empty history on connect, SSE live delivery and `Last-Event-ID` replay,
-idempotency, and the actual shipped `web/app.js` driven through a minimal DOM
-(zero `/chat` POSTs on load, one on submit, real reply rendered). It prints
-`VERIFIED` or `NOT VERIFIED`, writes its verdict to `app/test/last-run.log`, and
-exits non-zero on failure.
+`bun run e2e` starts four child processes — the LiteLLM backend, the web server, a
+second backend running the ACP provider, and a CLI client — then checks 34 predicates
+against the real artifact: real model replies from both providers, empty history on
+connect, SSE live delivery and `Last-Event-ID` replay, idempotency, and the actual
+shipped `web/app.js` driven through a minimal DOM (zero `/chat` POSTs on load, one on
+submit, real reply rendered). It prints `VERIFIED` or `NOT VERIFIED`, writes its verdict
+to `app/test/last-run.log`, and exits non-zero on failure.
 
-The four `contract/` gates (`typecheck`, `check`, `gen -- --check`, `lint`) stay
-green; the contract was not modified. Pixel-level visual appearance is
-**INCONCLUSIVE** — no headless browser is installed in this environment; the UI
-is verified structurally and behaviorally only.
+`bun test` covers domain rules, migrations and SQLite invariants, supervisor recovery,
+ambient triggers and overlap, direct ACP and CLI shell-out resume, authority, the API,
+and the shipped UI. `bun .cursor/skills/verify-obot/scripts/prove.ts` runs a deterministic
+ambient proof without external inference.
+
+The four `contract/` gates (`typecheck`, `check`, `gen -- --check`, `lint`) stay green
+after the intentional `RuntimeChoice.cli` and webhook-secret additions. Pixel-level
+visual appearance is **INCONCLUSIVE** — no headless browser is installed in this
+environment; the UI is verified structurally and behaviorally only.
 
 ## What this is not
 
-Not the ambient/proactive outer loop. Schedules, triggers, CEL routing, the
-supervisor, leases, recovery, curated memory, and the 5-day D1–D9 predicate remain
-in `docs/PLAYBOOK.md` §A/§B. This slice is the front door that lets a human exercise
-the real data path while that work lands.
+The core vertical is not the full 80-requirement product. Templates, policies, skills,
+knowledge, consolidation, views, exports, budgets, tokens, signed outbound webhooks,
+channel deliveries, remote runners, and the 5-day D1–D9 predicate remain in
+`docs/PLAYBOOK.md`. Authority has one argv executor; GitHub/Slack/Linear/email
+executors are not implemented. See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md)
+for the exact coverage and gaps.

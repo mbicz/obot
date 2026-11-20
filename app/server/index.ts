@@ -1,22 +1,45 @@
 import { loadConfig } from "./config.ts";
-import { COORDINATOR_ID, Ledger } from "./ledger.ts";
-import { COORDINATOR_SOUL, makeProvider, type Turn } from "./providers.ts";
+import { COORDINATOR_ID, Ledger, newId } from "./ledger.ts";
+import { makeProvider } from "./providers.ts";
+import { ChatService, IdempotencyMismatch } from "./chat-service.ts";
+import { Supervisor } from "./supervisor.ts";
+import { RuntimeRegistry } from "./runtime.ts";
+import { AmbientLoop } from "./ambient.ts";
+import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
+import { validateCel, validateTrigger } from "./domain.ts";
 import type {
-  ApiError, ChatMessage, ErrorCode, FeedItem, Health, Page, ServerEvent, Workspace, WorkspaceId,
+  Action, ActionClass, Agent, ApiError, Attention, ChatMessage, Envelope, ErrorCode, FeedItem, Health,
+  Input, Page, Role, Run, ServerEvent, Session, Source, Task, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
 const ledger = new Ledger(cfg, cfg.dbPath);
 const provider = makeProvider(cfg);
+const chatService = new ChatService(ledger, provider);
+const runtimes = new RuntimeRegistry(cfg, provider);
+const supervisor = new Supervisor(ledger, runtimes, cfg);
+const ambient = new AmbientLoop(ledger, supervisor, provider);
+const broker = new AuthorityBroker(ledger, cfg, cfg.actionCommand ? new LocalCommandExecutor(cfg.actionCommand) : undefined);
 const bootAt = new Date().toISOString();
+
+// Ensure the durable defaults exist for a fresh or upgraded database.
+ledger.defaultRole();
+for (const workspace of ledger.listWorkspaces().data) {
+  if (!ledger.getAgent(workspace.coordinator)) {
+    ledger.ensureAgent(workspace.coordinator, workspace.id, "Coordinator", "Own the conversation. Route, never execute.");
+  }
+  ledger.workerFor(workspace.id);
+}
 
 const CORS = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "access-control-allow-headers": "authorization, content-type, idempotency-key, last-event-id",
 };
 
 const subscribers = new Set<(events: ServerEvent[]) => void>();
+let published = ledger.latestSeq();
+
 function publish(events: ServerEvent[]): void {
   for (const fn of subscribers) {
     try {
@@ -24,6 +47,17 @@ function publish(events: ServerEvent[]): void {
     } catch {
       subscribers.delete(fn);
     }
+  }
+}
+
+/** Push every durable event committed since the last flush to live SSE clients. */
+function flush(): void {
+  for (;;) {
+    const events = ledger.eventsAfter(published);
+    if (!events.length) return;
+    published = events[events.length - 1]!.seq;
+    publish(events);
+    if (events.length < 500) return;
   }
 }
 
@@ -55,11 +89,19 @@ async function readBody(req: Request): Promise<Record<string, unknown> | undefin
   }
 }
 
+function limit(url: URL, fallback = 50): number {
+  return Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? fallback) || fallback));
+}
+
 function health(): Health {
+  const openAttention = ledger.listAttention({ state: "open" }).data.length;
+  const stuckRuns = ledger.stuckRuns(cfg.watchdogMs).length;
   return {
     status: "ok",
     components: [
       { kind: "store", id: "sqlite", status: "ok", since: bootAt, detail: cfg.dbPath },
+      { kind: "scheduler", id: "ambient", status: "ok", since: bootAt, detail: `tick=${cfg.supervisorTickMs}ms` },
+      { kind: "watchdog", id: "runs", status: "ok", since: bootAt, detail: `stuckAfter=${cfg.watchdogMs}ms` },
       {
         kind: "runner",
         id: provider.id,
@@ -67,9 +109,10 @@ function health(): Health {
         since: bootAt,
         detail: `provider=${provider.id} model=${cfg.litellm.model}`,
       },
+      { kind: "outbox", id: "events", status: "ok", since: bootAt, detail: `seq=${ledger.latestSeq()}` },
     ],
-    stuckRuns: 0,
-    openAttention: 0,
+    stuckRuns,
+    openAttention,
   };
 }
 
@@ -88,7 +131,13 @@ function sse(req: Request, url: URL): Response {
           controller.enqueue(encoder.encode(`id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`));
         }
       };
-      send(ledger.eventsAfter(after));
+      let cursor = after;
+      for (;;) {
+        const replay = ledger.eventsAfter(cursor);
+        send(replay);
+        if (replay.length < 500) break;
+        cursor = replay[replay.length - 1]!.seq;
+      }
       controller.enqueue(encoder.encode(": connected\n\n"));
       const listener = (events: ServerEvent[]): void => send(events);
       subscribers.add(listener);
@@ -117,6 +166,12 @@ function sse(req: Request, url: URL): Response {
   });
 }
 
+function startTask(task: Task, reason: Run["reason"]): void {
+  void supervisor.startTask(task, reason)
+    .catch((error) => console.error(`[supervisor] start ${task.id} failed`, error))
+    .finally(flush);
+}
+
 async function chat(ws: WorkspaceId, req: Request): Promise<Response> {
   if (!ledger.getWorkspace(ws)) return apiError("not_found", "Workspace not found", 404);
   const body = await readBody(req);
@@ -135,53 +190,17 @@ async function chat(ws: WorkspaceId, req: Request): Promise<Response> {
   const via = body.via;
   const channel: ChatMessage["via"] = via === "api" || via === "slack-dm" ? via : "web";
 
-  const prior = ledger.idempotencyGet(id);
-  if (prior) {
-    if (prior.requestText !== text) {
+  try {
+    const reply = await chatService.submit({ id, workspace: ws, text, via: channel });
+    flush();
+    return json(reply);
+  } catch (error) {
+    flush();
+    if (error instanceof IdempotencyMismatch) {
       return apiError("idempotency_mismatch", "Same id used with a different text", 409);
     }
-    const replay = ledger.messageById(prior.replyId);
-    if (replay) return json(replay);
+    return apiError("runner_unavailable", "The coordinator could not answer", 503, String(error).slice(0, 500));
   }
-
-  // The owner's input is durable before inference starts, so a crash never loses it.
-  const owner = ledger.append({
-    id, workspace: ws, kind: "chat.owner", actor: "owner", text, cards: [], via: channel,
-  });
-  publish([owner.event]);
-
-  const history = ledger.chat(ws, 0, 12).data;
-  const turns: Turn[] = [
-    { role: "system", text: COORDINATOR_SOUL },
-    ...history.map((m): Turn => ({ role: m.from === "owner" ? "user" : "assistant", text: m.text })),
-  ];
-
-  let replyText: string;
-  let elapsed = 0;
-  try {
-    const reply = await provider.reply(turns);
-    replyText = reply.text;
-    elapsed = reply.ms;
-  } catch (err) {
-    return apiError("runner_unavailable", "The coordinator could not answer", 503, String(err).slice(0, 500));
-  }
-
-  const replyId = `ent_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
-  const agent = ledger.append({
-    id: replyId,
-    workspace: ws,
-    kind: "chat.agent",
-    actor: COORDINATOR_ID,
-    text: replyText,
-    cards: [{ kind: "markdown", text: replyText }],
-    via: channel,
-  });
-  ledger.idempotencyPut(id, ws, text, replyId);
-  publish([agent.event]);
-
-  const message = ledger.messageById(replyId)!;
-  console.log(`[chat] ${ws} ${id} provider=${provider.id} ${elapsed}ms chars=${replyText.length}`);
-  return json(message);
 }
 
 async function route(req: Request): Promise<Response> {
@@ -194,15 +213,31 @@ async function route(req: Request): Promise<Response> {
 
   if (path === "/" && method === "GET") {
     return json({
-      name: "obot control plane (thin slice)",
-      version: "0.1.0",
+      name: "obot control plane",
+      version: "0.2.0",
       provider: provider.id,
       model: cfg.litellm.model,
+      runtime: cfg.runtimeDefault,
       api: "/v1",
       web: "run `bun app/web/serve.ts` for the separate web client process",
     });
   }
   if (path === "/v1/health" && method === "GET") return json(health());
+  if (path === "/v1/me" && method === "GET") {
+    return json({ token: { id: "tok_local", name: "local", kind: "owner", scopes: ["read", "write", "admin"], workspaces: "*", createdAt: bootAt }, owner: { name: "owner", email: "owner@localhost" } });
+  }
+  if (path === "/v1/metrics" && method === "GET") {
+    const open = ledger.listAttention({ state: "open" }).data.length;
+    return new Response([
+      `obot_events_total ${ledger.latestSeq()}`,
+      `obot_attention_open ${open}`,
+      `obot_stuck_runs ${ledger.stuckRuns(cfg.watchdogMs).length}`,
+      "",
+    ].join("\n"), { headers: { "content-type": "text/plain; charset=utf-8", ...CORS } });
+  }
+
+  // ───────── workspaces & chat ─────────
+
   if (path === "/v1/workspaces" && method === "GET") return json(ledger.listWorkspaces());
   if (path === "/v1/workspaces" && method === "POST") {
     const body = await readBody(req);
@@ -211,25 +246,36 @@ async function route(req: Request): Promise<Response> {
     }
     const kind = body.kind;
     const workspaceKind: Workspace["kind"] = kind === "personal" || kind === "project" ? kind : "app";
-    return json(ledger.createWorkspace(body.name.trim(), workspaceKind, COORDINATOR_ID), 201);
+    const workspace = ledger.createWorkspace(body.name.trim(), workspaceKind);
+    flush();
+    return json(workspace, 201);
+  }
+
+  const wsMatch = /^\/v1\/workspaces\/([^/]+)$/.exec(path);
+  if (wsMatch) {
+    const ws = ledger.getWorkspace(decodeURIComponent(wsMatch[1]!) as WorkspaceId);
+    if (!ws) return apiError("not_found", "Workspace not found", 404);
+    if (method === "GET") return json(ws);
+    if (method === "PATCH") {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      if (typeof body.name === "string" && body.name.trim()) {
+        ledger.db.query("UPDATE workspaces SET name = ? WHERE id = ?").run(body.name.trim(), ws.id);
+      }
+      flush();
+      return json(ledger.getWorkspace(ws.id));
+    }
   }
 
   const chatMatch = /^\/v1\/workspaces\/([^/]+)\/chat$/.exec(path);
   if (chatMatch) {
-    const ws = decodeURIComponent(chatMatch[1]) as WorkspaceId;
+    const ws = decodeURIComponent(chatMatch[1]!) as WorkspaceId;
     if (method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0) || 0;
-      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50) || 50));
-      const page: Page<ChatMessage> = ledger.chat(ws, after, limit);
+      const page: Page<ChatMessage> = ledger.chat(ws, after, limit(url));
       return json(page);
     }
     if (method === "POST") return chat(ws, req);
-  }
-
-  const wsMatch = /^\/v1\/workspaces\/([^/]+)$/.exec(path);
-  if (wsMatch && method === "GET") {
-    const ws = ledger.getWorkspace(decodeURIComponent(wsMatch[1]) as WorkspaceId);
-    return ws ? json(ws) : apiError("not_found", "Workspace not found", 404);
   }
 
   if (path === "/v1/feed" && method === "GET") {
@@ -241,14 +287,503 @@ async function route(req: Request): Promise<Response> {
 
   if (path === "/v1/stream" && method === "GET") return sse(req, url);
 
+  // ───────── agents & roles ─────────
+
+  if (path === "/v1/agents" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    return json(ledger.listAgents(ws ?? undefined));
+  }
+  if (path === "/v1/agents" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || typeof body.name !== "string" || typeof body.soul !== "string") {
+      return apiError("bad_request", "workspace, name and soul are required", 400);
+    }
+    const agent = ledger.createAgent({ workspace: body.workspace as WorkspaceId, name: body.name, soul: body.soul });
+    flush();
+    return json(agent, 201);
+  }
+
+  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive))?$/.exec(path);
+  if (agentMatch) {
+    const id = decodeURIComponent(agentMatch[1]!) as Agent["id"];
+    const verb = agentMatch[2];
+    if (verb === "pause" && method === "POST") { ledger.setAgentState(id, "paused"); flush(); return json(ledger.getAgent(id)); }
+    if (verb === "resume" && method === "POST") { ledger.setAgentState(id, "active"); flush(); return json(ledger.getAgent(id)); }
+    if (verb === "archive" && method === "POST") { ledger.setAgentState(id, "archived"); flush(); return json(ledger.getAgent(id)); }
+    if (method === "GET") {
+      const agent = ledger.getAgent(id);
+      if (!agent) return apiError("not_found", "Agent not found", 404);
+      const tasks = ledger.listTasks({ agent: id }).data;
+      return json({ ...agent, tasks: {
+        open: tasks.filter((t) => t.state === "queued" || t.state === "running").length,
+        waiting: tasks.filter((t) => t.state === "waiting").length,
+        blocked: tasks.filter((t) => t.state === "blocked").length,
+      } });
+    }
+    if (method === "PATCH") {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      if (typeof body.soul === "string") {
+        ledger.db.query("UPDATE agents SET soul = ?, soul_version = soul_version + 1, updated_at = ? WHERE id = ?").run(body.soul, new Date().toISOString(), id);
+      }
+      if (typeof body.name === "string") ledger.db.query("UPDATE agents SET name = ? WHERE id = ?").run(body.name, id);
+      flush();
+      return json(ledger.getAgent(id));
+    }
+  }
+
+  if (path === "/v1/roles" && method === "GET") return json(ledger.listRoles());
+  const roleMatch = /^\/v1\/roles\/([^/]+)$/.exec(path);
+  if (roleMatch) {
+    const id = decodeURIComponent(roleMatch[1]!) as Role["id"];
+    if (method === "GET") {
+      const role = ledger.getRole(id);
+      return role ? json(role) : apiError("not_found", "Role not found", 404);
+    }
+    if (method === "PUT") {
+      const body = await readBody(req);
+      if (!body || typeof body.instructions !== "string" || typeof body.name !== "string") {
+        return apiError("bad_request", "name and instructions are required", 400);
+      }
+      const role = ledger.putRole({
+        id,
+        name: body.name,
+        instructions: { text: body.instructions, version: 1, sha256: "" },
+        runtime: (body.runtime as Role["runtime"]) ?? { prefer: [], fallbackAfterErrors: 2 },
+        context: (body.context as Role["context"]) ?? { version: 1, budgetBytes: 16_384, inherit: "compile", sections: [] },
+        session: (body.session as Role["session"]) ?? { keepWarmSeconds: 0, rollover: { atContextFraction: 0.8, onAgentCompaction: "record" }, continuity: "fresh-per-run", correctiveWakes: 1, maxAttempts: 3, stuckAfter: "PT5M" },
+        skills: [], knowledge: [], tools: (body.tools as string[]) ?? [],
+        may: (body.may as Role["may"]) ?? {},
+        dispositions: (body.dispositions as Role["dispositions"]) ?? ["done", "quiet", "waiting", "blocked", "in_review", "delegated", "handoff", "failed"],
+        executes: Boolean(body.executes),
+      });
+      flush();
+      return json(role);
+    }
+  }
+
+  // ───────── tasks, inputs, runs, sessions ─────────
+
+  if (path === "/v1/tasks" && method === "GET") {
+    const filter = {
+      workspace: (url.searchParams.get("workspace") ?? undefined) as WorkspaceId | undefined,
+      agent: (url.searchParams.get("agent") ?? undefined) as Agent["id"] | undefined,
+      state: (url.searchParams.get("state") ?? undefined) as Task["state"] | undefined,
+      parent: (url.searchParams.get("parent") ?? undefined) as Task["id"] | undefined,
+    };
+    return json(ledger.listTasks(filter));
+  }
+  if (path === "/v1/tasks" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || typeof body.goal !== "string" || !body.goal.trim()) {
+      return apiError("bad_request", "workspace and goal are required", 400);
+    }
+    const workspace = ledger.getWorkspace(body.workspace as WorkspaceId);
+    if (!workspace) return apiError("not_found", "Workspace not found", 404);
+    const requestedAgent = (typeof body.agent === "string" ? body.agent : ledger.workerFor(workspace.id)) as Agent["id"];
+    const agent = requestedAgent === workspace.coordinator ? ledger.workerFor(workspace.id) : requestedAgent;
+    const role = (typeof body.role === "string" ? body.role : "role_worker") as Role["id"];
+    const task = ledger.createTask({
+      workspace: workspace.id,
+      agent,
+      role,
+      goal: body.goal.trim(),
+      parent: (body.parent ?? undefined) as Task["id"] | undefined,
+      priority: (body.priority as Task["priority"]) ?? "normal",
+      visibility: (body.visibility as Task["visibility"]) ?? "normal",
+      worktree: (body.worktree as Task["worktree"]) ?? undefined,
+      env: (body.env as Record<string, string>) ?? {},
+      contracts: (body.contracts as Task["contracts"]) ?? [],
+      subscriptions: (body.subscriptions as string[]) ?? [],
+      mandate: { strength: "explicit", scope: typeof body.mandateScope === "string" ? body.mandateScope : "task only", grantedBy: "ent_owner" as never, policyVersion: "v1" },
+      createdBy: { trust: "owner" },
+    });
+    if (typeof body.input === "string" && body.input.trim()) {
+      ledger.addInput({ task: task.id, text: body.input.trim(), source: { trust: "owner", kind: "ui" } });
+    }
+    flush();
+    startTask(task, "start");
+    return json(task, 201);
+  }
+
+  const taskMatch = /^\/v1\/tasks\/([^/:]+)(?::(cancel|pause|resume|follow|rollover))?$/.exec(path);
+  if (taskMatch) {
+    const id = decodeURIComponent(taskMatch[1]!) as Task["id"];
+    const verb = taskMatch[2];
+    const task = ledger.getTask(id);
+    if (!task) return apiError("not_found", "Task not found", 404);
+    if (method === "GET" && !verb) return json(ledger.taskDetail(id));
+    if (method === "PATCH" && !verb) {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      const updated = ledger.updateTask(id, {
+        goal: typeof body.goal === "string" ? body.goal : undefined,
+        priority: body.priority as Task["priority"] | undefined,
+        agent: body.agent as Agent["id"] | undefined,
+        role: body.role as Role["id"] | undefined,
+        contracts: body.contracts as Task["contracts"] | undefined,
+        visibility: body.visibility as Task["visibility"] | undefined,
+      });
+      flush();
+      return json(updated);
+    }
+    if (method === "POST" && verb === "cancel") {
+      const body = await readBody(req);
+      ledger.updateTask(id, { state: "cancelled" });
+      for (const attention of ledger.listAttention({ workspace: task.workspace, state: "open" }).data.filter((a) => a.task === id)) {
+        ledger.withdrawAttention(attention.id);
+      }
+      flush();
+      return json(ledger.getTask(id));
+    }
+    if (method === "POST" && verb === "pause") {
+      ledger.updateTask(id, { state: "paused" });
+      flush();
+      return json(ledger.getTask(id));
+    }
+    if (method === "POST" && verb === "resume") {
+      ledger.updateTask(id, { state: "queued" });
+      flush();
+      startTask(ledger.getTask(id)!, "input");
+      return json(ledger.getTask(id));
+    }
+    if (method === "POST" && verb === "follow") {
+      const body = await readBody(req);
+      ledger.updateTask(id, { followed: body?.follow !== false });
+      flush();
+      return json(ledger.getTask(id));
+    }
+    if (method === "POST" && verb === "rollover") {
+      for (const session of ledger.listSessions(id)) {
+        ledger.updateSession(session.ref, { closedReason: "rollover" });
+      }
+      // A queued input survives the live run's disposition and requeues the task for a
+      // fresh session on the next supervisor tick.
+      ledger.addInput({
+        task: id,
+        text: "Rollover requested. Start a fresh session from the latest checkpoint/brief.",
+        delivery: "followup",
+        source: { trust: "system", kind: "system" },
+      });
+      ledger.updateTask(id, { state: "queued" });
+      const started = await supervisor.startTask(ledger.getTask(id)!, "rollover");
+      flush();
+      const run = started ?? ledger.listRuns(id)[0];
+      return run ? json(run) : apiError("not_found", "No run to roll over", 404);
+    }
+  }
+
+  const inputsMatch = /^\/v1\/tasks\/([^/]+)\/inputs$/.exec(path);
+  if (inputsMatch) {
+    const id = decodeURIComponent(inputsMatch[1]!) as Task["id"];
+    const task = ledger.getTask(id);
+    if (!task) return apiError("not_found", "Task not found", 404);
+    if (method === "GET") return json(ledger.listInputs(id));
+    if (method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body.text !== "string" || !body.text.trim()) {
+        return apiError("bad_request", "text is required", 400);
+      }
+      const input = ledger.addInput({
+        id: (typeof body.id === "string" ? body.id : undefined) as Input["id"] | undefined,
+        task: id,
+        text: body.text.trim(),
+        delivery: (body.delivery as Input["delivery"]) ?? "followup",
+        source: (body.source as Input["source"]) ?? { trust: "owner", kind: "ui" },
+      });
+      if (task.state !== "running") ledger.updateTask(id, { state: "queued" });
+      flush();
+      startTask(ledger.getTask(id)!, "input");
+      return json(input, 201);
+    }
+  }
+
+  const runsMatch = /^\/v1\/tasks\/([^/]+)\/runs$/.exec(path);
+  if (runsMatch && method === "GET") {
+    const id = decodeURIComponent(runsMatch[1]!) as Task["id"];
+    if (!ledger.getTask(id)) return apiError("not_found", "Task not found", 404);
+    return json({ data: ledger.listRuns(id) });
+  }
+
+  const runMatch = /^\/v1\/runs\/([^/]+)(?:\/transcript)?$/.exec(path);
+  if (runMatch && method === "GET") {
+    const id = decodeURIComponent(runMatch[1]!) as Run["id"];
+    const run = ledger.getRun(id);
+    if (!run) return apiError("not_found", "Run not found", 404);
+    if (path.endsWith("/transcript")) return json(ledger.listTranscript(run.session));
+    return json(run);
+  }
+
+  const sessionMatch = /^\/v1\/sessions\/([^/]+)(?:\/transcript)?$/.exec(path);
+  if (sessionMatch && method === "GET") {
+    const ref = decodeURIComponent(sessionMatch[1]!) as Session["ref"];
+    const session = ledger.getSession(ref);
+    if (!session) return apiError("not_found", "Session not found", 404);
+    if (path.endsWith("/transcript")) return json(ledger.listTranscript(ref));
+    return json(session);
+  }
+
+  // ───────── triggers, firings, webhooks ─────────
+
+  if (path === "/v1/triggers" && method === "GET") {
+    const filter = {
+      workspace: (url.searchParams.get("workspace") ?? undefined) as WorkspaceId | undefined,
+      kind: (url.searchParams.get("kind") ?? undefined) as Trigger["kind"] | undefined,
+    };
+    const page = ledger.listTriggers(filter);
+    return json({ ...page, data: page.data.map((t) => ({ ...t, nextFireAt: ledger.getTriggerNext(t.id) })) });
+  }
+  const triggerMatch = /^\/v1\/triggers\/([^/:]+)(?::(fire|rotateSecret))?$/.exec(path);
+  if (triggerMatch) {
+    const id = decodeURIComponent(triggerMatch[1]!) as Trigger["id"];
+    const verb = triggerMatch[2];
+    if (method === "PUT" && !verb) {
+      const body = await readBody(req);
+      if (!body || typeof body.kind !== "string" || typeof body.workspace !== "string") {
+        return apiError("bad_request", "kind and workspace are required", 400);
+      }
+      const trigger = { ...body, id } as Trigger;
+      const errors = validateTrigger(trigger);
+      if (errors.length) return apiError("bad_request", "Invalid trigger", 400, errors);
+      const stored = ledger.putTrigger(trigger);
+      flush();
+      return json({ ...stored, nextFireAt: ledger.getTriggerNext(id) });
+    }
+    if (method === "DELETE" && !verb) {
+      const removed = ledger.deleteTrigger(id);
+      flush();
+      return removed ? json({ removed: true }) : apiError("not_found", "Trigger not found", 404);
+    }
+    if (method === "POST" && verb === "fire") {
+      try {
+        const firing = await ambient.fireNow(id);
+        flush();
+        return json(firing);
+      } catch {
+        return apiError("not_found", "Trigger not found", 404);
+      }
+    }
+    if (method === "POST" && verb === "rotateSecret") {
+      const trigger = ledger.getTrigger(id);
+      if (!trigger || trigger.kind !== "webhook") return apiError("not_found", "Webhook trigger not found", 404);
+      const secret = `whsec_${crypto.randomUUID().replace(/-/g, "")}`;
+      ledger.putTrigger({ ...trigger, secret });
+      flush();
+      return json({ url: `/v1/hooks/${id}/${secret}` });
+    }
+  }
+
+  const firingsMatch = /^\/v1\/triggers\/([^/]+)\/firings$/.exec(path);
+  if (firingsMatch && method === "GET") {
+    return json(ledger.listFirings(decodeURIComponent(firingsMatch[1]!) as Trigger["id"]));
+  }
+
+  if (path === "/v1/triggers:test" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.when !== "string") return apiError("bad_request", "when is required", 400);
+    const errors = validateCel(body.when);
+    return json({ matched: [], errors });
+  }
+
+  const hookMatch = /^\/v1\/hooks\/([^/]+)\/([^/]+)$/.exec(path);
+  if (hookMatch && method === "POST") {
+    const triggerId = decodeURIComponent(hookMatch[1]!) as Trigger["id"];
+    const secret = decodeURIComponent(hookMatch[2]!);
+    const body = (await readBody(req)) ?? {};
+    try {
+      const firing = await ambient.fireWebhook(triggerId, secret, body);
+      flush();
+      return json({ firing });
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("unauthorized")) return apiError("unauthorized", "Invalid webhook secret", 401);
+      return apiError("not_found", "Webhook trigger not found", 404);
+    }
+  }
+
+  // ───────── generic intake & dispositions ─────────
+
+  if (path === "/v1/events" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.id !== "string" || typeof body.source !== "string" || typeof body.workspace !== "string") {
+      return apiError("bad_request", "id, source and workspace are required", 400);
+    }
+    const workspace = ledger.getWorkspace(body.workspace as WorkspaceId);
+    if (!workspace) return apiError("not_found", "Workspace not found", 404);
+    const envelope: Envelope = {
+      id: body.id,
+      source: body.source as Envelope["source"],
+      kind: typeof body.kind === "string" ? body.kind : "message",
+      where: typeof body.where === "string" ? body.where : body.source,
+      actor: (body.actor as Envelope["actor"]) ?? { id: "unknown", isBot: false, isSelf: false },
+      addressed: (body.addressed as Envelope["addressed"]) ?? [],
+      text: typeof body.text === "string" ? body.text : "",
+      ts: typeof body.ts === "number" ? body.ts : Date.now(),
+      threads: (body.threads as Envelope["threads"]) ?? [],
+      url: typeof body.url === "string" ? body.url : undefined,
+    };
+    const disposition = await ambient.intake(envelope, workspace.id);
+    flush();
+    return json(disposition, 202);
+  }
+  if (path === "/v1/events" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    if (!ws) return apiError("bad_request", "workspace is required", 400);
+    return json(ledger.listEventDispositions(ws));
+  }
+
+  // ───────── attention ─────────
+
+  if (path === "/v1/attention" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    const state = url.searchParams.get("state") as Attention["state"] | null;
+    return json(ledger.listAttention({ workspace: ws ?? undefined, state: state ?? undefined }));
+  }
+  const attentionMatch = /^\/v1\/attention\/([^/:]+)(?::answer)?$/.exec(path);
+  if (attentionMatch && method === "POST" && path.endsWith(":answer")) {
+    const id = decodeURIComponent(attentionMatch[1]!) as Attention["id"];
+    const attention = ledger.getAttention(id);
+    if (!attention) return apiError("not_found", "Attention not found", 404);
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    const option = typeof body.option === "string" ? body.option : undefined;
+    const answer = typeof body.text === "string" && body.text.trim()
+      ? body.text.trim()
+      : option;
+    if (!answer) return apiError("bad_request", "text or option is required", 400);
+    const inputId = newId("in") as Input["id"];
+    const answered = ledger.answerAttention(id, answer, option, inputId);
+    ledger.addInput({
+      id: inputId,
+      task: attention.task,
+      text: answer,
+      delivery: "followup",
+      source: { trust: "owner", kind: "ui" },
+    });
+    ledger.updateTask(attention.task, { state: "queued" });
+    if (attention.action) await broker.approve(attention.action as Action["id"]);
+    flush();
+    const task = ledger.getTask(attention.task);
+    if (task) startTask(task, "input");
+    return json(answered);
+  }
+
+  // ───────── authority ─────────
+
+  if (path === "/v1/grants" && method === "GET") {
+    return json(ledger.listGrants((url.searchParams.get("agent") ?? undefined) as Agent["id"] | undefined));
+  }
+  if (path === "/v1/grants" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.agent !== "string" || typeof body.class !== "string" || typeof body.target !== "string") {
+      return apiError("bad_request", "agent, class and target are required", 400);
+    }
+    const grant = ledger.createGrant({
+      agent: body.agent as Agent["id"],
+      class: body.class as ActionClass,
+      target: body.target,
+      scope: (body.scope as Action["authorization"] extends never ? never : Parameters<Ledger["createGrant"]>[0]["scope"]) ?? { kind: "perpetual" },
+      allowTainted: Boolean(body.allowTainted),
+      grantedBy: (typeof body.grantedBy === "string" ? body.grantedBy : "ent_owner") as never,
+    });
+    flush();
+    return json(grant, 201);
+  }
+  const grantMatch = /^\/v1\/grants\/([^/]+)$/.exec(path);
+  if (grantMatch && method === "DELETE") {
+    const removed = ledger.revokeGrant(decodeURIComponent(grantMatch[1]!) as never);
+    flush();
+    return json({ removed });
+  }
+
+  if (path === "/v1/actions" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.idempotencyKey !== "string" || typeof body.run !== "string" || typeof body.task !== "string" || typeof body.agent !== "string" || typeof body.class !== "string" || typeof body.target !== "string") {
+      return apiError("bad_request", "idempotencyKey, run, task, agent, class and target are required", 400);
+    }
+    try {
+      const action = await broker.act({
+        idempotencyKey: body.idempotencyKey,
+        run: body.run as Run["id"],
+        fence: Number(body.fence ?? 0),
+        task: body.task as Task["id"],
+        agent: body.agent as Agent["id"],
+        class: body.class as ActionClass,
+        target: body.target,
+        payload: body.payload,
+      });
+      flush();
+      return json(action, 201);
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("fence_stale")) return apiError("conflict", "Stale run fence", 409);
+      if (message.includes("unknown run")) return apiError("not_found", "Run not found", 404);
+      return apiError("bad_request", message.slice(0, 300), 400);
+    }
+  }
+  const actionMatch = /^\/v1\/actions\/([^/]+)$/.exec(path);
+  if (actionMatch && method === "GET") {
+    const action = ledger.getAction(decodeURIComponent(actionMatch[1]!) as Action["id"]);
+    return action ? json(action) : apiError("not_found", "Action not found", 404);
+  }
+
+  // ───────── runners & sources ─────────
+
+  if (path === "/v1/runners" && method === "GET") {
+    const runtimesInfo = await runtimes.probe();
+    return json({ data: [{
+      id: "rnr_local", name: "local", kind: "local", maxConcurrentSessions: cfg.maxConcurrentRuns,
+      state: "online", runtimes: runtimesInfo, lastSeenAt: new Date().toISOString(),
+    }] });
+  }
+  if (/^\/v1\/runners\/[^/]+:probe$/.test(path) && method === "POST") {
+    return json(await runtimes.probe());
+  }
+
+  if (path === "/v1/sources" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    return json(ledger.listSources(ws ?? undefined));
+  }
+  if (path === "/v1/sources" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || typeof body.kind !== "string") {
+      return apiError("bad_request", "workspace and kind are required", 400);
+    }
+    const source = ledger.createSource({
+      workspace: body.workspace as WorkspaceId,
+      kind: body.kind,
+      credential: typeof body.credential === "string" ? body.credential : "none",
+      config: (body.config as Record<string, unknown>) ?? {},
+      allow: (body.allow as string[]) ?? [],
+      bots: (body.bots as string[]) ?? [],
+    });
+    flush();
+    return json(source, 201);
+  }
+
   return apiError("not_found", `No route for ${method} ${path}`, 404);
 }
 
 const server = Bun.serve({ port: cfg.port, hostname: cfg.host, fetch: route });
-console.log(`[obot] api http://${cfg.host}:${server.port} provider=${provider.id} model=${cfg.litellm.model}`);
+console.log(`[obot] api http://${cfg.host}:${server.port} provider=${provider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
+
+const loopTimer = setInterval(() => {
+  void (async () => {
+    try {
+      await supervisor.tick();
+      await ambient.tick();
+    } catch (error) {
+      console.error("[loop] tick failed", error);
+    } finally {
+      flush();
+    }
+  })();
+}, cfg.supervisorTickMs);
 
 const shutdown = async (): Promise<void> => {
+  clearInterval(loopTimer);
   server.stop(true);
+  await supervisor.close();
   await provider.close();
   ledger.close();
   process.exit(0);

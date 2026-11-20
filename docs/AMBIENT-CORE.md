@@ -1,0 +1,328 @@
+# Ambient core
+
+This document describes the first complete vertical of the ambient agent framework in
+`app/`. It is implementation documentation, not a plan. Every claim maps to a file and a
+test or command in the verification section.
+
+## What changed for the user
+
+The web client is now an ambient workspace, not only a chat box:
+
+- **Feed** shows typed results: `said`, `asked`, `done`, `failed`, with cards.
+- **Needs you** lists open Attention items. An answer becomes an owner-trust input and
+  wakes the task.
+- **Tasks** lists durable tasks with state, priority, agent, controls (pause, resume,
+  cancel, follow, rollover), and a drilldown into runs, session, and transcript.
+- **Chat** is still a direct coordinator conversation. Connecting never sends a greeting.
+- **Schedules** creates and fires cron triggers.
+- **Agents** shows the coordinator and execution worker, pauses/resumes agents, and lists roles.
+- **Settings** shows health and probes every runtime adapter.
+
+## Architecture
+
+```
+app/web (SPA) ─┐
+CLI client    ─┼─ HTTP /v1 + SSE ─> app/server/index.ts (composition root)
+other clients ─┘                         │
+                                         ├─ Ledger (SQLite, migrations v1..v4)
+                                         ├─ ChatService (durable command claims)
+                                         ├─ Supervisor (leases, runs, recovery, watchdog)
+                                         ├─ AmbientLoop (schedules, triggers, intake, routing)
+                                         ├─ ContextCompiler (deterministic briefs)
+                                         ├─ AuthorityBroker (grants, actions, Attention)
+                                         └─ RuntimeRegistry
+                                              ├─ DirectAcpRuntime   (opencode acp / any ACP agent)
+                                              ├─ CliRuntime         (argv-only shell-out + resume)
+                                              ├─ CompletionRuntime  (LiteLLM chat completion)
+                                              └─ FakeRuntime        (deterministic tests/proof)
+```
+
+The domain has no I/O. `ledger.ts` owns durable state and transactions; services depend on
+the Ledger and small ports; every adapter is replaceable.
+
+### Ports and adapters
+
+| Port | Adapter | File |
+|---|---|---|
+| `InferenceProvider` | `LitellmProvider`, `AcpProvider` | `app/server/providers.ts` |
+| `RuntimeAdapter` | `DirectAcpRuntime`, `CliRuntime`, `CompletionRuntime`, `FakeRuntime` | `app/server/runtime.ts` |
+| `ActionExecutor` | `LocalCommandExecutor` | `app/server/authority.ts` |
+| SQLite | `Ledger` | `app/server/ledger.ts` |
+| SSE | resumable `events` outbox | `app/server/index.ts` |
+
+`RuntimeRegistry` applies ordered runtime preference and falls back to the next choice on
+open failure (`EXE-3`).
+
+## Durable ledger
+
+`app/server/schema.ts` applies versioned migrations. Migrations are recorded in
+`schema_migrations`; a second `Ledger` on the same database runs none. The durable tables are:
+
+`workspaces`, `agents`, `roles`, `tasks`, `runs`, `sessions`, `inputs`, `commands`,
+`triggers`, `firings`, `attention`, `notes`, `grants`, `actions`, `sources`,
+`event_dispositions`, `entries`, `events`, `feed_items`, `transcripts`.
+
+Invariants enforced in SQLite or transactions:
+
+- **One live run per task.** Partial unique index `runs_one_live_per_task` plus a pre-check
+  in `createRun`.
+- **Fencing.** Each run gets a monotonically increasing fence. `endRun`, `touchRun`, and
+  `setRunState` reject a stale fence.
+- **Exactly one disposition.** `endRun` is the only transition to `ended`; it stores one
+  typed `Disposition` and maps it to one task state in `domain.ts`.
+- **At most once per scheduled slot.** `firings` has `UNIQUE(trigger, scheduled_for)`.
+- **Generic command idempotency.** `commands` stores a claim before side effects, then a
+  completion record in the same transaction as the effect.
+- **Durable event sequence.** `events` is the outbox. SSE ids are its `seq`.
+- **Feed projection.** `feed_items` is separate from raw `entries`, so task results and
+  Attention cards do not pollute chat history.
+
+### Chat idempotency
+
+`ChatService.submit` coalesces concurrent same-id attempts onto one in-flight turn.
+`#perform` writes a durable claim before the owner entry, appends the owner entry at most
+once by id, calls inference, then commits the reply and completion record atomically. A
+provider failure leaves the claim and owner entry in place, so a retry calls inference again
+and completes. Reusing an id with different text is a 409 conflict. This fixed both formal
+findings: retry after one transient failure returns 200, and concurrent same-id requests both
+return 200 with one inference call.
+
+## Runs, recovery, watchdog
+
+`app/server/supervisor.ts`:
+
+1. Recovers runs whose lease expired.
+2. Marks runs stuck when session activity is older than `stuckAfter`.
+3. Starts queued/waiting tasks with queued or uncertain inputs, within workspace concurrency.
+4. Opens or resumes a session, then creates the leased run.
+5. Compiles a brief and delta, prompts, and parses exactly one disposition.
+6. A missing disposition gets one corrective wake. A second miss creates Attention and ends
+   the run `blocked`.
+7. `blocked` and `failed` dispositions create Attention. Completion contracts that cannot be
+   verified from observations become `in_review` plus an owner approval.
+8. A turn failure marks claimed inputs `uncertain`, ends the run `failed` with
+   `retryable: true`, and leaves the task queued. After `maxAttempts` the run ends
+   `retryable: false`, the task is `failed`, and a failure Attention is created.
+9. Uncertain inputs are re-delivered once in a recovery note. An input already re-delivered is
+   cancelled, never replayed blindly.
+
+Session activity is the liveness signal: every adapter calls `onActivity`, which renews the
+lease and updates `last_activity_at`. The watchdog reads that timestamp.
+
+## Inference paths
+
+### Direct ACP
+
+`DirectAcpRuntime` reuses `spikes/outer-loop/src/acp-runner.ts`. It spawns an argv command,
+initializes ACP, creates `session/new`, prompts, and can `session/load` an existing locator.
+The locator is persisted in `sessions.acp_session_id`; the process map is only a cache.
+
+### CLI shell-out
+
+`CliRuntime` never uses a shell. A role supplies an argv template. Prompt delivery is `stdin`,
+an appended `{prompt}` argument, or a temp file substituted as `{prompt_file}`. `{session}` is
+substituted from the persisted locator for resume. The session locator is parsed from
+stdout/stderr with a regex and persisted. The supervisor writes it back to the session row
+after the first turn, so a later run on the same task resumes the shell-out session even
+across a backend restart. Timeout kills the child. stdout, stderr, exit code, timeout and
+prompt are recorded as transcript rows.
+
+Executables must be in `OBOT_CLI_ALLOW`. `cwd` must be under `OBOT_WORKSPACE_ROOT`. The child
+environment contains only `OBOT_ENV_ALLOW` variables plus the role's declared env.
+
+Documented presets (`CLI_PRESETS` in `app/server/runtime.ts`):
+
+| Preset | Prompt | Resume | Locator pattern |
+|---|---|---|---|
+| `opencode` | `opencode run --model <model> --format json {prompt}` | `--session {session}` | `"sessionID":"..."` |
+| `codex` | `codex exec --json --model <model> -` via stdin | `codex exec resume {session} --json -` | `"session_id":"..."` |
+| `claude` | `claude -p --output-format json` via stdin | `--resume {session}` | `"session_id":"..."` |
+
+The `opencode` preset was exercised against the real local model, including resume. The
+supervisor-level locator persistence is covered by the CLI fixture test. `codex` and `claude`
+are documented but not exercised on this host; treat them as INCONCLUSIVE until their current
+JSON/session syntax is confirmed.
+
+### Completion
+
+`CompletionRuntime` wraps `InferenceProvider` behind the same runtime port. It is stateless,
+so a resume rebuilds the prompt from the brief. The coordinator chat path uses
+`LitellmProvider` directly.
+
+## Context compiler
+
+`app/server/context.ts` compiles a deterministic brief in volatility order: soul, role,
+notes, task, checkpoint, attention, inputs, recent run dispositions. The id is
+`brf_` + SHA-256 of the text, so the same durable state produces the same bytes and id.
+Sections are byte-budgeted; overflow is omitted and its source IDs are recorded as `spilled`.
+The `open(id)` recall tool is not part of this vertical. A delta carries the run's pending
+inputs; recent dispositions are in the brief. Recovery notes are separate from the brief.
+
+## Ambient loop
+
+`app/server/ambient.ts`:
+
+- **Schedules.** 5-field cron evaluated in the trigger's IANA timezone, with `skip`/`runOnce`
+  misfire and `skip`/`coalesce`/`queue` overlap. Overlap applies to both input actions and
+  task actions with a live prior firing. Restricted day-of-month and day-of-week follow
+  standard cron OR semantics. The firing slot is deduped by the unique index.
+  `disableAfter` stops automatic fires; manual fires do not count.
+- **Checks.** Agent-scheduled `check` triggers add a system input and wake the task.
+- **Event triggers.** CEL is validated at save and evaluated over `{e: envelope}`. The
+  supported subset covers paths, literals, comparison, `&&`/`||`/`!`, `in`, arrays, and
+  `contains`/`startsWith`/`endsWith`/`matches`/`size`/`lowerAscii`/`upperAscii`.
+- **Intake.** `POST /v1/events` dedupes by envelope id, drops self and not-allowed actors,
+  applies source allowlists, and records one `EventDisposition` per envelope.
+- **Routing.** Explicit triggers and addressed agents start work deterministically. Only
+  candidate triggers fall back to the local chat model, which returns a typed
+  `spawn`/`deliver`/`ask`/`ignore` choice. The fallback is `ignore`.
+- **Webhooks.** `POST /v1/hooks/{trigger}/{secret}` verifies the rotatable secret and fires
+  the trigger's action.
+
+## Authority
+
+`app/server/authority.ts` implements real but minimal authority:
+
+- Role policy (`role.may`) and task mandate strength decide.
+- Scoped grants match class and target pattern; tainted runs lose egress auto-allow unless a
+  grant allows it.
+- A pending action is idempotent by `idempotencyKey`.
+- If no executor is configured, the action is recorded `unknown` and creates Attention. It is
+  never recorded as a fake success.
+- `LocalCommandExecutor` runs an argv command with the action JSON on stdin and records the
+  real exit/stdout. `OBOT_ACTION_COMMAND` supplies the argv (NUL-separated).
+- Owner approval of a pending action executes it once.
+
+## API
+
+The shipped routes are in `app/server/index.ts`. The main groups:
+
+- `GET /v1/health`, `/v1/metrics`, `/v1/me`
+- `GET/POST /v1/workspaces`, `GET/PATCH /v1/workspaces/{ws}`
+- `GET/POST /v1/workspaces/{ws}/chat`
+- `GET/POST /v1/agents`, `GET/PATCH /v1/agents/{id}`, `:pause`, `:resume`, `:archive`
+- `GET /v1/roles`, `GET/PUT /v1/roles/{id}`
+- `GET/POST /v1/tasks`, `GET/PATCH /v1/tasks/{id}`, `:cancel`, `:pause`, `:resume`,
+  `:follow`, `:rollover`
+- `GET/POST /v1/tasks/{id}/inputs`, `GET /v1/tasks/{id}/runs`
+- `GET /v1/runs/{id}`, `GET /v1/runs/{id}/transcript`
+- `GET /v1/sessions/{ref}`, `GET /v1/sessions/{ref}/transcript`
+- `GET /v1/triggers`, `PUT/DELETE /v1/triggers/{id}`, `:fire`, `:rotateSecret`,
+  `GET /v1/triggers/{id}/firings`, `POST /v1/triggers:test`
+- `POST /v1/hooks/{trigger}/{secret}`
+- `POST/GET /v1/events`
+- `GET /v1/attention`, `POST /v1/attention/{id}:answer`
+- `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`
+- `POST /v1/actions`, `GET /v1/actions/{id}`
+- `GET /v1/runners`, `POST /v1/runners/{id}:probe`
+- `GET/POST /v1/sources`
+- `GET /v1/feed`, `GET /v1/stream` (SSE, `Last-Event-ID`/`after`)
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OBOT_PORT` / `OBOT_HOST` | `8787` / `127.0.0.1` | API listen address |
+| `OBOT_DB` | `~/.local/share/obot/obot.db` | SQLite ledger |
+| `OBOT_TOKEN` | unset | Bearer token; query token also accepted for SSE |
+| `OBOT_PROVIDER` | `litellm` | Chat provider: `litellm` or `acp` |
+| `OBOT_MODEL` | `deepseek-v4.1-flash-1017` | LiteLLM model |
+| `OBOT_LITELLM_BASE` / `OBOT_LITELLM_KEY` | discovered | LiteLLM endpoint and credential |
+| `OBOT_ACP_MODEL` | `<provider>/<model>` | Model for ACP/CLI runtimes |
+| `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
+| `OBOT_SUPERVISOR_MS` | `1000` | Supervisor + ambient tick |
+| `OBOT_WATCHDOG_MS` | `300000` | No-activity stuck threshold |
+| `OBOT_LEASE_MS` | `60000` | Run lease |
+| `OBOT_MAX_CONCURRENT` | `2` | Workspace concurrency |
+| `OBOT_WORKSPACE_ROOT` | `process.cwd()` | CLI cwd boundary |
+| `OBOT_CLI_ALLOW` | `opencode,codex,claude,bun,node` | CLI executable allowlist |
+| `OBOT_ENV_ALLOW` | `PATH,HOME,LANG,TERM,USER` | Child env allowlist |
+| `OBOT_ACTION_COMMAND` | unset | NUL-separated argv for the action executor |
+
+## Running
+
+```sh
+cd app
+bun run typecheck
+bun test
+
+# API
+OBOT_DB=/tmp/obot.db OBOT_RUNTIME=fake bun run server
+# Web
+OBOT_WEB_PORT=5173 bun run web
+# open http://127.0.0.1:5173/?api=http://127.0.0.1:8787
+```
+
+`OBOT_RUNTIME=fake` is deterministic and requires no agent process. Use `acp`, `cli`, or
+`completion` for real work.
+
+## Verification
+
+Run from the repository root unless noted.
+
+```sh
+cd contract
+bun run typecheck
+bun run check
+bun run gen -- --check
+bun run lint
+
+cd app
+bun run typecheck
+bun test
+
+bun .cursor/skills/verify-obot/scripts/prove.ts
+verification/chat-idempotency/verify.sh
+```
+
+Measured results on 2026-11-20:
+
+- `bun run --cwd app typecheck`: pass.
+- `bun test` in `app`: 25 tests pass, 106 assertions. Covers domain, timezone-aware cron,
+  SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
+  reset, fake-runtime supervisor and recovery including uncertain-input
+  redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
+  shell-out resume/timeout/allowlist/cwd boundary including supervisor locator persistence,
+  direct ACP open/resume, authority, API, and the shipped UI.
+- `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
+  a task through the task form, answers its Needs-you question, and requires the task to reach
+  `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
+  Attention, transcript, and a typed feed item.
+- `verification/chat-idempotency/verify.sh`: VERIFIED, exit 0. TLC safety/retry/concurrent
+  pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
+- `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
+  resume, CLI client, and the ACP provider.
+- Contract: typecheck, check (80 requirements / 130 operations), generated-file check, and
+  Redocly lint pass.
+
+Real external checks:
+
+- Real LiteLLM `gx10-litellm/deepseek-v4.1-flash-1017` returned the exact token in 505 ms.
+- Real `opencode run --model gx10-litellm/deepseek-v4.1-flash-1017 --format json` returned
+  the token and a session locator; a second `--session <locator>` run continued the same
+  session and returned the second token.
+- Real `opencode acp` through `DirectAcpRuntime` returned the token; `session/load` resumed
+  the same ACP session and returned the second token.
+
+## Remaining gaps
+
+- The `codex` and `claude` CLI presets are documented but not exercised. Their current
+  session JSON fields and resume syntax must be verified before production use.
+- ACP `session/fork` is not implemented; role inheritance is compile-only.
+- Templates, policies, skills, knowledge, consolidation, views, exports, budgets, tokens,
+  metrics depth, outbound webhooks and channel deliveries are not part of this vertical.
+- Authority execution is one argv command per action class; GitHub/Slack/Linear/email
+  executors are not implemented. Unknown outcomes correctly become Attention. Direct ACP
+  inherits the spike's unattended permission handler (first allow option); raw ACP tool
+  permissions are not yet routed through grants or Attention.
+- Multi-process command claims are not coordinated across processes. The single-process
+  event loop coalesces same-id chat attempts; the durable claim prevents duplicate owner
+  entries across restarts.
+- SSE live delivery is push-through-flush. A client that reconnects mid-transaction can
+  resume by `Last-Event-ID`; there is no signed outbound webhook delivery yet.
+- Each workspace gets a coordinator and an execution worker. The coordinator routes and
+  never owns an executing task; API and ambient task creation remap an explicit coordinator
+  target to the worker. Roles are global, so per-workspace role overrides are not implemented.
+- The formal model is bounded to one workspace, one InputId and one backend event loop. It
+  does not cover multi-process deployments, database failures other than uniqueness, or
+  SSE delivery.

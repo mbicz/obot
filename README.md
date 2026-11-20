@@ -4,10 +4,11 @@ A self-hosted control plane for a team of ambient, proactive agents. Events, sch
 
 **The ledger is the truth; an agent's context window is a disposable cache compiled from it.** Agents (who) play Roles (how) on Tasks (what), which execute as leased Runs in replaceable Sessions on any ACP runtime: omp, opencode, Claude Code, Codex, or Paseo as a broker.
 
-Status: **requirements + contract v1 + spikes**. No product code yet.
+Status: **contract v1 + spikes + a runnable ambient core vertical**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, schedules/triggers/intake, and an ambient Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md).
 
 | Start here | |
 |---|---|
+| [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | the implemented core vertical: ports/adapters, durable invariants, inference paths, configuration, running, verification, gaps |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | what we're building: 80 requirements distilled from Muse, Grok Bot, DeepSeek dsh, OpenBot, dots, Conductor, Paperclip, OpenClaw, Hermes, Devin, AgentConnect … |
 | [`contract/`](contract) | typed API contract v1: Control API, agent MCP tools, runner wire protocol, events |
 | [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | generated reference (130 operations, 17 tools, 14 events) |

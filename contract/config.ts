@@ -105,7 +105,25 @@ export interface RuntimeSpec {
 export type RuntimeChoice =
   | { kind: "acp"; runner: RunnerId | "local"; command: string[]; model?: string; env?: Record<string, string> }
   /** A chat-completions model wrapped by obot's ACP adapter (MCP tools still available). */
-  | { kind: "completion"; runner: RunnerId | "local"; endpoint: string; model: string; credential: string };
+  | { kind: "completion"; runner: RunnerId | "local"; endpoint: string; model: string; credential: string }
+  /**
+   * A CLI agent invoked through an argv-only template, never a shell. Prompt delivery is
+   * stdin, an appended argument, or a temp file; the session locator is parsed from output
+   * and reused by a later resume shell-out.
+   */
+  | {
+      kind: "cli";
+      runner: RunnerId | "local";
+      command: string[];
+      model?: string;
+      env?: Record<string, string>;
+      prompt?: "stdin" | "arg" | "file";
+      /** Resume argv template. `{session}` is substituted with the persisted locator. */
+      resume?: string[];
+      /** Regex (first capture group) that finds the session locator in stdout/stderr. */
+      sessionPattern?: string;
+      timeoutMs?: number;
+    };
 
 /**
  * What a role sees. Compiled deterministically, sections in volatility order:

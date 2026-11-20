@@ -1,4 +1,5 @@
 import type { ActionClass } from "./authority";
+import type { RuntimeChoice } from "./config";
 import type { AgentId, AttentionId, BriefId, Cost, EntryId, InputId, Instant, RoleId, RunId, RunnerId, SessionRef, TaskId, TemplateId, ThreadKey, TriggerId, WorkspaceId } from "./primitives";
 
 /**
@@ -118,7 +119,7 @@ export interface Session {
   task: TaskId;
   runner: RunnerId | "local";
   acpSessionId: string;
-  runtime: { kind: "acp" | "completion"; command?: string[]; model?: string };
+  runtime: RuntimeChoice;
   capabilities: { load: boolean; resume: boolean; fork: boolean; usage: boolean; compaction: boolean };
   /** Last ledger seq delivered into this session. @req CTX-5 */
   cursor: number;

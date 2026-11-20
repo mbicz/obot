@@ -44,7 +44,7 @@ export class AcpRunner {
     const proc = spawn(bin, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...env } });
     const stream = ndJsonStream(
       Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>,
-      Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>,
+      Readable.toWeb(proc.stdout!) as unknown as ReadableStream<Uint8Array>,
     );
     const texts = new Map<string, string[]>();
     const app = client({ name: "obot" })

@@ -5749,6 +5749,10 @@
                           },
                           "description": "Accepted signature schemes; URL secret alone when empty."
                         },
+                        "secret": {
+                          "type": "string",
+                          "description": "Rotatable URL secret. Returned once by the API."
+                        },
                         "action": {
                           "$ref": "#/components/schemas/TriggerAction"
                         }
@@ -14126,6 +14130,68 @@
               "model",
               "credential"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "cli"
+              },
+              "runner": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RunnerId"
+                  },
+                  {
+                    "type": "string",
+                    "const": "local"
+                  }
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "type": "string"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "prompt": {
+                "type": "string",
+                "enum": [
+                  "stdin",
+                  "arg",
+                  "file"
+                ]
+              },
+              "resume": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Resume argv template. `{session}` is substituted with the persisted locator."
+              },
+              "sessionPattern": {
+                "type": "string",
+                "description": "Regex (first capture group) that finds the session locator in stdout/stderr."
+              },
+              "timeoutMs": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "runner",
+              "command"
+            ]
           }
         ]
       },
@@ -16125,6 +16191,10 @@
             },
             "description": "Accepted signature schemes; URL secret alone when empty."
           },
+          "secret": {
+            "type": "string",
+            "description": "Rotatable URL secret. Returned once by the API."
+          },
           "action": {
             "$ref": "#/components/schemas/TriggerAction"
           }
@@ -16592,28 +16662,7 @@
             "type": "string"
           },
           "runtime": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "acp",
-                  "completion"
-                ]
-              },
-              "command": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "model": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ]
+            "$ref": "#/components/schemas/RuntimeChoice"
           },
           "capabilities": {
             "type": "object",

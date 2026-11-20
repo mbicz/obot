@@ -1,0 +1,313 @@
+import type { Database } from "bun:sqlite";
+
+/**
+ * Versioned SQLite migrations. The ledger is the truth: every table here is durable state
+ * that survives a process restart. Adapters (SQLite, ACP, CLI, LiteLLM, SSE) sit outside.
+ */
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: "base-ledger-and-events",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        coordinator TEXT NOT NULL,
+        router TEXT NOT NULL,
+        max_concurrent_runs INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS entries (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        workspace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        text TEXT NOT NULL,
+        cards TEXT NOT NULL DEFAULT '[]',
+        via TEXT NOT NULL DEFAULT 'web',
+        at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS entries_workspace_seq ON entries(workspace, seq);
+      -- Generic durable command idempotency. A claim is written before any side effect;
+      -- completion records the result atomically with the effect itself.
+      CREATE TABLE IF NOT EXISTS commands (
+        key TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        state TEXT NOT NULL,
+        result_id TEXT,
+        result_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      -- Durable event sequence / outbox. SSE ids are these seqs.
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        workspace TEXT,
+        payload TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 2,
+    name: "ambient-core",
+    sql: `
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        name TEXT NOT NULL,
+        soul TEXT NOT NULL,
+        soul_version INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS roles (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        instructions_version INTEGER NOT NULL,
+        runtime TEXT NOT NULL,
+        context TEXT NOT NULL,
+        session TEXT NOT NULL,
+        executes INTEGER NOT NULL,
+        may TEXT NOT NULL,
+        dispositions TEXT NOT NULL,
+        tools TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        role TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        parent TEXT,
+        state TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        visibility TEXT NOT NULL,
+        mandate TEXT NOT NULL,
+        subscriptions TEXT NOT NULL,
+        worktree TEXT,
+        env TEXT NOT NULL,
+        contracts TEXT NOT NULL,
+        checkpoint TEXT,
+        followed INTEGER NOT NULL,
+        tainted INTEGER NOT NULL,
+        usage TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state, workspace);
+      CREATE TABLE IF NOT EXISTS runs (
+        id TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        session_ref TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        lease_holder TEXT NOT NULL,
+        fence INTEGER NOT NULL,
+        lease_expires_at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        brief TEXT,
+        disposition TEXT,
+        attempt INTEGER NOT NULL,
+        usage TEXT,
+        last_activity_at TEXT,
+        inputs TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT
+      );
+      -- At most one live run per task. The supervisor also checks this before leasing.
+      CREATE UNIQUE INDEX IF NOT EXISTS runs_one_live_per_task ON runs(task) WHERE state != 'ended';
+      CREATE INDEX IF NOT EXISTS runs_task ON runs(task, started_at);
+      CREATE TABLE IF NOT EXISTS sessions (
+        ref TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        runner TEXT NOT NULL,
+        acp_session_id TEXT NOT NULL,
+        runtime TEXT NOT NULL,
+        capabilities TEXT NOT NULL,
+        cursor INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        warm_until TEXT,
+        closed_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task);
+      CREATE TABLE IF NOT EXISTS inputs (
+        id TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        text TEXT NOT NULL,
+        delivery TEXT NOT NULL,
+        source TEXT NOT NULL,
+        state TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        claimed_by TEXT,
+        redelivered INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS inputs_task_state ON inputs(task, state, position);
+      CREATE TABLE IF NOT EXISTS sources (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        credential TEXT NOT NULL,
+        config TEXT NOT NULL,
+        allow_list TEXT NOT NULL,
+        bots TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS triggers (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        spec TEXT NOT NULL,
+        next_fire_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS triggers_due ON triggers(kind, enabled, next_fire_at);
+      CREATE TABLE IF NOT EXISTS firings (
+        id TEXT PRIMARY KEY,
+        trigger TEXT NOT NULL,
+        scheduled_for TEXT,
+        fired_at TEXT NOT NULL,
+        catch_up INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        task TEXT,
+        detail TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(trigger, scheduled_for)
+      );
+      CREATE INDEX IF NOT EXISTS firings_trigger ON firings(trigger, fired_at);
+      CREATE TABLE IF NOT EXISTS attention (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        task TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        question TEXT NOT NULL,
+        options TEXT NOT NULL,
+        links TEXT NOT NULL,
+        urgency TEXT NOT NULL,
+        state TEXT NOT NULL,
+        answer TEXT,
+        action TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS attention_open ON attention(workspace, state, created_at);
+      CREATE TABLE IF NOT EXISTS notes (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        pinned INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        cites TEXT NOT NULL,
+        status TEXT NOT NULL,
+        written_by TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS grants (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        class TEXT NOT NULL,
+        target TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        allow_tainted INTEGER NOT NULL,
+        granted_by TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS actions (
+        id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        run TEXT NOT NULL,
+        task TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        class TEXT NOT NULL,
+        target TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        authorization TEXT NOT NULL,
+        state TEXT NOT NULL,
+        result TEXT,
+        attention TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS event_dispositions (
+        envelope TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 3,
+    name: "session-transcripts",
+    sql: `
+      CREATE TABLE IF NOT EXISTS transcripts (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_ref TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS transcripts_session ON transcripts(session_ref, seq);
+    `,
+  },
+  {
+    version: 4,
+    name: "feed-projection",
+    sql: `
+      CREATE TABLE IF NOT EXISTS feed_items (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        task TEXT,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        cards TEXT NOT NULL,
+        urgency TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS feed_items_workspace ON feed_items(workspace, seq);
+    `,
+  },
+];
+
+export function migrate(db: Database): number[] {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);`);
+  const applied = new Set(
+    (db.query("SELECT version FROM schema_migrations").all() as Array<{ version: number }>).map((r) => r.version),
+  );
+  const ran: number[] = [];
+  for (const migration of MIGRATIONS) {
+    if (applied.has(migration.version)) continue;
+    db.transaction(() => {
+      db.exec(migration.sql);
+      db.query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(migration.version, new Date().toISOString());
+    })();
+    ran.push(migration.version);
+  }
+  return ran;
+}

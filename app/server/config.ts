@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export type ProviderId = "litellm" | "acp";
+export type RuntimeKind = "fake" | "completion" | "acp" | "cli";
 
 export interface Config {
   port: number;
@@ -12,6 +13,15 @@ export interface Config {
   token?: string;
   litellm: { base: string; model: string; key: string };
   acpModel: string;
+  runtimeDefault: RuntimeKind;
+  supervisorTickMs: number;
+  watchdogMs: number;
+  leaseMs: number;
+  maxConcurrentRuns: number;
+  workspaceRoot: string;
+  cliAllow: string[];
+  envAllow: string[];
+  actionCommand?: string[];
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -79,6 +89,16 @@ export function loadConfig(): Config {
     throw new Error("OBOT_PROVIDER must be 'litellm' or 'acp'");
   }
 
+  const runtimeDefault = (process.env.OBOT_RUNTIME ?? "completion") as RuntimeKind;
+  if (!["fake", "completion", "acp", "cli"].includes(runtimeDefault)) {
+    throw new Error("OBOT_RUNTIME must be 'fake', 'completion', 'acp' or 'cli'");
+  }
+
+  const list = (value: string | undefined, fallback: string[]): string[] =>
+    value === undefined ? fallback : value.split(",").map((s) => s.trim()).filter(Boolean);
+
+  const actionCommand = process.env.OBOT_ACTION_COMMAND;
+
   return {
     port: Number(process.env.OBOT_PORT ?? 8787),
     host: process.env.OBOT_HOST ?? "127.0.0.1",
@@ -87,5 +107,14 @@ export function loadConfig(): Config {
     token: process.env.OBOT_TOKEN || undefined,
     litellm: { base, model, key },
     acpModel: process.env.OBOT_ACP_MODEL ?? `${providerKey}/${model}`,
+    runtimeDefault,
+    supervisorTickMs: Number(process.env.OBOT_SUPERVISOR_MS ?? 1000),
+    watchdogMs: Number(process.env.OBOT_WATCHDOG_MS ?? 300_000),
+    leaseMs: Number(process.env.OBOT_LEASE_MS ?? 60_000),
+    maxConcurrentRuns: Number(process.env.OBOT_MAX_CONCURRENT ?? 2),
+    workspaceRoot: process.env.OBOT_WORKSPACE_ROOT ?? process.cwd(),
+    cliAllow: list(process.env.OBOT_CLI_ALLOW, ["opencode", "codex", "claude", "bun", "node"]),
+    envAllow: list(process.env.OBOT_ENV_ALLOW, ["PATH", "HOME", "LANG", "TERM", "USER"]),
+    actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,
   };
 }

@@ -3,12 +3,30 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
-  AgentId, Card, ChatMessage, Entry, EntryId, FeedItem, InputId, Instant, Page,
-  Seq, ServerEvent, Workspace, WorkspaceId,
+  Action, ActionClass, Agent, AgentId, Attention, AttentionId, Card, ChatMessage, CompletionContract,
+  Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId, Instant, Mandate, Note, Page, Role,
+  Run, RunId, Seq, ServerEvent, Session, SessionRef, Task, TaskId, TaskState, Trigger, TriggerId,
+  Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
+import { migrate } from "./schema.ts";
+import { taskStateFor } from "./domain.ts";
 
 export const COORDINATOR_ID = "agt_coordinator" as AgentId;
+export const hash = (s: string): string => createHash("sha256").update(s).digest("hex");
+export const newId = <P extends string>(prefix: P): `${P}_${string}` =>
+  `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` as `${P}_${string}`;
+const now = (): Instant => new Date().toISOString();
+const parse = <T>(s: string | null | undefined, fallback: T): T => {
+  if (!s) return fallback;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+export class CommandConflict extends Error {}
 
 export interface AppendRow {
   id: string;
@@ -18,6 +36,16 @@ export interface AppendRow {
   text: string;
   cards: Card[];
   via: "web" | "api" | "slack-dm";
+}
+
+export interface CommandRow {
+  key: string;
+  workspace: WorkspaceId;
+  kind: string;
+  requestHash: string;
+  state: "claimed" | "completed" | "failed";
+  resultId?: string;
+  resultJson?: string;
 }
 
 interface EntryRow {
@@ -42,43 +70,174 @@ interface WorkspaceRow {
   created_at: string;
 }
 
-/** The append-only ledger is the truth; chat, feed and stream events are projections of it. */
+interface TaskRow {
+  id: string;
+  workspace: string;
+  agent: string;
+  role: string;
+  goal: string;
+  parent: string | null;
+  state: string;
+  priority: string;
+  visibility: string;
+  mandate: string;
+  subscriptions: string;
+  worktree: string | null;
+  env: string;
+  contracts: string;
+  checkpoint: string | null;
+  followed: number;
+  tainted: number;
+  usage: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RunRow {
+  id: string;
+  task: string;
+  session_ref: string;
+  reason: string;
+  lease_holder: string;
+  fence: number;
+  lease_expires_at: string;
+  state: string;
+  brief: string | null;
+  disposition: string | null;
+  attempt: number;
+  usage: string | null;
+  last_activity_at: string | null;
+  inputs: string;
+  started_at: string;
+  ended_at: string | null;
+}
+
+interface SessionRow {
+  ref: string;
+  task: string;
+  runner: string;
+  acp_session_id: string;
+  runtime: string;
+  capabilities: string;
+  cursor: number;
+  origin: string;
+  warm_until: string | null;
+  closed_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface InputRow {
+  id: string;
+  task: string;
+  text: string;
+  delivery: string;
+  source: string;
+  state: string;
+  position: number;
+  claimed_by: string | null;
+  redelivered: number;
+  created_at: string;
+}
+
+interface TriggerRow {
+  id: string;
+  workspace: string;
+  kind: string;
+  enabled: number;
+  spec: string;
+  next_fire_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AttentionRow {
+  id: string;
+  workspace: string;
+  task: string;
+  kind: string;
+  question: string;
+  options: string;
+  links: string;
+  urgency: string;
+  state: string;
+  answer: string | null;
+  action: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface NoteRow {
+  id: string;
+  path: string;
+  scope: string;
+  pinned: number;
+  version: number;
+  text: string;
+  cites: string;
+  status: string;
+  written_by: string;
+  sha256: string;
+  updated_at: string;
+}
+
+interface GrantRow {
+  id: string;
+  agent: string;
+  class: string;
+  target: string;
+  scope: string;
+  allow_tainted: number;
+  granted_by: string;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+interface ActionRow {
+  id: string;
+  idempotency_key: string;
+  run: string;
+  task: string;
+  agent: string;
+  class: string;
+  target: string;
+  payload: string;
+  authorization: string;
+  state: string;
+  result: string | null;
+  attention: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface FeedRow {
+  seq: number;
+  workspace: string;
+  agent: string;
+  task: string | null;
+  kind: string;
+  text: string;
+  cards: string;
+  urgency: string;
+  entry: string;
+  at: string;
+}
+
+/** The append-only ledger is the truth; chat, feed, tasks and stream events are projections. */
 export class Ledger {
   readonly db: Database;
+  readonly migrations: number[];
 
   constructor(private readonly cfg: Config, path: string) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS workspaces (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        coordinator TEXT NOT NULL,
-        router TEXT NOT NULL,
-        max_concurrent_runs INTEGER NOT NULL,
-        created_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS entries (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
-        workspace TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        text TEXT NOT NULL,
-        cards TEXT NOT NULL DEFAULT '[]',
-        via TEXT NOT NULL DEFAULT 'web',
-        at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS idempotency (
-        key TEXT PRIMARY KEY,
-        workspace TEXT NOT NULL,
-        request_text TEXT NOT NULL,
-        reply_id TEXT NOT NULL
-      );
-    `);
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.migrations = migrate(this.db);
   }
+
+  // ───────── workspaces ─────────
 
   private defaultRouter(): Workspace["router"] {
     const { base, model } = this.cfg.litellm;
@@ -99,17 +258,67 @@ export class Ledger {
       repos: [],
       coordinator: row.coordinator as AgentId,
       maxConcurrentRuns: row.max_concurrent_runs,
-      router: JSON.parse(row.router) as Workspace["router"],
+      router: parse<Workspace["router"]>(row.router, this.defaultRouter()),
     };
   }
 
-  createWorkspace(name: string, kind: Workspace["kind"], coordinator: AgentId): Workspace {
-    const id = `ws_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
-    const at = new Date().toISOString();
-    this.db.query(
-      "INSERT INTO workspaces (id,name,kind,coordinator,router,max_concurrent_runs,created_at) VALUES (?,?,?,?,?,?,?)",
-    ).run(id, name, kind, coordinator, JSON.stringify(this.defaultRouter()), 2, at);
-    return this.getWorkspace(id as WorkspaceId)!;
+  createWorkspace(name: string, kind: Workspace["kind"]): Workspace {
+    const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+    const id = `ws_${suffix}` as WorkspaceId;
+    const coordinator = `agt_coord_${suffix}` as AgentId;
+    const at = now();
+    this.db.transaction(() => {
+      this.db.query(
+        "INSERT INTO workspaces (id,name,kind,coordinator,router,max_concurrent_runs,created_at) VALUES (?,?,?,?,?,?,?)",
+      ).run(id, name, kind, coordinator, JSON.stringify(this.defaultRouter()), 2, at);
+      this.db.query(
+        "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      ).run(
+        coordinator,
+        id,
+        "Coordinator",
+        [
+          "You are obot's coordinator, the single agent that owns the conversation with the owner.",
+          "Answer directly and concisely. Never open with a greeting or sign-off.",
+          "Never claim you ran a tool or did work you did not do.",
+        ].join(" "),
+        1,
+        "active",
+        at,
+        at,
+      );
+      if (!this.getRole("role_coordinator")) this.putRole(this.coordinatorRole());
+      this.db.query(
+        "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      ).run(
+        `agt_worker_${suffix}`,
+        id,
+        "Worker",
+        "Do the task. Use the context you are given. End every run with exactly one typed disposition.",
+        1,
+        "active",
+        at,
+        at,
+      );
+    })();
+    return this.getWorkspace(id)!;
+  }
+
+  coordinatorRole(): Role {
+    return {
+      id: "role_coordinator" as Role["id"],
+      name: "Coordinator",
+      instructions: { text: "Route work, never execute. Ask one concrete question when blocked.", version: 1, sha256: hash("coordinator") },
+      runtime: { prefer: [{ kind: "completion", runner: "local", endpoint: this.cfg.litellm.base, model: this.cfg.litellm.model, credential: "env:OBOT_LITELLM_KEY" }], fallbackAfterErrors: 2 },
+      context: { version: 1, budgetBytes: 16_384, inherit: "compile", sections: [{ kind: "entries", kinds: ["input", "output", "observation"], scope: { kind: "workspace" }, last: 20 }] },
+      session: { keepWarmSeconds: 0, rollover: { atContextFraction: 0.8, onAgentCompaction: "record" }, continuity: "fresh-per-run", correctiveWakes: 1, maxAttempts: 3, stuckAfter: "PT5M" },
+      skills: [],
+      knowledge: [],
+      tools: [],
+      may: { read: "inferred", comment: "attention", post: "attention", push: "attention", open_pr: "attention", merge: "attention", deploy: "attention", email: "attention", purchase: "attention", spend: "attention" },
+      dispositions: ["done", "quiet", "waiting", "blocked", "in_review", "delegated", "handoff", "failed"],
+      executes: false,
+    };
   }
 
   listWorkspaces(): Page<Workspace> {
@@ -122,15 +331,964 @@ export class Ledger {
     return row ? this.toWorkspace(row) : undefined;
   }
 
-  /** One append produces exactly one stream event, in the same transaction order. */
+  coordinatorFor(ws: WorkspaceId): AgentId {
+    return this.getWorkspace(ws)?.coordinator ?? COORDINATOR_ID;
+  }
+
+  /** Execution identity. The coordinator routes; it must never own an executing task. */
+  workerFor(ws: WorkspaceId): AgentId {
+    const coordinator = this.coordinatorFor(ws);
+    const row = this.db.query(
+      "SELECT id FROM agents WHERE workspace = ? AND id != ? ORDER BY created_at LIMIT 1",
+    ).get(ws, coordinator) as { id: string } | null;
+    if (row) return row.id as AgentId;
+    const agent = this.createAgent({
+      workspace: ws,
+      name: "Worker",
+      soul: "Do the task. End every run with exactly one typed disposition.",
+    });
+    return agent.id;
+  }
+
+  // ───────── agents & roles ─────────
+
+  createAgent(input: { workspace: WorkspaceId; name: string; soul: string; roles?: string[] }): Agent {
+    const id = newId("agt") as AgentId;
+    const at = now();
+    this.db.query(
+      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(id, input.workspace, input.name, input.soul, 1, "active", at, at);
+    return this.getAgent(id)!;
+  }
+
+  ensureAgent(id: AgentId, workspace: WorkspaceId, name: string, soul: string): Agent {
+    const at = now();
+    this.db.query(
+      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+    ).run(id, workspace, name, soul, 1, "active", at, at);
+    return this.getAgent(id)!;
+  }
+
+  getAgent(id: AgentId): Agent | undefined {
+    const r = this.db.query("SELECT * FROM agents WHERE id = ?").get(id) as
+      | { id: string; workspace: string; name: string; soul: string; soul_version: number; state: string }
+      | null;
+    if (!r) return undefined;
+    return {
+      id: r.id as AgentId,
+      workspace: r.workspace as WorkspaceId,
+      name: r.name,
+      soul: { text: r.soul, version: r.soul_version, sha256: hash(r.soul) },
+      roles: [],
+      memory: { read: [{ kind: "workspace" }], pinnedBudgetBytes: 8_192 },
+      identities: [],
+      state: r.state as Agent["state"],
+    };
+  }
+
+  listAgents(ws?: WorkspaceId): Page<Agent> {
+    const rows = (ws
+      ? this.db.query("SELECT id FROM agents WHERE workspace = ? ORDER BY created_at").all(ws)
+      : this.db.query("SELECT id FROM agents ORDER BY created_at").all()) as Array<{ id: string }>;
+    return { data: rows.map((r) => this.getAgent(r.id as AgentId)!).filter(Boolean) };
+  }
+
+  setAgentState(id: AgentId, state: Agent["state"]): Agent | undefined {
+    this.db.query("UPDATE agents SET state = ?, updated_at = ? WHERE id = ?").run(state, now(), id);
+    return this.getAgent(id);
+  }
+
+  putRole(role: Role): Role {
+    const existing = this.getRole(role.id);
+    const version = existing ? existing.instructions.version + 1 : role.instructions.version;
+    this.db.query(
+      `INSERT INTO roles (id,name,instructions,instructions_version,runtime,context,session,executes,may,dispositions,tools,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name,instructions=excluded.instructions,
+         instructions_version=excluded.instructions_version,runtime=excluded.runtime,context=excluded.context,
+         session=excluded.session,executes=excluded.executes,may=excluded.may,dispositions=excluded.dispositions,tools=excluded.tools`,
+    ).run(
+      role.id,
+      role.name,
+      role.instructions.text,
+      version,
+      JSON.stringify(role.runtime),
+      JSON.stringify(role.context),
+      JSON.stringify(role.session),
+      role.executes ? 1 : 0,
+      JSON.stringify(role.may),
+      JSON.stringify(role.dispositions),
+      JSON.stringify(role.tools),
+      now(),
+    );
+    return this.getRole(role.id)!;
+  }
+
+  getRole(id: string): Role | undefined {
+    const r = this.db.query("SELECT * FROM roles WHERE id = ?").get(id) as
+      | { id: string; name: string; instructions: string; instructions_version: number; runtime: string; context: string; session: string; executes: number; may: string; dispositions: string; tools: string }
+      | null;
+    if (!r) return undefined;
+    return {
+      id: r.id as Role["id"],
+      name: r.name,
+      instructions: { text: r.instructions, version: r.instructions_version, sha256: hash(r.instructions) },
+      runtime: parse<Role["runtime"]>(r.runtime, { prefer: [], fallbackAfterErrors: 2 }),
+      context: parse<Role["context"]>(r.context, { version: 1, budgetBytes: 8_192, inherit: "compile", sections: [] }),
+      session: parse<Role["session"]>(r.session, { keepWarmSeconds: 0, rollover: { atContextFraction: 0.8, onAgentCompaction: "record" }, continuity: "fresh-per-run", correctiveWakes: 1, maxAttempts: 3, stuckAfter: "PT5M" }),
+      skills: [],
+      knowledge: [],
+      tools: parse<string[]>(r.tools, []),
+      may: parse<Role["may"]>(r.may, {}),
+      dispositions: parse<Role["dispositions"]>(r.dispositions, []),
+      executes: Boolean(r.executes),
+    };
+  }
+
+  listRoles(): Page<Role> {
+    const rows = this.db.query("SELECT id FROM roles ORDER BY id").all() as Array<{ id: string }>;
+    return { data: rows.map((r) => this.getRole(r.id)!).filter(Boolean) };
+  }
+
+  /** Default worker role used when a task names a role that does not exist yet. */
+  defaultRole(): Role {
+    const existing = this.getRole("role_worker");
+    if (existing) return existing;
+    return this.putRole({
+      id: "role_worker" as Role["id"],
+      name: "Worker",
+      instructions: { text: "Do the task. End every run with exactly one typed disposition as JSON.", version: 1, sha256: hash("worker") },
+      runtime: { prefer: this.defaultRuntimePrefer(), fallbackAfterErrors: 2 },
+      context: { version: 1, budgetBytes: 24_576, inherit: "compile", sections: [{ kind: "entries", kinds: ["input", "output", "observation"], scope: { kind: "workspace" }, last: 30 }] },
+      session: { keepWarmSeconds: 0, rollover: { atContextFraction: 0.8, onAgentCompaction: "record" }, continuity: "resume", correctiveWakes: 1, maxAttempts: 3, stuckAfter: "PT5M" },
+      skills: [], knowledge: [], tools: ["act"],
+      may: { read: "inferred", comment: "explicit", post: "explicit", push: "explicit", open_pr: "explicit", merge: "attention", deploy: "attention", email: "explicit", purchase: "attention", spend: "attention" },
+      dispositions: ["done", "quiet", "waiting", "blocked", "in_review", "delegated", "handoff", "failed"],
+      executes: true,
+    });
+  }
+
+  private defaultRuntimePrefer(): Role["runtime"]["prefer"] {
+    const { base, model } = this.cfg.litellm;
+    switch (this.cfg.runtimeDefault) {
+      case "fake":
+        return [{ kind: "fake" } as never];
+      case "acp":
+        return [{
+          kind: "acp", runner: "local", command: ["opencode", "acp"], model: this.cfg.acpModel,
+          env: { OPENCODE_MODEL: this.cfg.acpModel, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: this.cfg.acpModel }) },
+        }];
+      case "cli":
+        return [{
+          kind: "cli", runner: "local",
+          command: ["opencode", "run", "--model", this.cfg.acpModel, "--format", "json", "{prompt}"],
+          model: this.cfg.acpModel, prompt: "arg",
+          resume: ["opencode", "run", "--session", "{session}", "--model", this.cfg.acpModel, "--format", "json", "{prompt}"],
+          sessionPattern: "\"(?:sessionID|session_id|id)\"\\s*:\\s*\"([^\"]+)\"",
+          timeoutMs: 180_000,
+        }];
+      case "completion":
+      default:
+        return [{ kind: "completion", runner: "local", endpoint: base, model, credential: "env:OBOT_LITELLM_KEY" }];
+    }
+  }
+
+  // ───────── tasks ─────────
+
+  createTask(input: {
+    workspace: WorkspaceId;
+    agent: AgentId;
+    role: string;
+    goal: string;
+    parent?: TaskId;
+    priority?: Task["priority"];
+    visibility?: Task["visibility"];
+    mandate?: Partial<Mandate>;
+    worktree?: Task["worktree"];
+    env?: Record<string, string>;
+    contracts?: CompletionContract[];
+    subscriptions?: string[];
+    createdBy?: Task["createdBy"];
+  }): Task {
+    const id = newId("task") as TaskId;
+    const at = now();
+    const mandate: Mandate = {
+      strength: input.mandate?.strength ?? "explicit",
+      scope: input.mandate?.scope ?? "task only",
+      grantedBy: (input.mandate?.grantedBy ?? "ent_owner") as EntryId,
+      policyVersion: input.mandate?.policyVersion ?? "v1",
+    };
+    this.db.query(
+      `INSERT INTO tasks (id,workspace,agent,role,goal,parent,state,priority,visibility,mandate,subscriptions,worktree,env,contracts,checkpoint,followed,tainted,usage,created_by,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.workspace, input.agent, input.role, input.goal, input.parent ?? null, "queued",
+      input.priority ?? "normal", input.visibility ?? "normal", JSON.stringify(mandate),
+      JSON.stringify(input.subscriptions ?? []), input.worktree ? JSON.stringify(input.worktree) : null,
+      JSON.stringify(input.env ?? {}), JSON.stringify(input.contracts ?? []), null, 0, 0,
+      JSON.stringify({ cost: { amount: 0, currency: "USD" }, runs: 0 }),
+      JSON.stringify(input.createdBy ?? { trust: "owner" }), at, at,
+    );
+    this.appendEvent("task.updated", input.workspace, { task: this.getTask(id) });
+    return this.getTask(id)!;
+  }
+
+  getTask(id: TaskId): Task | undefined {
+    const r = this.db.query("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | null;
+    return r ? this.toTask(r) : undefined;
+  }
+
+  private toTask(r: TaskRow): Task {
+    return {
+      id: r.id as TaskId,
+      workspace: r.workspace as WorkspaceId,
+      agent: r.agent as AgentId,
+      role: r.role as Role["id"],
+      goal: r.goal,
+      parent: (r.parent ?? undefined) as TaskId | undefined,
+      state: r.state as TaskState,
+      priority: r.priority as Task["priority"],
+      visibility: r.visibility as Task["visibility"],
+      mandate: parse<Mandate>(r.mandate, { strength: "explicit", scope: "task only", grantedBy: "ent_owner" as EntryId, policyVersion: "v1" }),
+      subscriptions: parse<string[]>(r.subscriptions, []),
+      worktree: parse<Task["worktree"]>(r.worktree, undefined),
+      env: parse<Record<string, string>>(r.env, {}),
+      contracts: parse<CompletionContract[]>(r.contracts, []),
+      checkpoint: (r.checkpoint ?? undefined) as EntryId | undefined,
+      followed: Boolean(r.followed),
+      tainted: Boolean(r.tainted),
+      usage: parse<Task["usage"]>(r.usage, { cost: { amount: 0, currency: "USD" }, runs: 0 }),
+      createdBy: parse<Task["createdBy"]>(r.created_by, { trust: "owner" }),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  listTasks(filter: { workspace?: WorkspaceId; agent?: AgentId; state?: TaskState; parent?: TaskId } = {}): Page<Task> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.workspace) { where.push("workspace = ?"); args.push(filter.workspace); }
+    if (filter.agent) { where.push("agent = ?"); args.push(filter.agent); }
+    if (filter.state) { where.push("state = ?"); args.push(filter.state); }
+    if (filter.parent) { where.push("parent = ?"); args.push(filter.parent); }
+    const rows = this.db.query(
+      `SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT 200`,
+    ).all(...(args as never[])) as TaskRow[];
+    return { data: rows.map((r) => this.toTask(r)) };
+  }
+
+  updateTask(id: TaskId, patch: Partial<Pick<Task, "goal" | "priority" | "agent" | "role" | "contracts" | "visibility" | "state" | "followed" | "checkpoint" | "tainted">>): Task | undefined {
+    const current = this.getTask(id);
+    if (!current) return undefined;
+    const next: Task = { ...current, updatedAt: now() };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value !== undefined) (next as unknown as Record<string, unknown>)[key] = value;
+    }
+    this.db.query(
+      `UPDATE tasks SET goal=?,priority=?,agent=?,role=?,contracts=?,visibility=?,state=?,followed=?,checkpoint=?,tainted=?,updated_at=? WHERE id=?`,
+    ).run(
+      next.goal, next.priority, next.agent, next.role, JSON.stringify(next.contracts), next.visibility,
+      next.state, next.followed ? 1 : 0, next.checkpoint ?? null, next.tainted ? 1 : 0, next.updatedAt, id,
+    );
+    this.appendEvent("task.updated", next.workspace, { task: next });
+    return next;
+  }
+
+  taskDetail(id: TaskId): (Task & { runs: Run[]; children: Task[]; session?: Session }) | undefined {
+    const task = this.getTask(id);
+    if (!task) return undefined;
+    const runs = this.listRuns(id);
+    const children = this.listTasks({ parent: id }).data;
+    const live = this.liveRun(id);
+    const session = this.getSession(live?.session ?? runs[0]?.session);
+    return { ...task, runs, children, session };
+  }
+
+  // ───────── runs & leases ─────────
+
+  liveRun(task: TaskId): Run | undefined {
+    const r = this.db.query("SELECT * FROM runs WHERE task = ? AND state != 'ended' ORDER BY started_at DESC LIMIT 1").get(task) as RunRow | null;
+    return r ? this.toRun(r) : undefined;
+  }
+
+  createRun(input: {
+    task: TaskId;
+    sessionRef: SessionRef;
+    reason: Run["reason"];
+    holder: string;
+    leaseMs: number;
+    brief?: string;
+    attempt?: number;
+    inputs?: InputId[];
+  }): Run {
+    return this.db.transaction(() => {
+      const task = this.getTask(input.task);
+      if (!task) throw new Error(`unknown task ${input.task}`);
+      const live = this.liveRun(input.task);
+      if (live) throw new Error(`task ${input.task} already has live run ${live.id}`);
+      const id = newId("run") as RunId;
+      const started = now();
+      const expires = new Date(Date.now() + input.leaseMs).toISOString();
+      const fence = this.nextFence(input.task);
+      this.db.query(
+        `INSERT INTO runs (id,task,session_ref,reason,lease_holder,fence,lease_expires_at,state,brief,disposition,attempt,usage,last_activity_at,inputs,started_at,ended_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        id, input.task, input.sessionRef, input.reason, input.holder, fence, expires, "starting",
+        input.brief ?? null, null, input.attempt ?? 0, null, started, JSON.stringify(input.inputs ?? []), started, null,
+      );
+      this.updateTask(input.task, { state: "running" });
+      const run = this.getRun(id)!;
+      this.appendEvent("run.updated", task.workspace, { run });
+      return run;
+    })();
+  }
+
+  private nextFence(task: TaskId): number {
+    const row = this.db.query("SELECT COALESCE(MAX(fence),0) AS f FROM runs WHERE task = ?").get(task) as { f: number };
+    return row.f + 1;
+  }
+
+  getRun(id: RunId): Run | undefined {
+    const r = this.db.query("SELECT * FROM runs WHERE id = ?").get(id) as RunRow | null;
+    return r ? this.toRun(r) : undefined;
+  }
+
+  private toRun(r: RunRow): Run {
+    return {
+      id: r.id as RunId,
+      task: r.task as TaskId,
+      session: r.session_ref as SessionRef,
+      reason: r.reason as Run["reason"],
+      lease: { holder: r.lease_holder, fence: r.fence, expiresAt: r.lease_expires_at },
+      state: r.state as Run["state"],
+      brief: (r.brief ?? undefined) as Run["brief"],
+      disposition: parse<Disposition | undefined>(r.disposition, undefined),
+      attempt: r.attempt,
+      usage: parse<Run["usage"]>(r.usage, undefined),
+      lastActivityAt: r.last_activity_at ?? undefined,
+      inputs: parse<InputId[]>(r.inputs, []),
+      startedAt: r.started_at,
+      endedAt: r.ended_at ?? undefined,
+    };
+  }
+
+  listRuns(task: TaskId): Run[] {
+    return (this.db.query("SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC").all(task) as RunRow[]).map((r) => this.toRun(r));
+  }
+
+  /** Session activity is the liveness signal; the watchdog reads this timestamp. */
+  touchRun(id: RunId, fence: number, at: Instant = now(), leaseMs = 60_000): boolean {
+    const result = this.db.query(
+      "UPDATE runs SET last_activity_at = ?, lease_expires_at = ? WHERE id = ? AND fence = ? AND state != 'ended'",
+    ).run(at, new Date(Date.now() + leaseMs).toISOString(), id, fence);
+    return result.changes === 1;
+  }
+
+  setRunState(id: RunId, fence: number, state: Run["state"]): boolean {
+    const result = this.db.query("UPDATE runs SET state = ? WHERE id = ? AND fence = ? AND state != 'ended'").run(state, id, fence);
+    return result.changes === 1;
+  }
+
+  /**
+   * Exactly one disposition per run. Ending a run also transitions its task and emits
+   * typed events. A stale fence is rejected (WRK-4).
+   */
+  endRun(id: RunId, fence: number, disposition: Disposition): Run {
+    return this.db.transaction(() => {
+      const run = this.getRun(id);
+      if (!run) throw new Error(`unknown run ${id}`);
+      if (run.lease.fence !== fence) throw new Error("fence_stale");
+      if (run.state === "ended") throw new Error("run_already_ended");
+      const at = now();
+      this.db.query("UPDATE runs SET state='ended', disposition=?, ended_at=? WHERE id=? AND fence=?").run(JSON.stringify(disposition), at, id, fence);
+      const task = this.getTask(run.task)!;
+      const pending = this.db.query(
+        "SELECT COUNT(*) AS n FROM inputs WHERE task = ? AND state IN ('queued','uncertain')",
+      ).get(run.task) as { n: number };
+      const terminalFailure = disposition.kind === "failed" && !disposition.retryable;
+      const state = task.state === "cancelled"
+        ? "cancelled"
+        : terminalFailure
+          ? "failed"
+          : pending.n > 0
+            ? "queued"
+            : taskStateFor(disposition);
+      this.updateTask(run.task, { state, checkpoint: disposition.kind === "handoff" ? disposition.checkpoint : task.checkpoint });
+      const ended = this.getRun(id)!;
+      this.appendEvent("run.updated", task.workspace, { run: ended });
+      return ended;
+    })();
+  }
+
+  recoverableRuns(at: Instant = now()): Run[] {
+    const rows = this.db.query(
+      "SELECT * FROM runs WHERE state != 'ended' AND lease_expires_at < ? ORDER BY started_at",
+    ).all(at) as RunRow[];
+    return rows.map((r) => this.toRun(r));
+  }
+
+  liveRuns(workspace: WorkspaceId): Run[] {
+    const rows = this.db.query(
+      `SELECT runs.* FROM runs JOIN tasks ON tasks.id = runs.task
+       WHERE runs.state != 'ended' AND tasks.workspace = ? ORDER BY runs.started_at`,
+    ).all(workspace) as RunRow[];
+    return rows.map((r) => this.toRun(r));
+  }
+
+  stuckRuns(stuckAfterMs: number, at = Date.now()): Run[] {
+    const rows = this.db.query("SELECT * FROM runs WHERE state IN ('starting','working','idle')").all() as RunRow[];
+    return rows.map((r) => this.toRun(r)).filter((r) => {
+      const last = Date.parse(r.lastActivityAt ?? r.startedAt);
+      return at - last > stuckAfterMs;
+    });
+  }
+
+  // ───────── sessions ─────────
+
+  createSession(input: Omit<Session, "createdAt"> & { createdAt?: Instant }): Session {
+    const at = now();
+    this.db.query(
+      `INSERT INTO sessions (ref,task,runner,acp_session_id,runtime,capabilities,cursor,origin,warm_until,closed_reason,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      input.ref, input.task, input.runner, input.acpSessionId, JSON.stringify(input.runtime),
+      JSON.stringify(input.capabilities), input.cursor, JSON.stringify(input.origin),
+      input.warmUntil ?? null, input.closedReason ?? null, at, at,
+    );
+    return this.getSession(input.ref)!;
+  }
+
+  getSession(ref: SessionRef | undefined): Session | undefined {
+    if (!ref) return undefined;
+    const r = this.db.query("SELECT * FROM sessions WHERE ref = ?").get(ref) as SessionRow | null;
+    if (!r) return undefined;
+    return {
+      ref: r.ref as SessionRef,
+      task: r.task as TaskId,
+      runner: r.runner as Session["runner"],
+      acpSessionId: r.acp_session_id,
+      runtime: parse<Session["runtime"]>(r.runtime, { kind: "completion", runner: "local", endpoint: "", model: "", credential: "" }),
+      capabilities: parse<Session["capabilities"]>(r.capabilities, { load: false, resume: false, fork: false, usage: false, compaction: false }),
+      cursor: r.cursor,
+      origin: parse<Session["origin"]>(r.origin, { kind: "new" }),
+      warmUntil: r.warm_until ?? undefined,
+      closedReason: r.closed_reason as Session["closedReason"],
+    };
+  }
+
+  listSessions(task: TaskId): Session[] {
+    const rows = this.db.query("SELECT ref FROM sessions WHERE task = ? ORDER BY created_at").all(task) as Array<{ ref: string }>;
+    return rows.map((r) => this.getSession(r.ref as SessionRef)!).filter(Boolean);
+  }
+
+  updateSession(ref: SessionRef, patch: Partial<Pick<Session, "cursor" | "warmUntil" | "closedReason" | "acpSessionId">>): Session | undefined {
+    const current = this.getSession(ref);
+    if (!current) return undefined;
+    this.db.query(
+      "UPDATE sessions SET acp_session_id=?, cursor=?, warm_until=?, closed_reason=?, updated_at=? WHERE ref=?",
+    ).run(
+      patch.acpSessionId ?? current.acpSessionId,
+      patch.cursor ?? current.cursor,
+      patch.warmUntil ?? current.warmUntil ?? null,
+      patch.closedReason ?? current.closedReason ?? null,
+      now(),
+      ref,
+    );
+    return this.getSession(ref);
+  }
+
+  // ───────── inputs ─────────
+
+  addInput(input: {
+    id?: InputId;
+    task: TaskId;
+    text: string;
+    delivery?: Input["delivery"];
+    source?: Input["source"];
+  }): Input {
+    const id = input.id ?? (newId("in") as InputId);
+    const task = this.getTask(input.task);
+    if (!task) throw new Error(`unknown task ${input.task}`);
+    const existing = this.getInput(id);
+    if (existing) return existing;
+    const pos = (this.db.query("SELECT COALESCE(MAX(position),0) AS p FROM inputs WHERE task = ?").get(input.task) as { p: number }).p + 1;
+    this.db.query(
+      "INSERT INTO inputs (id,task,text,delivery,source,state,position,claimed_by,redelivered,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.task, input.text, input.delivery ?? "followup", JSON.stringify(input.source ?? { trust: "owner", kind: "ui" }), "queued", pos, null, 0, now());
+    const created = this.getInput(id)!;
+    this.appendEvent("input.updated", task.workspace, { input: created });
+    return created;
+  }
+
+  getInput(id: InputId): Input | undefined {
+    const r = this.db.query("SELECT * FROM inputs WHERE id = ?").get(id) as InputRow | null;
+    return r ? this.toInput(r) : undefined;
+  }
+
+  private toInput(r: InputRow): Input {
+    return {
+      id: r.id as InputId,
+      task: r.task as TaskId,
+      text: r.text,
+      delivery: r.delivery as Input["delivery"],
+      source: parse<Input["source"]>(r.source, { trust: "owner", kind: "ui" }),
+      state: r.state as Input["state"],
+      position: r.position,
+      claimedBy: (r.claimed_by ?? undefined) as RunId | undefined,
+      redelivered: Boolean(r.redelivered),
+      createdAt: r.created_at,
+    };
+  }
+
+  listInputs(task: TaskId): Page<Input> {
+    return { data: (this.db.query("SELECT * FROM inputs WHERE task = ? ORDER BY position").all(task) as InputRow[]).map((r) => this.toInput(r)) };
+  }
+
+  claimInputs(task: TaskId, run: RunId, limit = 20): Input[] {
+    return this.db.transaction(() => {
+      const rows = this.db.query(
+        "SELECT * FROM inputs WHERE task = ? AND state IN ('queued','uncertain') ORDER BY position LIMIT ?",
+      ).all(task, limit) as InputRow[];
+      for (const r of rows) this.db.query("UPDATE inputs SET state='claimed', claimed_by=? WHERE id=?").run(run, r.id);
+      return rows.map((r) => this.toInput({ ...r, state: "claimed", claimed_by: run }));
+    })();
+  }
+
+  markInput(id: InputId, state: Input["state"], run?: RunId): Input | undefined {
+    this.db.query("UPDATE inputs SET state=?, claimed_by=? WHERE id=?").run(state, run ?? null, id);
+    const input = this.getInput(id);
+    if (input) this.appendEvent("input.updated", this.getTask(input.task)!.workspace, { input });
+    return input;
+  }
+
+  markInputsUncertain(task: TaskId): void {
+    this.db.query("UPDATE inputs SET state='uncertain' WHERE task = ? AND state = 'claimed'").run(task);
+  }
+
+  setInputRedelivered(id: InputId): void {
+    this.db.query("UPDATE inputs SET redelivered = 1 WHERE id = ?").run(id);
+  }
+
+  /** Attempts count a consecutive retryable-failure recovery cycle, not all task runs. */
+  nextAttempt(task: TaskId): number {
+    const last = this.db.query(
+      "SELECT attempt, disposition FROM runs WHERE task = ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
+    ).get(task) as { attempt: number; disposition: string | null } | null;
+    if (!last) return 1;
+    const disposition = parse<Disposition | undefined>(last.disposition, undefined);
+    return disposition?.kind === "failed" && disposition.retryable ? last.attempt + 1 : 1;
+  }
+
+  // ───────── triggers & firings ─────────
+
+  putTrigger(trigger: Trigger): Trigger {
+    const at = now();
+    this.db.query(
+      `INSERT INTO triggers (id,workspace,kind,enabled,spec,next_fire_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET workspace=excluded.workspace,kind=excluded.kind,enabled=excluded.enabled,
+         spec=excluded.spec,next_fire_at=excluded.next_fire_at,updated_at=excluded.updated_at`,
+    ).run(trigger.id, trigger.workspace, trigger.kind, trigger.enabled ? 1 : 0, JSON.stringify(trigger), nextFireAt(trigger), at, at);
+    return this.getTrigger(trigger.id)!;
+  }
+
+  getTrigger(id: TriggerId): Trigger | undefined {
+    const r = this.db.query("SELECT spec FROM triggers WHERE id = ?").get(id) as { spec: string } | null;
+    return r ? parse<Trigger>(r.spec, undefined as never) : undefined;
+  }
+
+  listTriggers(filter: { workspace?: WorkspaceId; kind?: Trigger["kind"] } = {}): Page<Trigger> {
+    const rows = (filter.workspace
+      ? this.db.query("SELECT spec FROM triggers WHERE workspace = ? AND (? IS NULL OR kind = ?) ORDER BY created_at").all(filter.workspace, filter.kind ?? null, filter.kind ?? null)
+      : this.db.query("SELECT spec FROM triggers WHERE (? IS NULL OR kind = ?) ORDER BY created_at").all(filter.kind ?? null, filter.kind ?? null)) as Array<{ spec: string }>;
+    return { data: rows.map((r) => parse<Trigger>(r.spec, undefined as never)) };
+  }
+
+  deleteTrigger(id: TriggerId): boolean {
+    return this.db.query("DELETE FROM triggers WHERE id = ?").run(id).changes === 1;
+  }
+
+  dueTriggers(at: Instant = now()): Trigger[] {
+    const rows = this.db.query(
+      "SELECT spec FROM triggers WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ? ORDER BY next_fire_at",
+    ).all(at) as Array<{ spec: string }>;
+    return rows.map((r) => parse<Trigger>(r.spec, undefined as never));
+  }
+
+  /** At most once per scheduled slot: the UNIQUE(trigger, scheduled_for) index enforces it. */
+  recordFiring(input: { trigger: TriggerId; scheduledFor?: Instant; outcome: string; task?: TaskId; catchUp?: boolean; detail?: string }): { id: string; inserted: boolean } {
+    const id = newId("fire");
+    const at = now();
+    const result = this.db.query(
+      `INSERT INTO firings (id,trigger,scheduled_for,fired_at,catch_up,outcome,task,detail,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(trigger,scheduled_for) DO NOTHING`,
+    ).run(id, input.trigger, input.scheduledFor ?? null, at, input.catchUp ? 1 : 0, input.outcome, input.task ?? null, input.detail ?? null, at);
+    return { id, inserted: result.changes === 1 };
+  }
+
+  listFirings(trigger: TriggerId): Page<{ id: string; trigger: string; scheduledFor?: string; firedAt: string; catchUp: boolean; outcome: string; task?: string }> {
+    const rows = this.db.query("SELECT * FROM firings WHERE trigger = ? ORDER BY fired_at DESC LIMIT 100").all(trigger) as Array<{
+      id: string; trigger: string; scheduled_for: string | null; fired_at: string; catch_up: number; outcome: string; task: string | null;
+    }>;
+    return {
+      data: rows.map((r) => ({
+        id: r.id, trigger: r.trigger, scheduledFor: r.scheduled_for ?? undefined, firedAt: r.fired_at,
+        catchUp: Boolean(r.catch_up), outcome: r.outcome, task: r.task ?? undefined,
+      })),
+    };
+  }
+
+  advanceTrigger(id: TriggerId, nextFireAtValue: string | null): void {
+    this.db.query("UPDATE triggers SET next_fire_at = ?, updated_at = ? WHERE id = ?").run(nextFireAtValue, now(), id);
+  }
+
+  getTriggerNext(id: TriggerId): Instant | undefined {
+    const r = this.db.query("SELECT next_fire_at FROM triggers WHERE id = ?").get(id) as { next_fire_at: string | null } | null;
+    return r?.next_fire_at ?? undefined;
+  }
+
+  // ───────── transcripts ─────────
+
+  appendTranscript(sessionRef: SessionRef, kind: string, text: string): void {
+    this.db.query("INSERT INTO transcripts (session_ref,kind,text,at) VALUES (?,?,?,?)").run(sessionRef, kind, text, now());
+  }
+
+  listTranscript(sessionRef: SessionRef): Page<{ seq: number; session: SessionRef; kind: string; text: string; at: Instant }> {
+    const rows = this.db.query("SELECT * FROM transcripts WHERE session_ref = ? ORDER BY seq").all(sessionRef) as Array<{
+      seq: number; session_ref: string; kind: string; text: string; at: string;
+    }>;
+    return { data: rows.map((r) => ({ seq: r.seq, session: r.session_ref as SessionRef, kind: r.kind, text: r.text, at: r.at })) };
+  }
+
+  // ───────── attention ─────────
+
+  createAttention(input: {
+    workspace: WorkspaceId;
+    task: TaskId;
+    kind: Attention["kind"];
+    question: string;
+    options?: string[];
+    links?: Attention["links"];
+    urgency?: Attention["urgency"];
+    action?: string;
+  }): Attention {
+    const id = newId("att") as AttentionId;
+    const at = now();
+    this.db.query(
+      `INSERT INTO attention (id,workspace,task,kind,question,options,links,urgency,state,answer,action,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.workspace, input.task, input.kind, input.question, JSON.stringify(input.options ?? []),
+      JSON.stringify(input.links ?? []), input.urgency ?? "action", "open", null, input.action ?? null, at, at,
+    );
+    const attention = this.getAttention(id)!;
+    this.appendEvent("attention.updated", input.workspace, { attention });
+    return attention;
+  }
+
+  getAttention(id: AttentionId): Attention | undefined {
+    const r = this.db.query("SELECT * FROM attention WHERE id = ?").get(id) as AttentionRow | null;
+    if (!r) return undefined;
+    return {
+      id: r.id as AttentionId,
+      workspace: r.workspace as WorkspaceId,
+      task: r.task as TaskId,
+      kind: r.kind as Attention["kind"],
+      question: r.question,
+      options: parse<string[]>(r.options, []),
+      links: parse<Attention["links"]>(r.links, []),
+      urgency: r.urgency as Attention["urgency"],
+      state: r.state as Attention["state"],
+      answer: parse<Attention["answer"]>(r.answer, undefined),
+      action: (r.action ?? undefined) as Attention["action"],
+      createdAt: r.created_at,
+    };
+  }
+
+  listAttention(filter: { workspace?: WorkspaceId; state?: Attention["state"] } = {}): Page<Attention> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.workspace) { where.push("workspace = ?"); args.push(filter.workspace); }
+    if (filter.state) { where.push("state = ?"); args.push(filter.state); }
+    const rows = this.db.query(
+      `SELECT id FROM attention ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT 200`,
+    ).all(...(args as never[])) as Array<{ id: string }>;
+    return { data: rows.map((r) => this.getAttention(r.id as AttentionId)!).filter(Boolean) };
+  }
+
+  answerAttention(id: AttentionId, text: string, option?: string, inputId?: InputId): Attention | undefined {
+    return this.db.transaction(() => {
+      const current = this.getAttention(id);
+      if (!current) return undefined;
+      const at = now();
+      const answer = { text, option, input: (inputId ?? newId("in")) as InputId, at };
+      this.db.query("UPDATE attention SET state='answered', answer=?, updated_at=? WHERE id=?").run(JSON.stringify(answer), at, id);
+      const updated = this.getAttention(id)!;
+      this.appendEvent("attention.updated", current.workspace, { attention: updated });
+      return updated;
+    })();
+  }
+
+  withdrawAttention(id: AttentionId): Attention | undefined {
+    const current = this.getAttention(id);
+    if (!current) return undefined;
+    this.db.query("UPDATE attention SET state='withdrawn', updated_at=? WHERE id=?").run(now(), id);
+    const updated = this.getAttention(id)!;
+    this.appendEvent("attention.updated", current.workspace, { attention: updated });
+    return updated;
+  }
+
+  // ───────── notes ─────────
+
+  upsertNote(input: Omit<Note, "id" | "version" | "sha256" | "updatedAt"> & { id?: string; version?: number }): Note {
+    const id = input.id ?? newId("note");
+    const existing = this.db.query("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
+    const version = input.version ?? (existing ? existing.version + 1 : 1);
+    const at = now();
+    this.db.query(
+      `INSERT INTO notes (id,path,scope,pinned,version,text,cites,status,written_by,sha256,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET path=excluded.path,scope=excluded.scope,pinned=excluded.pinned,version=excluded.version,
+         text=excluded.text,cites=excluded.cites,status=excluded.status,written_by=excluded.written_by,sha256=excluded.sha256,updated_at=excluded.updated_at`,
+    ).run(id, input.path, JSON.stringify(input.scope), input.pinned ? 1 : 0, version, input.text, JSON.stringify(input.cites), input.status, JSON.stringify(input.writtenBy), hash(input.text), at);
+    return this.listNotes().data.find((n) => n.id === id)!;
+  }
+
+  listNotes(): Page<Note> {
+    const rows = this.db.query("SELECT * FROM notes WHERE status = 'active' ORDER BY pinned DESC, updated_at DESC").all() as NoteRow[];
+    return {
+      data: rows.map((r) => ({
+        id: r.id as Note["id"], path: r.path, scope: parse<Note["scope"]>(r.scope, { kind: "workspace" }),
+        pinned: Boolean(r.pinned), version: r.version, text: r.text, cites: parse<Note["cites"]>(r.cites, []),
+        status: r.status as Note["status"], writtenBy: parse<Note["writtenBy"]>(r.written_by, { kind: "owner" }),
+        sha256: r.sha256, updatedAt: r.updated_at,
+      })),
+    };
+  }
+
+  // ───────── grants & actions ─────────
+
+  createGrant(input: { agent: AgentId; class: ActionClass; target: string; scope: Grant["scope"]; allowTainted?: boolean; grantedBy: EntryId }): Grant {
+    const id = newId("grant") as Grant["id"];
+    this.db.query(
+      "INSERT INTO grants (id,agent,class,target,scope,allow_tainted,granted_by,revoked_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.agent, input.class, input.target, JSON.stringify(input.scope), input.allowTainted ? 1 : 0, input.grantedBy, null, now());
+    return this.getGrant(id)!;
+  }
+
+  getGrant(id: Grant["id"]): Grant | undefined {
+    const r = this.db.query("SELECT * FROM grants WHERE id = ?").get(id) as GrantRow | null;
+    if (!r) return undefined;
+    return {
+      id: r.id as Grant["id"], agent: r.agent as AgentId, class: r.class as ActionClass, target: r.target,
+      scope: parse<Grant["scope"]>(r.scope, { kind: "perpetual" }), allowTainted: Boolean(r.allow_tainted),
+      grantedBy: r.granted_by as EntryId, revokedAt: r.revoked_at ?? undefined,
+    };
+  }
+
+  listGrants(agent?: AgentId): Page<Grant> {
+    const rows = (agent
+      ? this.db.query("SELECT id FROM grants WHERE agent = ? AND revoked_at IS NULL ORDER BY created_at").all(agent)
+      : this.db.query("SELECT id FROM grants WHERE revoked_at IS NULL ORDER BY created_at").all()) as Array<{ id: string }>;
+    return { data: rows.map((r) => this.getGrant(r.id as Grant["id"])!).filter(Boolean) };
+  }
+
+  revokeGrant(id: Grant["id"]): boolean {
+    return this.db.query("UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id).changes === 1;
+  }
+
+  createAction(input: {
+    idempotencyKey: string;
+    run: RunId;
+    task: TaskId;
+    agent: AgentId;
+    class: ActionClass;
+    target: string;
+    payload: unknown;
+    authorization: Action["authorization"];
+    state: Action["state"];
+    result?: Action["result"];
+    attention?: AttentionId;
+  }): Action {
+    const id = newId("act") as Action["id"];
+    const at = now();
+    const result = this.db.query(
+      `INSERT INTO actions (id,idempotency_key,run,task,agent,class,target,payload,authorization,state,result,attention,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`,
+    ).run(
+      id, input.idempotencyKey, input.run, input.task, input.agent, input.class, input.target,
+      JSON.stringify(input.payload), JSON.stringify(input.authorization), input.state,
+      input.result ? JSON.stringify(input.result) : null, input.attention ?? null, at, at,
+    );
+    if (result.changes === 0) {
+      return this.actionByIdempotencyKey(input.idempotencyKey)!;
+    }
+    return this.getAction(id)!;
+  }
+
+  getAction(id: Action["id"]): Action | undefined {
+    const r = this.db.query("SELECT * FROM actions WHERE id = ?").get(id) as ActionRow | null;
+    return r ? this.toAction(r) : undefined;
+  }
+
+  actionByIdempotencyKey(key: string): Action | undefined {
+    const r = this.db.query("SELECT * FROM actions WHERE idempotency_key = ?").get(key) as ActionRow | null;
+    return r ? this.toAction(r) : undefined;
+  }
+
+  private toAction(r: ActionRow): Action {
+    return {
+      id: r.id as Action["id"], idempotencyKey: r.idempotency_key, run: r.run as RunId, task: r.task as TaskId,
+      agent: r.agent as AgentId, class: r.class as ActionClass, target: r.target, payload: parse(r.payload, {}),
+      authorization: parse<Action["authorization"]>(r.authorization, { by: "owner" }), state: r.state as Action["state"],
+      result: parse<Action["result"]>(r.result, undefined), attention: (r.attention ?? undefined) as AttentionId | undefined,
+      createdAt: r.created_at,
+    };
+  }
+
+  updateAction(id: Action["id"], patch: Partial<Pick<Action, "state" | "result" | "attention">>): Action | undefined {
+    const current = this.getAction(id);
+    if (!current) return undefined;
+    const next = { ...current, ...patch };
+    this.db.query("UPDATE actions SET state=?, result=?, attention=?, updated_at=? WHERE id=?").run(
+      next.state, next.result ? JSON.stringify(next.result) : null, next.attention ?? null, now(), id,
+    );
+    this.appendEvent("action.updated", this.getTask(current.task)!.workspace, { action: next });
+    return this.getAction(id);
+  }
+
+  // ───────── event dispositions & sources ─────────
+
+  getEventDisposition(envelope: string): { envelope: string; entry: string; outcome: unknown } | undefined {
+    const r = this.db.query("SELECT * FROM event_dispositions WHERE envelope = ?").get(envelope) as
+      | { envelope: string; entry: string; outcome: string }
+      | null;
+    return r ? { envelope: r.envelope, entry: r.entry, outcome: parse(r.outcome, {}) } : undefined;
+  }
+
+  putEventDisposition(envelope: string, workspace: WorkspaceId, entry: string, outcome: unknown): void {
+    this.db.query(
+      "INSERT INTO event_dispositions (envelope,workspace,entry,outcome,at) VALUES (?,?,?,?,?) ON CONFLICT(envelope) DO NOTHING",
+    ).run(envelope, workspace, entry, JSON.stringify(outcome), now());
+  }
+
+  listEventDispositions(workspace: WorkspaceId): Page<{ envelope: string; entry: string; outcome: unknown; at: string }> {
+    const rows = this.db.query("SELECT * FROM event_dispositions WHERE workspace = ? ORDER BY at DESC LIMIT 200").all(workspace) as Array<{
+      envelope: string; entry: string; outcome: string; at: string;
+    }>;
+    return { data: rows.map((r) => ({ envelope: r.envelope, entry: r.entry, outcome: parse(r.outcome, {}), at: r.at })) };
+  }
+
+  createSource(input: { workspace: WorkspaceId; kind: string; credential: string; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): { id: string; workspace: WorkspaceId; kind: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } {
+    const id = newId("src");
+    this.db.query(
+      "INSERT INTO sources (id,workspace,kind,credential,config,allow_list,bots,state,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.workspace, input.kind, input.credential, JSON.stringify(input.config ?? {}), JSON.stringify(input.allow ?? []), JSON.stringify(input.bots ?? []), "active", now());
+    return this.getSource(id)!;
+  }
+
+  getSource(id: string): { id: string; workspace: WorkspaceId; kind: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } | undefined {
+    const r = this.db.query("SELECT * FROM sources WHERE id = ?").get(id) as
+      | { id: string; workspace: string; kind: string; credential: string; config: string; allow_list: string; bots: string; state: string }
+      | null;
+    if (!r) return undefined;
+    return { id: r.id, workspace: r.workspace as WorkspaceId, kind: r.kind, credential: r.credential, config: parse(r.config, {}), allow: parse(r.allow_list, []), bots: parse(r.bots, []), state: r.state };
+  }
+
+  listSources(ws?: WorkspaceId): Page<ReturnType<Ledger["getSource"]> & object> {
+    const rows = (ws ? this.db.query("SELECT id FROM sources WHERE workspace = ?").all(ws) : this.db.query("SELECT id FROM sources").all()) as Array<{ id: string }>;
+    return { data: rows.map((r) => this.getSource(r.id)).filter(Boolean) as never[] };
+  }
+
+  // ───────── entries, feed, commands, events ─────────
+
+  private insertEvent(type: ServerEvent["type"], workspace: WorkspaceId | null, payload: Record<string, unknown>, at: Instant): number {
+    const full = { type, ...payload };
+    const result = this.db.query("INSERT INTO events (type,workspace,payload,at) VALUES (?,?,?,?)").run(type, workspace, JSON.stringify(full), at);
+    const seq = Number(result.lastInsertRowid);
+    this.db.query("UPDATE events SET payload = ? WHERE seq = ?").run(JSON.stringify({ ...full, seq }), seq);
+    return seq;
+  }
+
+  appendEvent(type: ServerEvent["type"], workspace: WorkspaceId | null, payload: Record<string, unknown>): Seq {
+    return this.insertEvent(type, workspace, payload, now());
+  }
+
+  /** One append produces exactly one entry and one stream event in the same transaction. */
   append(row: AppendRow): { seq: Seq; at: Instant; event: ServerEvent } {
-    const at = new Date().toISOString();
+    return this.db.transaction(() => this.appendRow(row, now()))();
+  }
+
+  private appendRow(row: AppendRow, at: Instant): { seq: Seq; at: Instant; event: ServerEvent } {
     const result = this.db.query(
       "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?)",
     ).run(row.id, row.workspace, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, at);
+    const entrySeq = Number(result.lastInsertRowid);
+    if (row.kind === "chat.owner") {
+      const entry = this.toEntry({ seq: entrySeq, ...row, cards: JSON.stringify(row.cards), at });
+      const event: ServerEvent = { type: "entry.appended", seq: 0, entry };
+      const eventSeq = this.insertEvent("entry.appended", row.workspace, event as unknown as Record<string, unknown>, at);
+      const stamped: ServerEvent = { type: "entry.appended", seq: eventSeq, entry };
+      this.db.query("UPDATE events SET payload = ? WHERE seq = ?").run(JSON.stringify(stamped), eventSeq);
+      return { seq: eventSeq, at, event: stamped };
+    }
+    const item = this.appendFeedItem({
+      workspace: row.workspace, agent: row.actor as AgentId, kind: "said", text: row.text,
+      cards: row.cards, urgency: "info", entry: `ent_${entrySeq}` as EntryId, at,
+    });
+    return { seq: item.seq, at, event: { type: "feed.item", seq: item.seq, item } };
+  }
+
+  /** Typed human projection: feed items are separate from the raw entry log. */
+  appendFeedItem(input: {
+    workspace: WorkspaceId;
+    agent: AgentId;
+    task?: TaskId;
+    kind: FeedItem["kind"];
+    text: string;
+    cards: Card[];
+    urgency: FeedItem["urgency"];
+    entry: EntryId;
+    at?: Instant;
+  }): FeedItem {
+    const at = input.at ?? now();
+    const result = this.db.query(
+      "INSERT INTO feed_items (workspace,agent,task,kind,text,cards,urgency,entry,at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(input.workspace, input.agent, input.task ?? null, input.kind, input.text, JSON.stringify(input.cards), input.urgency, input.entry, at);
     const seq = Number(result.lastInsertRowid);
-    const stored: EntryRow = { seq, ...row, cards: JSON.stringify(row.cards), at };
-    return { seq, at, event: this.eventFor(stored) };
+    const item: FeedItem = {
+      seq, workspace: input.workspace, agent: input.agent, task: input.task, kind: input.kind,
+      text: input.text, cards: input.cards, urgency: input.urgency, entry: input.entry, at,
+    };
+    this.insertEvent("feed.item", input.workspace, item as unknown as Record<string, unknown>, at);
+    return item;
+  }
+
+  /** A durable ledger entry for non-chat events (intake, dispositions, checkpoints). */
+  appendLedgerEntry(input: { workspace: WorkspaceId; kind: string; actor: string; text: string; cards?: Card[]; via?: string }): Entry {
+    return this.db.transaction(() => {
+      const at = now();
+      const result = this.db.query(
+        "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?)",
+      ).run(`ent_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`, input.workspace, input.kind, input.actor, input.text, JSON.stringify(input.cards ?? []), input.via ?? "api", at);
+      const seq = Number(result.lastInsertRowid);
+      const entry = this.toEntry({
+        seq, id: "", workspace: input.workspace, kind: input.kind, actor: input.actor,
+        text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api", at,
+      });
+      this.insertEvent("entry.appended", input.workspace, entry as unknown as Record<string, unknown>, at);
+      return entry;
+    })();
+  }
+
+  /** Append by id at most once. Used for recovery and idempotent owner input. */
+  appendIfAbsent(row: AppendRow): { created: boolean; result?: { seq: Seq; at: Instant; event: ServerEvent } } {
+    if (this.messageById(row.id)) return { created: false };
+    try {
+      return { created: true, result: this.append(row) };
+    } catch (error) {
+      if (String(error).includes("UNIQUE constraint failed: entries.id")) return { created: false };
+      throw error;
+    }
   }
 
   chat(ws: WorkspaceId, after: Seq = 0, limit = 50): Page<ChatMessage> {
@@ -148,13 +1306,18 @@ export class Ledger {
     return r ? this.toChat(r) : undefined;
   }
 
+  entryById(id: string): Entry | undefined {
+    const r = this.db.query("SELECT * FROM entries WHERE id = ?").get(id) as EntryRow | null;
+    return r ? this.toEntry(r) : undefined;
+  }
+
   private toChat(r: EntryRow): ChatMessage {
     return {
       id: r.id as InputId | EntryId,
       workspace: r.workspace as WorkspaceId,
       from: r.kind === "chat.owner" ? "owner" : (r.actor as AgentId),
       text: r.text,
-      cards: JSON.parse(r.cards) as Card[],
+      cards: parse<Card[]>(r.cards, []),
       via: r.via as ChatMessage["via"],
       at: r.at,
     };
@@ -162,70 +1325,187 @@ export class Ledger {
 
   feed(ws?: WorkspaceId, after: Seq = 0): Page<FeedItem> {
     const rows = (ws
-      ? this.db.query("SELECT * FROM entries WHERE workspace = ? AND kind = 'chat.agent' AND seq > ? ORDER BY seq ASC LIMIT 200").all(ws, after)
-      : this.db.query("SELECT * FROM entries WHERE kind = 'chat.agent' AND seq > ? ORDER BY seq ASC LIMIT 200").all(after)
-    ) as EntryRow[];
+      ? this.db.query("SELECT * FROM feed_items WHERE workspace = ? AND seq > ? ORDER BY seq ASC LIMIT 200").all(ws, after)
+      : this.db.query("SELECT * FROM feed_items WHERE seq > ? ORDER BY seq ASC LIMIT 200").all(after)
+    ) as FeedRow[];
     return { data: rows.map((r) => this.toFeed(r)) };
   }
 
-  private toFeed(r: EntryRow): FeedItem {
+  private toFeed(r: FeedRow): FeedItem {
     return {
       seq: r.seq,
       workspace: r.workspace as WorkspaceId,
-      agent: r.actor as AgentId,
-      kind: "said",
+      agent: r.agent as AgentId,
+      task: (r.task ?? undefined) as TaskId | undefined,
+      kind: r.kind as FeedItem["kind"],
       text: r.text,
-      cards: JSON.parse(r.cards) as Card[],
-      urgency: "info",
-      entry: `ent_${r.seq}` as EntryId,
+      cards: parse<Card[]>(r.cards, []),
+      urgency: r.urgency as FeedItem["urgency"],
+      entry: r.entry as EntryId,
       at: r.at,
     };
   }
 
   private toEntry(r: EntryRow): Entry {
+    const isOwner = r.kind === "chat.owner";
+    const isAgent = r.kind === "chat.agent";
     return {
       id: `ent_${r.seq}` as EntryId,
       seq: r.seq,
       workspace: r.workspace as WorkspaceId,
-      kind: r.kind === "chat.owner" ? "input" : "output",
-      trust: r.kind === "chat.owner" ? "owner" : "agent",
+      kind: isOwner ? "input" : isAgent ? "output" : "event",
+      trust: isOwner ? "owner" : isAgent ? "agent" : "observed",
       scope: { kind: "workspace" },
       threads: [],
-      by: r.kind === "chat.owner" ? {} : { agent: COORDINATOR_ID },
+      by: isOwner ? {} : isAgent ? { agent: r.actor as AgentId } : { source: r.actor },
       digest: r.text.slice(0, 160),
       body: { text: r.text, via: r.via },
       refs: [],
       recalled: false,
       at: r.at,
-      sha256: createHash("sha256").update(r.text).digest("hex"),
+      sha256: hash(r.text),
     };
   }
 
-  private eventFor(r: EntryRow): ServerEvent {
-    return r.kind === "chat.owner"
-      ? { type: "entry.appended", seq: r.seq, entry: this.toEntry(r) }
-      : { type: "feed.item", seq: r.seq, item: this.toFeed(r) };
+  /** Replayable stream; the SSE id is the durable event seq (API-5). */
+  eventsAfter(after: Seq, limit = 500): ServerEvent[] {
+    const rows = this.db.query("SELECT seq, payload FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?").all(after, limit) as Array<{ seq: number; payload: string }>;
+    return rows.map((r) => parse<ServerEvent>(r.payload, undefined as never));
   }
 
-  /** Replayable stream; the SSE id is the ledger seq (API-5). */
-  eventsAfter(after: Seq): ServerEvent[] {
-    const rows = this.db.query("SELECT * FROM entries WHERE seq > ? ORDER BY seq ASC LIMIT 500").all(after) as EntryRow[];
-    return rows.map((r) => this.eventFor(r));
+  latestSeq(): Seq {
+    const r = this.db.query("SELECT COALESCE(MAX(seq),0) AS s FROM events").get() as { s: number };
+    return r.s;
   }
 
-  idempotencyGet(key: string): { requestText: string; replyId: string } | undefined {
-    const r = this.db.query("SELECT request_text, reply_id FROM idempotency WHERE key = ?").get(key) as
-      | { request_text: string; reply_id: string }
+  // ───────── generic command idempotency ─────────
+
+  commandGet(key: string): CommandRow | undefined {
+    const r = this.db.query("SELECT * FROM commands WHERE key = ?").get(key) as
+      | { key: string; workspace: string; kind: string; request_hash: string; state: string; result_id: string | null; result_json: string | null }
       | null;
-    return r ? { requestText: r.request_text, replyId: r.reply_id } : undefined;
+    if (!r) return undefined;
+    return {
+      key: r.key, workspace: r.workspace as WorkspaceId, kind: r.kind, requestHash: r.request_hash,
+      state: r.state as CommandRow["state"], resultId: r.result_id ?? undefined, resultJson: r.result_json ?? undefined,
+    };
   }
 
-  idempotencyPut(key: string, ws: WorkspaceId, requestText: string, replyId: string): void {
-    this.db.query("INSERT INTO idempotency (key,workspace,request_text,reply_id) VALUES (?,?,?,?)")
-      .run(key, ws, requestText, replyId);
+  /** Claim a command before any side effect. A mismatched key/body is a conflict, not a replay. */
+  claimCommand(key: string, workspace: WorkspaceId, kind: string, requestHash: string): CommandRow {
+    const at = now();
+    this.db.query(
+      "INSERT INTO commands (key,workspace,kind,request_hash,state,result_id,result_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING",
+    ).run(key, workspace, kind, requestHash, "claimed", null, null, at, at);
+    const row = this.commandGet(key);
+    if (!row) throw new Error("command claim vanished");
+    if (row.workspace !== workspace || row.kind !== kind || row.requestHash !== requestHash) {
+      throw new CommandConflict("Same key used with a different workspace, kind or request");
+    }
+    return row;
+  }
+
+  /**
+   * The agent entry and the completed command record commit in one transaction. A retry
+   * after a provider failure finds the claim, appends the missing reply once, and completes.
+   */
+  completeChat(key: string, requestHash: string, row: AppendRow): { seq: Seq; at: Instant; event: ServerEvent } {
+    return this.db.transaction(() => {
+      const existing = this.db.query("SELECT * FROM entries WHERE id = ?").get(row.id) as EntryRow | null;
+      if (existing) {
+        this.db.query(
+          "UPDATE commands SET state='completed', result_id=?, result_json=?, updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
+        ).run(row.id, JSON.stringify(this.toChat(existing)), now(), key, requestHash);
+        const chat = this.toChat(existing);
+        const item = {
+          seq: existing.seq, workspace: existing.workspace as WorkspaceId, agent: chat.from as AgentId,
+          kind: "said" as const, text: chat.text, cards: chat.cards, urgency: "info" as const,
+          entry: `ent_${existing.seq}` as EntryId, at: existing.at,
+        };
+        return { seq: existing.seq, at: existing.at, event: { type: "feed.item" as const, seq: existing.seq, item } };
+      }
+      const appended = this.appendRow(row, now());
+      const updated = this.db.query(
+        "UPDATE commands SET state='completed', result_id=?, result_json=?, updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
+      ).run(row.id, JSON.stringify(this.messageById(row.id)), now(), key, requestHash);
+      if (updated.changes !== 1) throw new Error("chat command claim lost");
+      return appended;
+    })();
   }
 
   close(): void {
     this.db.close();
   }
+}
+
+function nextFireAt(trigger: Trigger): string | null {
+  if (!trigger.enabled) return null;
+  if (trigger.kind === "schedule") {
+    const next = cronNext(trigger.cron, new Date(), trigger.tz);
+    return next?.toISOString() ?? null;
+  }
+  if (trigger.kind === "check") return trigger.at;
+  return null;
+}
+
+/** Minimal 5-field cron next-run calculation, evaluated in an IANA timezone. */
+export function cronNext(expr: string, from: Date, tz = "UTC"): Date | null {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [min, hour, dom, mon, dow] = fields;
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", weekday: "short",
+    });
+  } catch {
+    return null;
+  }
+  const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const partsAt = (date: Date): { minute: number; hour: number; dom: number; mon: number; dow: number } => {
+    const values: Record<string, string> = {};
+    for (const part of formatter.formatToParts(date)) {
+      if (part.type !== "literal") values[part.type] = part.value;
+    }
+    return {
+      minute: Number(values.minute),
+      hour: Number(values.hour),
+      dom: Number(values.day),
+      mon: Number(values.month),
+      dow: weekdays[values.weekday ?? "Sun"] ?? 0,
+    };
+  };
+  const match = (spec: string, value: number, max: number): boolean => {
+    for (const piece of spec.split(",")) {
+      const [range, stepRaw] = piece.split("/");
+      const step = Number(stepRaw ?? 1);
+      if (!Number.isFinite(step) || step < 1) return false;
+      let lo: number, hi: number;
+      if (range === "*") { lo = 0; hi = max; }
+      else if (range.includes("-")) {
+        const [a, b] = range.split("-").map(Number);
+        lo = a; hi = b;
+      } else { lo = Number(range); hi = Number(range); }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+      if (value >= lo && value <= hi && (value - lo) % step === 0) return true;
+    }
+    return false;
+  };
+  const domRestricted = dom !== "*";
+  const dowRestricted = dow !== "*";
+  const candidate = new Date(from.getTime() + 60_000);
+  candidate.setUTCSeconds(0, 0);
+  for (let i = 0; i < 366 * 24 * 60; i++) {
+    const p = partsAt(candidate);
+    // Standard cron treats restricted day-of-month and day-of-week as an OR.
+    const dayMatches = domRestricted && dowRestricted
+      ? match(dom, p.dom, 31) || match(dow, p.dow, 6)
+      : match(dom, p.dom, 31) && match(dow, p.dow, 6);
+    if (match(min, p.minute, 59) && match(hour, p.hour, 23) && match(mon, p.mon, 12) && dayMatches) {
+      return candidate;
+    }
+    candidate.setTime(candidate.getTime() + 60_000);
+  }
+  return null;
 }

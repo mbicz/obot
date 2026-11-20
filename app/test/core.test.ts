@@ -1,0 +1,663 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Config } from "../server/config.ts";
+import type { InferenceProvider } from "../server/providers.ts";
+import { Ledger, cronNext, newId } from "../server/ledger.ts";
+import { Supervisor } from "../server/supervisor.ts";
+import { CliRuntime, DirectAcpRuntime, RuntimeRegistry } from "../server/runtime.ts";
+import { AuthorityBroker } from "../server/authority.ts";
+import { AmbientLoop } from "../server/ambient.ts";
+import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
+import type { Trigger } from "../../contract/index.ts";
+import { runUiHarness } from "./ui.ts";
+
+const APP_DIR = join(import.meta.dir, "..");
+const FAKE_ACP = join(import.meta.dir, "..", "..", "spikes/outer-loop/test/fake-agent.ts");
+const CLI_FIXTURE = join(import.meta.dir, "fixtures/cli-agent.ts");
+
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+function config(dir: string, patch: Partial<Config> = {}): Config {
+  return {
+    port: 0,
+    host: "127.0.0.1",
+    dbPath: join(dir, "obot.db"),
+    provider: "litellm",
+    litellm: { base: "http://127.0.0.1:1", model: "test-model", key: "test-key" },
+    acpModel: "test-model",
+    runtimeDefault: "fake",
+    supervisorTickMs: 20,
+    watchdogMs: 60_000,
+    leaseMs: 60_000,
+    maxConcurrentRuns: 2,
+    workspaceRoot: dir,
+    cliAllow: ["bun"],
+    envAllow: ["PATH", "HOME", "LANG", "TERM", "USER"],
+    ...patch,
+  };
+}
+
+const provider: InferenceProvider = {
+  id: "litellm",
+  label: "stub",
+  reply: async () => ({ text: '{"choice":{"kind":"ignore","reason":"stub"}}', ms: 0 }),
+  close: async () => {},
+};
+
+function tmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "obot-core-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function ledgerFor(dir: string, patch: Partial<Config> = {}): Ledger {
+  const cfg = config(dir, patch);
+  const ledger = new Ledger(cfg, cfg.dbPath);
+  cleanups.push(() => ledger.close());
+  return ledger;
+}
+
+describe("domain", () => {
+  test("parses exactly one typed disposition and rejects missing ones", () => {
+    const parsed = parseDisposition('Work done.\n```json\n{"disposition":{"kind":"done","summary":"shipped","result":"PR #1"}}\n```');
+    expect(parsed?.disposition.kind).toBe("done");
+    expect(parsed?.disposition.result).toBe("PR #1");
+    expect(parseDisposition("no json here")).toBeUndefined();
+    expect(parseDisposition('{"disposition":{"kind":"bogus"}}')).toBeUndefined();
+  });
+
+  test("maps dispositions to task states", () => {
+    expect(toDisposition({ kind: "done", summary: "x" }).kind).toBe("done");
+    expect(toDisposition({ kind: "failed", error: "x", retryable: true }).kind).toBe("failed");
+    expect(toDisposition({ kind: "blocked", question: "q" }, "att_1")).toEqual({ kind: "blocked", attention: "att_1" });
+  });
+
+  test("CEL subset evaluates envelope predicates and rejects bad syntax", () => {
+    const env = { e: { kind: "push", text: "deploy staging", actor: { id: "alice" }, addressed: ["agt_1"] } };
+    expect(evalCel("e.kind == 'push' && e.text.contains('deploy')", env)).toBe(true);
+    expect(evalCel("e.actor.id == 'bob' || e.text.startsWith('deploy')", env)).toBe(true);
+    expect(evalCel("'agt_1' in e.addressed", env)).toBe(true);
+    expect(validateCel("e.kind ==").length).toBeGreaterThan(0);
+  });
+
+  test("validates a schedule trigger at save time", () => {
+    const trigger: Trigger = {
+      id: "trg_x" as never, workspace: "ws_x" as never, kind: "schedule", enabled: true,
+      cron: "* * * * *", tz: "UTC", misfire: "runOnce", overlap: "skip",
+      action: { kind: "task", agent: "agt_x" as never, role: "role_worker" as never, goal: "g" },
+    };
+    expect(validateTrigger(trigger)).toEqual([]);
+    expect(validateTrigger({ ...trigger, cron: "bad" }).length).toBeGreaterThan(0);
+    expect(validateTrigger({ ...trigger, tz: "Not/AZone" }).length).toBeGreaterThan(0);
+  });
+
+  test("cron next-fire is evaluated in the trigger timezone", () => {
+    const next = cronNext("0 9 * * *", new Date("2026-01-15T13:00:00.000Z"), "America/New_York");
+    expect(next?.toISOString()).toBe("2026-01-15T14:00:00.000Z");
+  });
+});
+
+describe("ledger contract", () => {
+  test("migrations are versioned, idempotent and expose the durable tables", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4]);
+    const second = new Ledger(config(dir), config(dir).dbPath);
+    expect(second.migrations).toEqual([]);
+    second.close();
+    const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
+    const names = tables.map((t) => t.name);
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts"]) {
+      expect(names).toContain(name);
+    }
+  });
+
+  test("at most one live run per task and stale fences are rejected", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Contract", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    expect(worker).not.toBe(ws.coordinator);
+    expect(ledger.workerFor(ws.id)).toBe(worker);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_test" as never, task: task.id, runner: "local", acpSessionId: "acp-1",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const run = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "start", holder: "t", leaseMs: 1000 });
+    expect(() => ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "input", holder: "t", leaseMs: 1000 })).toThrow(/already has live run/);
+    expect(ledger.touchRun(run.id, run.lease.fence, undefined, 5_000)).toBe(true);
+    expect(Date.parse(ledger.getRun(run.id)!.lease.expiresAt)).toBeGreaterThan(Date.now() + 3_000);
+    expect(() => ledger.endRun(run.id, run.lease.fence + 1, { kind: "done", summary: "x" })).toThrow("fence_stale");
+    ledger.endRun(run.id, run.lease.fence, { kind: "done", summary: "x" });
+    expect(ledger.getTask(task.id)?.state).toBe("done");
+    expect(ledger.getRun(run.id)?.disposition?.kind).toBe("done");
+  });
+
+  test("ending a run with queued input requeues the task for the next run", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Queued input", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_queued" as never, task: task.id, runner: "local", acpSessionId: "acp-q",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const run = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "schedule", holder: "t", leaseMs: 1000 });
+    ledger.addInput({ task: task.id, text: "next queued turn", source: { trust: "system", kind: "system" } });
+    ledger.endRun(run.id, run.lease.fence, { kind: "done", summary: "first turn" });
+    expect(ledger.getTask(task.id)?.state).toBe("queued");
+    expect(ledger.listInputs(task.id).data[0]?.state).toBe("queued");
+  });
+
+  test("recovery attempts reset after a successful run", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Attempts", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_attempts" as never, task: task.id, runner: "local", acpSessionId: "acp-at",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const failed = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "start", holder: "t", leaseMs: 1000, attempt: 1 });
+    ledger.endRun(failed.id, failed.lease.fence, { kind: "failed", error: "transient", retryable: true });
+    expect(ledger.nextAttempt(task.id)).toBe(2);
+    const done = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "recovery", holder: "t", leaseMs: 1000, attempt: 2 });
+    ledger.endRun(done.id, done.lease.fence, { kind: "done", summary: "recovered" });
+    expect(ledger.nextAttempt(task.id)).toBe(1);
+  });
+
+  test("generic command claims conflict on a different body and survive retries", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const claimed = ledger.claimCommand("ws_1/in_1", "ws_1" as never, "chat", "hash-a");
+    expect(claimed.state).toBe("claimed");
+    expect(() => ledger.claimCommand("ws_1/in_1", "ws_1" as never, "chat", "hash-b")).toThrow();
+    const again = ledger.claimCommand("ws_1/in_1", "ws_1" as never, "chat", "hash-a");
+    expect(again.state).toBe("claimed");
+  });
+
+  test("firing slots dedupe and attention answers become durable", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Firings", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "g" });
+    const trigger: Trigger = {
+      id: "trg_slot" as never, workspace: ws.id, kind: "schedule", enabled: true,
+      cron: "* * * * *", tz: "UTC", misfire: "runOnce", overlap: "skip",
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "g" },
+    };
+    ledger.putTrigger(trigger);
+    const slot = "2026-01-01T00:00:00.000Z";
+    expect(ledger.recordFiring({ trigger: trigger.id, scheduledFor: slot, outcome: "started" }).inserted).toBe(true);
+    expect(ledger.recordFiring({ trigger: trigger.id, scheduledFor: slot, outcome: "started" }).inserted).toBe(false);
+    const attention = ledger.createAttention({ workspace: ws.id, task: task.id, kind: "question", question: "q", options: ["a", "b"] });
+    const answered = ledger.answerAttention(attention.id, "a", "a");
+    expect(answered?.state).toBe("answered");
+    expect(answered?.answer?.option).toBe("a");
+  });
+});
+
+describe("supervisor and fake runtime", () => {
+  test("blocked disposition creates Attention and an owner answer completes the task", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Supervisor", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "ASK: pick a target" });
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    expect(ledger.getTask(task.id)?.state).toBe("blocked");
+    const attention = ledger.listAttention({ workspace: ws.id, state: "open" }).data[0]!;
+    expect(attention.kind).toBe("question");
+
+    ledger.answerAttention(attention.id, "staging", "staging");
+    ledger.addInput({ task: task.id, text: "staging", source: { trust: "owner", kind: "ui" } });
+    ledger.updateTask(task.id, { state: "queued" });
+    await supervisor.startTask(ledger.getTask(task.id)!, "input");
+    await supervisor.drain();
+
+    expect(ledger.getTask(task.id)?.state).toBe("done");
+    expect(ledger.listRuns(task.id).map((r) => r.disposition?.kind)).toEqual(["done", "blocked"]);
+    expect(ledger.feed(ws.id).data.some((item) => item.kind === "done")).toBe(true);
+  });
+
+  test("recovery fails a crashing task after maxAttempts and creates Attention", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Recovery", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "CRASH now" });
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    for (let i = 0; i < 6 && ledger.getTask(task.id)?.state === "queued"; i++) {
+      await supervisor.tick();
+      await supervisor.drain();
+    }
+    expect(ledger.getTask(task.id)?.state).toBe("failed");
+    expect(ledger.listRuns(task.id)).toHaveLength(3);
+    expect(ledger.listAttention({ workspace: ws.id, state: "open" }).data.some((a) => a.kind === "failure")).toBe(true);
+  });
+
+  test("an uncertain input is redelivered once, then cancelled rather than replayed blindly", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Recovery input", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "recover input" });
+    const input = ledger.addInput({ task: task.id, text: "CRASH now", source: { trust: "owner", kind: "ui" } });
+
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    for (let i = 0; i < 8 && ledger.getTask(task.id)?.state !== "done"; i++) {
+      await supervisor.tick();
+      await supervisor.drain();
+    }
+
+    expect(ledger.getTask(task.id)?.state).toBe("done");
+    expect(ledger.getInput(input.id)?.redelivered).toBe(true);
+    expect(ledger.getInput(input.id)?.state).toBe("cancelled");
+    expect(ledger.listRuns(task.id).map((r) => r.disposition?.kind)).toEqual(["done", "failed", "failed"]);
+  });
+
+  test("watchdog detects a run whose session activity stopped", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Watchdog", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_w" as never, task: task.id, runner: "local", acpSessionId: "acp-w",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "start", holder: "t", leaseMs: 60_000 });
+    expect(ledger.stuckRuns(1_000, Date.now() + 120_000)).toHaveLength(1);
+  });
+});
+
+describe("CLI shell-out runtime", () => {
+  test("persists a session locator and resumes in a later shell-out", async () => {
+    const dir = tmp();
+    const cfg = config(dir, { runtimeDefault: "cli", cliAllow: ["bun"] });
+    const runtime = new CliRuntime(cfg);
+    const spec = {
+      kind: "cli" as const, runner: "local" as const,
+      command: ["bun", CLI_FIXTURE, "--prompt", "{prompt}"],
+      prompt: "arg" as const,
+      resume: ["bun", CLI_FIXTURE, "--session", "{session}", "--prompt", "{prompt}"],
+      sessionPattern: '"session_id"\\s*:\\s*"([^"]+)"',
+      timeoutMs: 10_000,
+    };
+    const ctx = { cwd: dir, env: { FIXTURE_STATE: join(dir, "cli") }, task: "task_t" as never, run: "run_t" as never };
+
+    const handle = await runtime.open(spec, ctx);
+    const first = await runtime.prompt(spec, handle, "first prompt", ctx);
+    const parsed = JSON.parse(first.text) as { session_id: string; history: number };
+    expect(handle.locator).toBe(parsed.session_id);
+    expect(parsed.history).toBe(1);
+
+    const resumed = await runtime.resume(spec, handle.locator, ctx);
+    const second = await runtime.prompt(spec, resumed, "second prompt", ctx);
+    expect(JSON.parse(second.text).history).toBe(2);
+    expect(second.transcript.some((e) => e.kind === "exit")).toBe(true);
+  });
+
+  test("supervisor persists the locator and resumes the same shell-out session", async () => {
+    const dir = tmp();
+    const cfg = config(dir, { runtimeDefault: "cli", cliAllow: ["bun"] });
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const spec = {
+      kind: "cli" as const, runner: "local" as const,
+      command: ["bun", CLI_FIXTURE, "--prompt", "{prompt}"],
+      prompt: "arg" as const,
+      resume: ["bun", CLI_FIXTURE, "--session", "{session}", "--prompt", "{prompt}"],
+      sessionPattern: '"session_id"\\s*:\\s*"([^"]+)"',
+      timeoutMs: 10_000,
+    };
+    const base = ledger.defaultRole();
+    const role = ledger.putRole({
+      ...base,
+      id: "role_cli_resume" as never,
+      name: "CLI resume worker",
+      runtime: { prefer: [spec], fallbackAfterErrors: 2 },
+      session: { ...base.session, continuity: "resume" },
+    });
+    const stateDir = join(dir, "cli-resume");
+    const ws = ledger.createWorkspace("CLI resume", "app");
+    const task = ledger.createTask({
+      workspace: ws.id, agent: ws.coordinator, role: role.id,
+      goal: "WAIT: first turn only", env: { FIXTURE_STATE: stateDir },
+    });
+
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    expect(ledger.getTask(task.id)?.state).toBe("waiting");
+    const first = ledger.listSessions(task.id).at(-1)!;
+    expect(first.acpSessionId).toMatch(/^cli-/);
+
+    ledger.addInput({ task: task.id, text: "continue", source: { trust: "owner", kind: "ui" } });
+    ledger.updateTask(task.id, { state: "queued" });
+    await supervisor.startTask(ledger.getTask(task.id)!, "input");
+    await supervisor.drain();
+
+    expect(ledger.getTask(task.id)?.state).toBe("done");
+    const sessions = ledger.listSessions(task.id);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.acpSessionId).toBe(first.acpSessionId);
+    const history = JSON.parse(readFileSync(join(stateDir, `${first.acpSessionId}.json`), "utf8")) as string[];
+    expect(history).toHaveLength(2);
+  });
+
+  test("rejects executables outside the allowlist", async () => {
+    const dir = tmp();
+    const runtime = new CliRuntime(config(dir, { cliAllow: [] }));
+    const spec = { kind: "cli" as const, runner: "local" as const, command: ["bun", CLI_FIXTURE, "--prompt", "{prompt}"], prompt: "arg" as const };
+    const ctx = { cwd: dir, env: {}, task: "task_t" as never, run: "run_t" as never };
+    const handle = await runtime.open(spec, ctx);
+    await expect(runtime.prompt(spec, handle, "x", ctx)).rejects.toThrow(/cli_not_allowed/);
+  });
+
+  test("rejects a sibling path that only shares the workspace-root prefix", async () => {
+    const dir = tmp();
+    const root = join(dir, "root");
+    const sibling = join(dir, "root-sibling");
+    const runtime = new CliRuntime(config(dir, { cliAllow: ["bun"], workspaceRoot: root }));
+    const spec = { kind: "cli" as const, runner: "local" as const, command: ["bun", CLI_FIXTURE, "--prompt", "{prompt}"], prompt: "arg" as const };
+    const ctx = { cwd: sibling, env: {}, task: "task_t" as never, run: "run_t" as never };
+    const handle = await runtime.open(spec, ctx);
+    await expect(runtime.prompt(spec, handle, "x", ctx)).rejects.toThrow(/cli_cwd_outside_root/);
+  });
+
+  test("kills a timed-out child and reports the exit", async () => {
+    const dir = tmp();
+    const runtime = new CliRuntime(config(dir, { cliAllow: ["bun"] }));
+    const spec = {
+      kind: "cli" as const, runner: "local" as const,
+      command: ["bun", CLI_FIXTURE, "--prompt", "{prompt}"],
+      prompt: "arg" as const, timeoutMs: 200,
+    };
+    const ctx = { cwd: dir, env: { FIXTURE_STATE: join(dir, "cli") }, task: "task_t" as never, run: "run_t" as never };
+    const handle = await runtime.open(spec, ctx);
+    await expect(runtime.prompt(spec, handle, "SLEEP", ctx)).rejects.toThrow(/cli_exit_/);
+    expect(handle.transcript.some((e) => e.kind === "timeout")).toBe(true);
+  });
+});
+
+describe("direct ACP runtime", () => {
+  test("opens, prompts, resumes by session/load, and continues the same session", async () => {
+    const dir = tmp();
+    const runtime = new DirectAcpRuntime();
+    const spec = {
+      kind: "acp" as const, runner: "local" as const,
+      command: ["bun", FAKE_ACP],
+      env: { FAKE_STATE: join(dir, "agent"), FAKE_LOAD: "1" },
+    };
+    const ctx = { cwd: dir, env: {}, task: "task_a" as never, run: "run_a" as never };
+    const handle = await runtime.open(spec, ctx);
+    const first = await runtime.prompt(spec, handle, "DO:done", ctx);
+    expect(first.text).toContain("REPORT done");
+
+    const resumed = await runtime.resume(spec, handle.locator, ctx);
+    const second = await runtime.prompt(spec, resumed, "continue", ctx);
+    expect(second.text).toContain("HISTORY:1");
+    await runtime.close(resumed);
+  });
+});
+
+describe("ambient loop", () => {
+  test("a schedule slot fires once and an explicit event trigger starts one task", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Ambient", "app");
+    const role = ledger.defaultRole();
+    const schedule: Trigger = {
+      id: "trg_once" as never, workspace: ws.id, kind: "schedule", enabled: true,
+      cron: "* * * * *", tz: "UTC", misfire: "runOnce", overlap: "skip",
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "Scheduled goal" },
+    };
+    ledger.putTrigger(schedule);
+    ledger.advanceTrigger(schedule.id, new Date(Date.now() - 1_000).toISOString());
+    await ambient.tick();
+    await supervisor.drain();
+    const afterFirst = ledger.listTasks({ workspace: ws.id }).data.filter((t) => t.goal === "Scheduled goal");
+    expect(afterFirst).toHaveLength(1);
+    await ambient.tick();
+    expect(ledger.listFirings(schedule.id).data).toHaveLength(1);
+
+    const event: Trigger = {
+      id: "trg_event" as never, workspace: ws.id, kind: "event", enabled: true,
+      when: "e.kind == 'push' && e.text.contains('deploy')", mode: "explicit", priority: 1,
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "Handle push" },
+    };
+    ledger.putTrigger(event);
+    const envelope = {
+      id: "env_once", source: "src_hook" as never, kind: "push", where: "repo",
+      actor: { id: "alice", isBot: false, isSelf: false }, addressed: [] as never[],
+      text: "deploy staging", ts: 1, threads: [] as never[],
+    };
+    const disposition = await ambient.intake(envelope, ws.id);
+    expect(disposition.outcome.kind).toBe("started");
+    await supervisor.drain();
+    expect(ledger.listTasks({ workspace: ws.id }).data.some((t) => t.goal === "Handle push")).toBe(true);
+    const duplicate = await ambient.intake(envelope, ws.id);
+    expect(duplicate.outcome).toEqual({ kind: "dropped", reason: "duplicate" });
+  });
+
+  test("a due task schedule with a live prior task respects skip overlap", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Overlap", "app");
+    const role = ledger.defaultRole();
+    const live = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "Live scheduled work" });
+    const session = ledger.createSession({
+      ref: "ses_overlap" as never, task: live.id, runner: "local", acpSessionId: "acp-overlap",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    ledger.createRun({ task: live.id, sessionRef: session.ref, reason: "schedule", holder: "test", leaseMs: 60_000 });
+
+    const trigger: Trigger = {
+      id: "trg_overlap" as never, workspace: ws.id, kind: "schedule", enabled: true,
+      cron: "* * * * *", tz: "UTC", misfire: "runOnce", overlap: "skip",
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "New scheduled work" },
+    };
+    ledger.putTrigger(trigger);
+    ledger.recordFiring({ trigger: trigger.id, scheduledFor: "2026-01-01T00:00:00.000Z", outcome: "started", task: live.id });
+    ledger.advanceTrigger(trigger.id, new Date(Date.now() - 1_000).toISOString());
+
+    await ambient.tick();
+    expect(ledger.listTasks({ workspace: ws.id }).data.filter((t) => t.goal === "New scheduled work")).toHaveLength(0);
+    expect(ledger.listFirings(trigger.id).data.some((f) => f.outcome === "skipped-overlap")).toBe(true);
+  });
+});
+
+describe("authority broker", () => {
+  test("grants allow, unknown classes ask the owner, and actions are idempotent", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Authority", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_auth" as never, task: task.id, runner: "local", acpSessionId: "acp-auth",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const run = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "start", holder: "t", leaseMs: 60_000 });
+    ledger.createGrant({ agent: ws.coordinator, class: "read", target: "*", scope: { kind: "perpetual" }, grantedBy: "ent_owner" as never });
+
+    const broker = new AuthorityBroker(ledger, cfg);
+    expect(broker.authorize({ run: run.id, fence: run.lease.fence, task: task.id, agent: ws.coordinator, class: "read", target: "repo" }).decision).toBe("allow");
+    expect(broker.authorize({ run: run.id, fence: run.lease.fence, task: task.id, agent: ws.coordinator, class: "push", target: "repo" }).decision).toBe("attention");
+
+    const request = {
+      idempotencyKey: "idem-1", run: run.id, fence: run.lease.fence, task: task.id,
+      agent: ws.coordinator, class: "read" as const, target: "repo", payload: {},
+    };
+    const first = await broker.act(request);
+    expect(first.state).toBe("unknown");
+    expect(first.attention).toBeTruthy();
+    const second = await broker.act(request);
+    expect(second.id).toBe(first.id);
+
+    const executor = new AuthorityBroker(ledger, cfg, { execute: async () => ({ ref: "real-output" }) });
+    const executed = await executor.act({ ...request, idempotencyKey: "idem-2" });
+    expect(executed.state).toBe("done");
+    expect(executed.result?.ref).toBe("real-output");
+  });
+});
+
+describe("API and shipped UI", () => {
+  test("task, attention and feed survive through the public API and the real web client", async () => {
+    const dir = tmp();
+    const inference = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
+        const body = await req.json() as { messages?: Array<{ content?: string }> };
+        const token = /Reply with exactly ([A-Za-z0-9-]+)/.exec(body.messages?.at(-1)?.content ?? "")?.[1];
+        return Response.json({ choices: [{ message: { content: token ?? "stub reply" } }] });
+      },
+    });
+    cleanups.push(() => inference.stop(true));
+    const inferenceBase = `${inference.url.toString().replace(/\/$/, "")}/v1`;
+    const port = reservePort();
+    const api = `http://127.0.0.1:${port}`;
+    const proc = Bun.spawn(["bun", "server/index.ts"], {
+      cwd: APP_DIR,
+      env: {
+        ...process.env,
+        OBOT_PORT: String(port),
+        OBOT_DB: join(dir, "api.db"),
+        OBOT_RUNTIME: "fake",
+        OBOT_LITELLM_BASE: inferenceBase,
+        OBOT_LITELLM_KEY: "test-key",
+        OBOT_MODEL: "test-model",
+        OBOT_SUPERVISOR_MS: "100",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    cleanups.push(async () => {
+      proc.kill("SIGTERM");
+      await proc.exited;
+    });
+
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      try {
+        const health = await fetch(`${api}/v1/health`);
+        if (health.ok) break;
+      } catch {
+        // not listening yet
+      }
+      await Bun.sleep(100);
+    }
+
+    const created = await fetch(`${api}/v1/workspaces`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "API", kind: "app" }),
+    });
+    const workspace = await created.json() as { id: string; coordinator: string };
+    expect(created.status).toBe(201);
+
+    const taskResponse = await fetch(`${api}/v1/tasks`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspace: workspace.id, role: "role_worker", goal: "ASK: pick one" }),
+    });
+    const task = await taskResponse.json() as { id: string; agent: string };
+    expect(taskResponse.status).toBe(201);
+    expect(task.agent).not.toBe(workspace.coordinator);
+
+    let attention: { id: string } | undefined;
+    const waitAttention = Date.now() + 10_000;
+    while (Date.now() < waitAttention && !attention) {
+      const page = await (await fetch(`${api}/v1/attention?workspace=${workspace.id}&state=open`)).json() as { data: Array<{ id: string }> };
+      attention = page.data[0];
+      if (!attention) await Bun.sleep(100);
+    }
+    expect(attention).toBeTruthy();
+
+    const answered = await fetch(`${api}/v1/attention/${attention!.id}:answer`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "staging", option: "staging" }),
+    });
+    expect(answered.status).toBe(200);
+
+    let state = "";
+    const waitDone = Date.now() + 10_000;
+    while (Date.now() < waitDone && state !== "done") {
+      const detail = await (await fetch(`${api}/v1/tasks/${task.id}`)).json() as { state: string };
+      state = detail.state;
+      if (state !== "done") await Bun.sleep(100);
+    }
+    expect(state).toBe("done");
+
+    const feed = await (await fetch(`${api}/v1/feed?workspace=${workspace.id}`)).json() as { data: Array<{ kind: string }> };
+    expect(feed.data.some((item) => item.kind === "done")).toBe(true);
+    const stream = await fetch(`${api}/v1/stream?after=0`);
+    expect(stream.headers.get("content-type") ?? "").toContain("text/event-stream");
+    await stream.body?.cancel();
+
+    const nonce = `UI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const ui = await runUiHarness(api, nonce, 15_000, true);
+    expect(ui.ok).toBe(true);
+    expect(ui.postsOnLoad).toBe(0);
+    expect(ui.ambientOk).toBe(true);
+  }, 30_000);
+});
+
+function reservePort(): number {
+  const socket = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const port = socket.port!;
+  socket.stop(true);
+  return port;
+}

@@ -110,6 +110,8 @@ export interface WebhookTrigger extends TriggerBase {
   kind: "webhook";
   /** Accepted signature schemes; URL secret alone when empty. */
   verify: Array<"standard-webhooks" | "hmac-sha256">;
+  /** Rotatable URL secret. Returned once by the API. */
+  secret?: string;
   action: TriggerAction;
 }
 

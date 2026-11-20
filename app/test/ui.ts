@@ -8,26 +8,53 @@ class FakeEl {
   style: Record<string, string> = {};
   value = "";
   disabled = false;
+  hidden = false;
   scrollTop = 0;
   scrollHeight = 0;
   dateTime = "";
+  checked = false;
+  attrs = new Map<string, string>();
   handlers = new Map<string, Array<(e?: unknown) => void>>();
   readonly tag: string;
 
   constructor(tag: string) {
     this.tag = tag;
   }
+  get classList() {
+    const self = this;
+    const has = (c: string) => self.className.split(/\s+/).filter(Boolean).includes(c);
+    return {
+      add: (c: string) => { if (!has(c)) self.className = (self.className + " " + c).trim(); },
+      remove: (c: string) => { self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(" "); },
+      contains: has,
+      toggle: (c: string, force?: boolean) => {
+        const want = force === undefined ? !has(c) : force;
+        if (want && !has(c)) self.className = (self.className + " " + c).trim();
+        if (!want) self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(" ");
+        return want;
+      },
+    };
+  }
+  get dataset(): Record<string, string> { return {}; }
   appendChild(n: FakeEl): FakeEl {
+    const existing = this.children.indexOf(n);
+    if (existing >= 0) this.children.splice(existing, 1);
     this.children.push(n);
     return n;
   }
   append(...ns: FakeEl[]): void {
-    for (const n of ns) this.children.push(n);
+    for (const n of ns) this.appendChild(n);
   }
   replaceChildren(): void {
     this.children = [];
   }
-  setAttribute(): void {}
+  setAttribute(name: string, value = ""): void {
+    this.attrs.set(name, String(value));
+    if (name === "type" || name === "placeholder" || name === "id") (this as unknown as Record<string, unknown>)[name] = String(value);
+  }
+  getAttribute(name: string): string | undefined {
+    return this.attrs.get(name);
+  }
   remove(): void {}
   addEventListener(type: string, fn: (e?: unknown) => void): void {
     const list = this.handlers.get(type) ?? [];
@@ -59,13 +86,17 @@ export interface UiResult {
   postsOnLoad: number;
   postsAfterSubmit: number;
   threadText: string;
+  ambientOk?: boolean;
+  ambientDetail?: string;
+  taskListText?: string;
+  attentionText?: string;
 }
 
 /**
  * Run the real shipped web/app.js against the live backend with a minimal DOM.
  * Counts chat POSTs so "no spammy hi on load" is checked on the client too.
  */
-export async function runUiHarness(api: string, nonce: string, timeoutMs = 60_000): Promise<UiResult> {
+export async function runUiHarness(api: string, nonce: string, timeoutMs = 60_000, ambient = false): Promise<UiResult> {
   const byId = new Map<string, FakeEl>();
   const getEl = (id: string): FakeEl => {
     let el = byId.get(id);
@@ -93,6 +124,8 @@ export async function runUiHarness(api: string, nonce: string, timeoutMs = 60_00
       el.textContent = String(text);
       return el;
     },
+    querySelectorAll: (_selector: string) => [] as FakeEl[],
+    querySelector: (_selector: string) => null,
   };
 
   const sandbox: Record<string, unknown> = {
@@ -123,17 +156,62 @@ export async function runUiHarness(api: string, nonce: string, timeoutMs = 60_00
 
   const thread = getEl("thread");
   const deadline = Date.now() + timeoutMs;
+  const coordinatorReplied = () => thread.children.some((node) =>
+    node.className.includes("msg-bot")
+    && !node.className.includes("typing")
+    && node.text().includes(`UI-${nonce}`));
   while (Date.now() < deadline) {
-    if (thread.text().includes(`UI-${nonce}`)) break;
+    if (coordinatorReplied()) break;
     await Bun.sleep(200);
   }
 
   const threadText = thread.text();
+  const replyRendered = coordinatorReplied();
+
+  let ambientOk: boolean | undefined;
+  let ambientDetail: string | undefined;
+  let taskListText: string | undefined;
+  let attentionText: string | undefined;
+  if (ambient) {
+    const goal = `ASK: ${nonce} target?`;
+    getEl("taskGoal").value = goal;
+    for (const fn of getEl("taskForm").handlers.get("submit") ?? []) fn({ preventDefault() {} });
+
+    const tasks = getEl("tasksList");
+    const attention = getEl("attentionList");
+    const deadline2 = Date.now() + timeoutMs;
+    while (Date.now() < deadline2 && !tasks.text().includes(goal)) await Bun.sleep(150);
+    while (Date.now() < deadline2 && !attention.text().includes("Which target")) await Bun.sleep(150);
+
+    const staging = findButton(attention, "staging");
+    if (staging) for (const fn of staging.handlers.get("click") ?? []) fn();
+
+    while (Date.now() < deadline2 && !attention.text().includes("Nothing needs you")) await Bun.sleep(150);
+    taskListText = tasks.text();
+    attentionText = attention.text();
+    ambientOk = taskListText.includes(goal) && attentionText.includes("Nothing needs you");
+    ambientDetail = `task=${JSON.stringify(taskListText.slice(0, 240))} attention=${JSON.stringify(attentionText.slice(0, 120))}`;
+  }
+
   return {
-    ok: postsOnLoad === 0 && chatPosts === postsOnLoad + 1 && threadText.includes(`UI-${nonce}`),
-    detail: `postsOnLoad=${postsOnLoad} postsAfterSubmit=${chatPosts - postsOnLoad} replyRendered=${threadText.includes(`UI-${nonce}`)}`,
+    ok: postsOnLoad === 0 && chatPosts === postsOnLoad + 1 && replyRendered && (ambientOk ?? true),
+    detail: `postsOnLoad=${postsOnLoad} postsAfterSubmit=${chatPosts - postsOnLoad} replyRendered=${replyRendered}` +
+      (ambientDetail ? ` ambient=${ambientDetail}` : ""),
     postsOnLoad,
     postsAfterSubmit: chatPosts - postsOnLoad,
     threadText,
+    ambientOk,
+    ambientDetail,
+    taskListText,
+    attentionText,
   };
+}
+
+function findButton(root: FakeEl, text: string): FakeEl | undefined {
+  if (root.tag === "button" && root.text() === text) return root;
+  for (const child of root.children) {
+    const found = findButton(child, text);
+    if (found) return found;
+  }
+  return undefined;
 }

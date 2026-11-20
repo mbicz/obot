@@ -7,6 +7,7 @@
     "web": "bun web/serve.ts",
     "cli": "bun clients/cli.ts",
     "e2e": "bun test/e2e.ts",
+    "test": "bun test",
     "typecheck": "../contract/node_modules/.bin/tsc -p tsconfig.json"
   }
 }
