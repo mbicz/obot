@@ -98,10 +98,13 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const groups = [...new Set(NAV.map((item) => item.group))];
 
   return (
-    <div className="studio-shell">
+    <>
+      <div className="ambient" aria-hidden="true"><i /><i /><i /></div>
+      <div className="dots" aria-hidden="true" />
+      <div className="studio-shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">⬡</span>
+          <span className="brand-mark" aria-hidden="true" />
           <div className="brand-text"><strong>obot</strong><span>studio</span></div>
         </div>
         <div className="workspace-block">
@@ -177,6 +180,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           {page === "settings" && <SettingsPage api={api} ahpUrl={sessionUrl} ahpStatus={ahpStatus} epoch={epoch} onWorkspaceCreated={(created) => { setWorkspaces((current) => [...current, created]); setWorkspaceId(created.id); }} />}
         </div>
       </main>
-    </div>
+      </div>
+    </>
   );
 }

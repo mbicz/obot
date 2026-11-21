@@ -20,6 +20,16 @@ client. The backend stays the two-API surface described in
 The console is ambient-first: it lands on **Home**, not a chat box. Chat is one
 surface among several, and it is a room shared by every agent.
 
+## Material
+
+The visual language is the **Haptic surface**: one porcelain material, raised and
+inset wells, a mint signal, mono micro-labels and a serif italic for the one word
+that matters. The shell keeps the three-surface idea — a raised sidebar, a raised
+device panel, inset readouts — instead of flat cards and borders. The reference is
+[`003-haptic-surface.html`](https://miaai-lab.github.io/DeepSeek-v4.1-Flash-100-HTML-Files/003-haptic-surface.html).
+Home carries the primary-agent dial; Room uses raised agent bubbles and an inset
+owner bubble; Bots uses inset wells for manifests and subscriptions.
+
 | Page | API | What it proves |
 |---|---|---|
 | Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | the ambient team at a glance: bots, subscriptions, recent results, needs-you, next runs |

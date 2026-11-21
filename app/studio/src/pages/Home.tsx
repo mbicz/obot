@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Agent, Attention, FeedItem, Task, Trigger, Workspace } from "../../../../contract/index.ts";
+import type { Agent, Attention, FeedItem, Task, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient, TriggerWithNext } from "../api.ts";
 import { ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
 
@@ -30,7 +30,7 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
       api.triggers(workspace.id),
     ]);
     setAgents(agentPage.data);
-    setFeed([...feedPage.data].sort((a, b) => b.seq - a.seq).slice(0, 8));
+    setFeed([...feedPage.data].sort((a, b) => b.seq - a.seq).slice(0, 6));
     setAttention(attentionPage.data.slice(0, 3));
     setTasks(taskPage.data);
     setTriggers(triggerPage.data);
@@ -39,7 +39,9 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
   const failure = error ?? polling.error;
 
   const running = tasks.filter((task) => task.state === "running" || task.state === "queued").length;
-  const active = agents.filter((agent) => agent.state === "active");
+  const primary = agents.find((agent) => agent.id === workspace.coordinator);
+  const primaryName = primary?.name ?? "Coordinator";
+  const primaryInitial = primaryName.slice(0, 1).toUpperCase();
   const next = [...triggers]
     .filter((trigger) => trigger.enabled && trigger.nextFireAt)
     .sort((a, b) => Date.parse(a.nextFireAt!) - Date.parse(b.nextFireAt!))
@@ -58,23 +60,40 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
   return (
     <div className="content-page">
       <section className="home-hero">
-        <h2>Your ambient team</h2>
-        <p>
-          Agents wake from explicit event subscriptions and schedules, do durable work, and report only
-          outcomes. Step into the room when you want to talk to one of them, or to all of them.
-        </p>
-        <div className="home-hero-actions">
-          <button type="button" className="btn btn-primary" onClick={onOpenRoom}>Open the room</button>
-          <button type="button" className="btn" onClick={onOpenBots}>Configure bots</button>
+        <div className="home-intro">
+          <p className="eyebrow">Workspace · {workspace.name}</p>
+          <h2>A calmer<br /><em>workspace.</em></h2>
+          <p>
+            Talk to {primaryName} about anything: it owns the workspace, routes work to the
+            team, and keeps the ambient loop quiet. Siblings do the work, and each declares
+            the events that wake it and the capabilities injected into its sessions.
+          </p>
+          <div className="home-hero-actions">
+            <button type="button" className="btn btn-primary" onClick={onOpenRoom}>Talk to {primaryName}</button>
+            <button type="button" className="btn" onClick={onOpenBots}>Configure bots</button>
+          </div>
+        </div>
+
+        <div className="primary-device">
+          <div className="primary-device-head">
+            <span className="mono">Primary agent</span>
+            <span className="led"><i aria-hidden="true" />ready</span>
+          </div>
+          <div className="primary-dial">
+            <div className="primary-dial-face">
+              <span className="initial">{primaryInitial}</span>
+              <span className="name">{primaryName}</span>
+              <span className="label">coordinator</span>
+            </div>
+          </div>
+          <div className="primary-readout">
+            <div><span>Bots</span><b>{agents.length}</b></div>
+            <div><span>Needs you</span><b>{attention.length}</b></div>
+            <div><span>In flight</span><b>{running}</b></div>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={onOpenRoom}>Talk to {primaryName}</button>
         </div>
       </section>
-
-      <div className="home-stats">
-        <div className="home-stat"><strong>{active.length}</strong><span>active bots</span></div>
-        <div className="home-stat"><strong>{attention.length}</strong><span>need you</span></div>
-        <div className="home-stat"><strong>{running}</strong><span>work in flight</span></div>
-        <div className="home-stat"><strong>{triggers.filter((trigger) => trigger.enabled).length}</strong><span>live triggers</span></div>
-      </div>
 
       <ErrorLine>{failure}</ErrorLine>
 
@@ -82,7 +101,7 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
         <div className="side-stack">
           <section>
             <div className="page-intro">
-              <div><h3>Bots</h3><p>Each bot declares the events that wake it and the handles that reach it in the room.</p></div>
+              <div><h3>Bots</h3><p>Each bot declares the events that wake it and the capabilities injected into its sessions.</p></div>
               <button type="button" className="btn btn-small" onClick={onOpenBots}>Manage</button>
             </div>
             <div className="bot-grid" data-testid="home-bots">
