@@ -1,0 +1,175 @@
+[
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "subscription-intake",
+    "ok": true,
+    "checks": [
+      {
+        "name": "event delivered",
+        "ok": true,
+        "detail": "delivered"
+      },
+      {
+        "name": "subscribed agent owns the task",
+        "ok": true,
+        "detail": "agt_297cdf0329124ababca3"
+      },
+      {
+        "name": "goal template expanded",
+        "ok": true,
+        "detail": "Fix repo#42: login is broken"
+      }
+    ],
+    "ms": 13,
+    "parts": 0,
+    "speakers": [],
+    "reply": ""
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "mention-routing",
+    "ok": true,
+    "checks": [
+      {
+        "name": "turn completes once",
+        "ok": true,
+        "detail": "1 completions"
+      },
+      {
+        "name": "no chat/error",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "name": "two speakers",
+        "ok": true,
+        "detail": "2 parts"
+      },
+      {
+        "name": "mentioned bot spoke",
+        "ok": true,
+        "detail": "coder part"
+      },
+      {
+        "name": "coordinator auto-joined",
+        "ok": true,
+        "detail": "coordinator part"
+      }
+    ],
+    "ms": 3951,
+    "parts": 2,
+    "speakers": [
+      "part_agt_0440b67d5c75485d9dc2",
+      "part_agt_coord"
+    ],
+    "reply": "I haven't been given a task yet, so there's nothing for me to have finished.\n@coder has no assigned task, so nothing is finished yet — tell me what you want built and I'll hand it over."
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "coordinator-default",
+    "ok": true,
+    "checks": [
+      {
+        "name": "turn completes once",
+        "ok": true,
+        "detail": "1 completions"
+      },
+      {
+        "name": "no chat/error",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "name": "one coordinator reply",
+        "ok": true,
+        "detail": "1 parts"
+      },
+      {
+        "name": "reply is not empty",
+        "ok": true,
+        "detail": "I don't have a description of this workspace's purpose in front of me — I only see that it hosts a coordinator, a worker"
+      }
+    ],
+    "ms": 3035,
+    "parts": 1,
+    "speakers": [
+      "part_agt_coord"
+    ],
+    "reply": "I don't have a description of this workspace's purpose in front of me — I only see that it hosts a coordinator, a worker, and a coder agent, so tell me what it's meant to do and I'll confirm."
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "spawn-on-request",
+    "ok": true,
+    "checks": [
+      {
+        "name": "turn completes once",
+        "ok": true,
+        "detail": "1 completions"
+      },
+      {
+        "name": "no chat/error",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "name": "spawned a sibling",
+        "ok": true,
+        "detail": "agt_0ff067f43e8c4ccb9bed @coder-2"
+      },
+      {
+        "name": "sibling spoke",
+        "ok": true,
+        "detail": "part check"
+      },
+      {
+        "name": "control block stripped",
+        "ok": true,
+        "detail": "transcript"
+      }
+    ],
+    "ms": 6072,
+    "parts": 4,
+    "speakers": [
+      "part_agt_coord_ba910d259c3b4e69a6c4_ent_ahp_574c08c3c827d7359692_reply",
+      "part_agt_coord_ba910d259c3b4e69a6c4_ent_76d02ebfacbf480db78a",
+      "part_agt_0ff067f43e8c4ccb9bed_ent_971289d7ff0b49fea22f",
+      "part_agt_bd94a09410b342c1ab91_ent_5fd4aad10d3b4ace8e50"
+    ],
+    "reply": "Spawning a second coder now; I'll ask it to introduce itself in one sentence once it's up.\nSpawned @coder-2 (Coder 2).\nHello — I'm @coder-2, ready to pick up coding work alongside @coder.\nNoted — @coder-2 is up and introduced. I'm at capacity, so route new coding tasks to @coder-2; I'll pick up anything already in flight on my side."
+  },
+  {
+    "model": "glm5.3-flash",
+    "scenario": "preflight",
+    "ok": false,
+    "checks": [
+      {
+        "name": "model available",
+        "ok": false,
+        "detail": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - glm5.3-flash is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop the acti"
+      }
+    ],
+    "ms": 0,
+    "parts": 0,
+    "speakers": [],
+    "reply": "",
+    "error": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - glm5.3-flash is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop the acti"
+  },
+  {
+    "model": "qwen3.8-flash-next",
+    "scenario": "preflight",
+    "ok": false,
+    "checks": [
+      {
+        "name": "model available",
+        "ok": false,
+        "detail": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - qwen3.8-flash-next is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop th"
+      }
+    ],
+    "ms": 0,
+    "parts": 0,
+    "speakers": [],
+    "reply": "",
+    "error": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - qwen3.8-flash-next is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop th"
+  }
+]
