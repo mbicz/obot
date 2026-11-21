@@ -13,6 +13,8 @@ import type {
   RunnerId,
   Scope,
   SkillId,
+  SourceId,
+  SubscriptionId,
   TemplateId,
   VersionedText,
   ViewId,
@@ -61,9 +63,56 @@ export interface Agent {
   memory: { read: Scope[]; pinnedBudgetBytes: number };
   /** Own identities per external system; never shared with another agent. @req AUT-6 */
   identities: Array<{ system: "github" | "slack" | "linear" | "email"; handle: string; credential: string }>;
+  /** Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing. @req TRG-2 TRG-3 AUT-8 */
+  subscriptions: AgentSubscription[];
+  /** Participation in the workspace chat room. @req IDN-1 HUM-2 */
+  chat: AgentChatConfig;
   activeHours?: ActiveHours;
   budget?: Budget;
   state: "active" | "paused" | "archived";
+}
+
+/**
+ * WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a
+ * normalized event stream, stored on the agent and evaluated deterministically. `when` is
+ * authoritative; `kinds` is only a human label for the UI.
+ *
+ * Precedence in intake: enabled agent subscriptions, then explicit event triggers, then
+ * addressed agents, then the decision router. A subscription never authorizes an event;
+ * source allowlists still decide who may originate work. @req TRG-2 TRG-3 TRG-6 AUT-8
+ */
+export interface AgentSubscription {
+  id: SubscriptionId;
+  /** CEL over the normalized envelope (`e`). An empty expression matches every event from `source`. */
+  when: Cel;
+  /** `start` runs a task now; `queue` creates a durable queued task; `observe` records context only. */
+  mode: "start" | "queue" | "observe";
+  /** Restrict to one source. Omit to accept every source the agent can see. */
+  source?: SourceId;
+  /** Role to execute as. Defaults to the agent's first role or `role_worker`. */
+  role?: RoleId;
+  /** Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text. */
+  goal?: string;
+  /** Advisory labels such as `github.pull_request`; `when` decides. */
+  kinds?: string[];
+  enabled: boolean;
+}
+
+/**
+ * HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin`
+ * lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity`
+ * bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping
+ * the turn. @req IDN-1 HUM-2 HUM-4
+ */
+export interface AgentChatConfig {
+  /** Lowercase handles usable as `@handle`; always includes the slug of the agent name. */
+  handles: string[];
+  /** Speak without being mentioned when another agent has just spoken. */
+  autoJoin: boolean;
+  /** Concurrent chat turns before the agent is at capacity. */
+  capacity: number;
+  /** Clone this agent for a turn that exceeds capacity. */
+  spawnOnCapacity: boolean;
 }
 
 /** @req TRG-10 */

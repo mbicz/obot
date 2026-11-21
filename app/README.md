@@ -1,11 +1,12 @@
 # obot — ambient core
 
-The first complete vertical of the ambient agent framework. A human talks to a
-coordinator, but the primary surface is an ambient workspace: durable tasks run as
-leased runs in replaceable sessions, results and questions reach a typed feed, and
-only what needs the owner reaches **Needs you**. The backend is a separate process;
-the web client, CLI and any HTTP/SSE client attach to the management API `/v1`, and
-AHP clients attach to the session API `/ahp`.
+The first complete vertical of the ambient agent framework. The primary surface is
+an ambient workspace: agents wake from explicit event subscriptions and schedules,
+durable tasks run as leased runs in replaceable sessions, results and questions
+reach a typed feed, and only what needs the owner reaches **Needs you**. A shared
+room lets the owner talk to one agent or all of them with `@handle` routing. The
+backend is a separate process; the web client, CLI and any HTTP/SSE client attach
+to the management API `/v1`, and AHP clients attach to the session API `/ahp`.
 
 See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md) for architecture, configuration,
 CLI presets, verification evidence and remaining gaps.
@@ -152,8 +153,13 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP proxy + happy-dom, 21 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 27 checks
 ```
+
+Studio lands on Home (bots, subscriptions, recent results, needs-you, next runs),
+not a chat box. Room is a shared conversation: `@handle` routes to a bot, replies
+may pull in teammates, and `chat.autoJoin` agents pick up agent-to-agent threads.
+Bots owns identity, handles, capacity/spawn and explicit event subscriptions.
 
 `serve.ts` proxies `/v1` and `/ahp` to `OBOT_API` (default
 `http://127.0.0.1:8787`), so the browser only talks to the Studio origin. For a

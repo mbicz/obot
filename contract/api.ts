@@ -82,6 +82,8 @@ export interface ControlApi {
   "POST /v1/agents/{id}:resume": { path: { id: AgentId }; res: Agent };
   /** Archive: cancels open tasks after their turn; notes and ledger kept. @req IDN-4 @scope admin @limit write */
   "POST /v1/agents/{id}:archive": { path: { id: AgentId }; res: Agent };
+  /** Clone an agent's soul, subscriptions and room config into a sibling with a fresh handle. @req IDN-1 HUM-2 @scope write @limit write */
+  "POST /v1/agents/{id}:spawn": { path: { id: AgentId }; res: Agent };
   /** Portable agent file (no secrets). @req IDN-5 @scope read @limit read */
   "GET /v1/agents/{id}:export": { path: { id: AgentId }; res: AgentFile };
   /** Import an agent file into a workspace; notes arrive as owner-written versions. @req IDN-5 @scope admin @limit write */

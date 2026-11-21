@@ -1315,6 +1315,17 @@
                 },
                 "description": "Own identities per external system; never shared with another agent."
               },
+              "subscriptions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentSubscription"
+                },
+                "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+              },
+              "chat": {
+                "$ref": "#/$defs/AgentChatConfig",
+                "description": "Participation in the workspace chat room."
+              },
               "activeHours": {
                 "$ref": "#/$defs/ActiveHours"
               },
@@ -1323,11 +1334,13 @@
               }
             },
             "required": [
+              "chat",
               "identities",
               "memory",
               "name",
               "roles",
               "soul",
+              "subscriptions",
               "workspace"
             ]
           }
@@ -1355,8 +1368,89 @@
               "windows"
             ]
           },
+          "AgentChatConfig": {
+            "type": "object",
+            "properties": {
+              "handles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
+              },
+              "autoJoin": {
+                "type": "boolean",
+                "description": "Speak without being mentioned when another agent has just spoken."
+              },
+              "capacity": {
+                "type": "number",
+                "description": "Concurrent chat turns before the agent is at capacity."
+              },
+              "spawnOnCapacity": {
+                "type": "boolean",
+                "description": "Clone this agent for a turn that exceeds capacity."
+              }
+            },
+            "required": [
+              "handles",
+              "autoJoin",
+              "capacity",
+              "spawnOnCapacity"
+            ],
+            "description": "HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin` lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity` bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping the turn."
+          },
           "AgentId": {
             "$ref": "#/$defs/Id_agt"
+          },
+          "AgentSubscription": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SubscriptionId"
+              },
+              "when": {
+                "$ref": "#/$defs/Cel",
+                "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "queue",
+                  "observe"
+                ],
+                "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+              },
+              "source": {
+                "$ref": "#/$defs/SourceId",
+                "description": "Restrict to one source. Omit to accept every source the agent can see."
+              },
+              "role": {
+                "$ref": "#/$defs/RoleId",
+                "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+              },
+              "goal": {
+                "type": "string",
+                "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Advisory labels such as `github.pull_request`; `when` decides."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "when",
+              "mode",
+              "enabled"
+            ],
+            "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
           },
           "Budget": {
             "type": "object",
@@ -1394,11 +1488,23 @@
               "onExhausted"
             ]
           },
+          "Cel": {
+            "type": "string",
+            "description": "CEL expression over a typed variable (see the operation or field that takes it)."
+          },
           "Id_agt": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
           "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_src": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_sub": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
@@ -1477,6 +1583,12 @@
               }
             ],
             "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+          },
+          "SourceId": {
+            "$ref": "#/$defs/Id_src"
+          },
+          "SubscriptionId": {
+            "$ref": "#/$defs/Id_sub"
           },
           "TaskId": {
             "$ref": "#/$defs/Id_task"
@@ -1601,6 +1713,17 @@
                 },
                 "description": "Own identities per external system; never shared with another agent."
               },
+              "subscriptions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentSubscription"
+                },
+                "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+              },
+              "chat": {
+                "$ref": "#/$defs/AgentChatConfig",
+                "description": "Participation in the workspace chat room."
+              },
               "activeHours": {
                 "$ref": "#/$defs/ActiveHours"
               },
@@ -1634,8 +1757,89 @@
               "windows"
             ]
           },
+          "AgentChatConfig": {
+            "type": "object",
+            "properties": {
+              "handles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
+              },
+              "autoJoin": {
+                "type": "boolean",
+                "description": "Speak without being mentioned when another agent has just spoken."
+              },
+              "capacity": {
+                "type": "number",
+                "description": "Concurrent chat turns before the agent is at capacity."
+              },
+              "spawnOnCapacity": {
+                "type": "boolean",
+                "description": "Clone this agent for a turn that exceeds capacity."
+              }
+            },
+            "required": [
+              "handles",
+              "autoJoin",
+              "capacity",
+              "spawnOnCapacity"
+            ],
+            "description": "HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin` lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity` bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping the turn."
+          },
           "AgentId": {
             "$ref": "#/$defs/Id_agt"
+          },
+          "AgentSubscription": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SubscriptionId"
+              },
+              "when": {
+                "$ref": "#/$defs/Cel",
+                "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "queue",
+                  "observe"
+                ],
+                "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+              },
+              "source": {
+                "$ref": "#/$defs/SourceId",
+                "description": "Restrict to one source. Omit to accept every source the agent can see."
+              },
+              "role": {
+                "$ref": "#/$defs/RoleId",
+                "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+              },
+              "goal": {
+                "type": "string",
+                "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Advisory labels such as `github.pull_request`; `when` decides."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "when",
+              "mode",
+              "enabled"
+            ],
+            "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
           },
           "Budget": {
             "type": "object",
@@ -1673,11 +1877,23 @@
               "onExhausted"
             ]
           },
+          "Cel": {
+            "type": "string",
+            "description": "CEL expression over a typed variable (see the operation or field that takes it)."
+          },
           "Id_agt": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
           "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_src": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_sub": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
@@ -1756,6 +1972,12 @@
               }
             ],
             "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+          },
+          "SourceId": {
+            "$ref": "#/$defs/Id_src"
+          },
+          "SubscriptionId": {
+            "$ref": "#/$defs/Id_sub"
           },
           "TaskId": {
             "$ref": "#/$defs/Id_task"
@@ -1842,6 +2064,38 @@
     {
       "name": "post_agents_by_id_archive",
       "description": "POST /v1/agents/{id}:archive: Archive: cancels open tasks after their turn; notes and ledger kept.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/AgentId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          }
+        }
+      }
+    },
+    {
+      "name": "post_agents_by_id_spawn",
+      "description": "POST /v1/agents/{id}:spawn: Clone an agent's soul, subscriptions and room config into a sibling with a fresh handle.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8924,6 +9178,7 @@
               "input.updated",
               "attention.updated",
               "feed.item",
+              "chat.round",
               "action.updated",
               "delivery.updated",
               "trigger.fired",
@@ -9006,6 +9261,7 @@
               "input.updated",
               "attention.updated",
               "feed.item",
+              "chat.round",
               "action.updated",
               "delivery.updated",
               "trigger.fired",

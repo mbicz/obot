@@ -158,7 +158,7 @@ try {
   check("AHP returns root and chat snapshots", init.snapshots.length >= 2, `${init.snapshots.length} snapshots`);
 
   const chatUri = `ahp-chat:/${workspace.id}`;
-  const events: Array<{ action: { type: string; turnId?: string; part?: { content?: string } }; origin?: unknown }> = [];
+  const events: Array<{ action: { type: string; turnId?: string; part?: { id?: string; content?: string } }; origin?: unknown }> = [];
   const subscription = ahp.attachSubscription(chatUri);
   void (async () => {
     for await (const event of subscription) {
@@ -178,6 +178,27 @@ try {
   const part = events.find((event) => event.action.type === "chat/responsePart");
   check("AHP echoes the owner turn", started?.action.turnId === turnId, started?.action.turnId ?? "missing");
   check("AHP streams the reply part", part?.action.part?.content === "PONG-STUDIO", part?.action.part?.content ?? "missing");
+
+  // A room turn can collect several speakers. The mentioned bot answers, and the
+  // coordinator auto-joins the agent-to-agent thread without being named.
+  const coder = await json<{ id: string }>(`${api}/v1/agents`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ workspace: workspace.id, name: "Coder", soul: "Write code.", chat: { handles: ["coder"] } }),
+  });
+  check("management API creates a room bot", Boolean(coder.id), coder.id);
+  const roomTurnId = `turn_room_${crypto.randomUUID().replace(/-/g, "")}`;
+  ahp.dispatch(chatUri, {
+    type: "chat/turnStarted",
+    turnId: roomTurnId,
+    startedAt: new Date().toISOString(),
+    message: { text: "@coder HELLO-ROOM", origin: { kind: "user" } },
+  } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnComplete" && event.action.turnId === roomTurnId), 20_000, "room turn completion");
+  const roomParts = events.filter((event) => event.action.type === "chat/responsePart" && event.action.turnId === roomTurnId);
+  check("room wakes the mentioned bot and the auto-joining coordinator", roomParts.length === 2, `${roomParts.length} parts`);
+  check("room part ids name their speakers", new Set(roomParts.map((event) => event.action.part?.id)).size === 2);
+  check("room closes the turn once", events.filter((event) => event.action.type === "chat/turnComplete" && event.action.turnId === roomTurnId).length === 1);
 
   // The same official client can read the completed snapshot.
   const { result } = await ahp.subscribe(chatUri);
@@ -202,9 +223,12 @@ try {
 
   await waitFor(() => document.querySelector('[data-testid="workspace-select"]'), 15_000, "workspace select");
   await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected"), 15_000, "AHP connected");
-  check("studio renders the workspace shell", Boolean(document.querySelector('[data-testid="page-chat"]')));
+  check("studio lands on the ambient home", Boolean(document.querySelector('[data-testid="page-home"]')));
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected") ?? false);
 
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
+  check("studio room has the composer", Boolean(document.querySelector('[data-testid="page-room"]')));
   const input = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]');
   check("studio has the chat composer", Boolean(input));
   if (input) {
@@ -232,6 +256,23 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="agent-create"]')?.click();
   await waitFor(() => document.body.textContent?.includes("Studio Worker"), 10_000, "agent created");
   check("studio creates an agent through the management API", document.body.textContent?.includes("Studio Worker") ?? false);
+
+  // Event subscriptions are bot configuration, edited in the bot detail panel.
+  await waitFor(() => document.querySelector('[data-testid="subscriptions"]'), 5_000, "subscription editor");
+  const addSubscription = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find((button) => button.textContent?.trim() === "Add subscription");
+  addSubscription?.click();
+  await waitFor(() => document.querySelector(".sub-card-fields input.mono"), 3_000, "subscription fields");
+  nativeSet(document.querySelector<HTMLInputElement>(".sub-card-fields input.mono"), "e.kind == 'push'");
+  const saveBot = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find((button) => button.textContent?.trim() === "Save bot");
+  saveBot?.click();
+  await waitFor(() => document.body.textContent?.includes("Saved."), 10_000, "bot save");
+  const agentPage = await json<{ data: Array<{ name: string; subscriptions: Array<{ when: string }> }> }>(
+    `${api}/v1/agents?workspace=${workspace.id}`,
+  );
+  const worker = agentPage.data.find((agent) => agent.name === "Studio Worker");
+  check("studio saves an explicit event subscription", worker?.subscriptions[0]?.when === "e.kind == 'push'", worker?.subscriptions[0]?.when ?? "missing");
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="schedule-form"]'), 5_000, "schedules page");

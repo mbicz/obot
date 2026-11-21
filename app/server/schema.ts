@@ -328,6 +328,16 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS ahp_actions_channel ON ahp_actions(channel, seq);
     `,
   },
+  {
+    version: 7,
+    name: "agent-event-subscriptions-and-room",
+    sql: `
+      -- Event subscriptions are agent configuration, evaluated before model routing.
+      ALTER TABLE agents ADD COLUMN subscriptions TEXT NOT NULL DEFAULT '[]';
+      -- Room participation: @handles, auto-join, per-agent capacity and spawn-on-capacity.
+      ALTER TABLE agents ADD COLUMN chat TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

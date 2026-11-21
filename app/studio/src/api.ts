@@ -1,5 +1,7 @@
 import type {
   Agent,
+  AgentChatConfig,
+  AgentSubscription,
   Attention,
   ChatMessage,
   FeedItem,
@@ -9,6 +11,7 @@ import type {
   Role,
   Run,
   Session,
+  Source,
   Task,
   Trigger,
   TriggerAction,
@@ -154,6 +157,10 @@ export class ApiClient {
     return this.request<T>("PUT", path, body ?? {});
   }
 
+  patch<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>("PATCH", path, body ?? {});
+  }
+
   delete<T>(path: string): Promise<T> {
     return this.request<T>("DELETE", path);
   }
@@ -185,12 +192,25 @@ export class ApiClient {
     return this.post<Agent>("/v1/agents", { workspace, name, soul });
   }
 
-  agentAction(agent: Agent["id"], verb: "pause" | "resume" | "archive"): Promise<Agent> {
+  agentAction(agent: Agent["id"], verb: "pause" | "resume" | "archive" | "spawn"): Promise<Agent> {
     return this.post<Agent>(`/v1/agents/${encodeURIComponent(agent)}:${verb}`);
+  }
+
+  updateAgent(agent: Agent["id"], patch: {
+    name?: string;
+    soul?: string;
+    subscriptions?: AgentSubscription[];
+    chat?: Partial<AgentChatConfig>;
+  }): Promise<Agent> {
+    return this.patch<Agent>(`/v1/agents/${encodeURIComponent(agent)}`, patch);
   }
 
   roles(): Promise<Page<Role>> {
     return this.get<Page<Role>>("/v1/roles");
+  }
+
+  sources(workspace: WorkspaceId): Promise<Page<Source>> {
+    return this.get<Page<Source>>(`/v1/sources?workspace=${encodeURIComponent(workspace)}`);
   }
 
   tasks(workspace: WorkspaceId): Promise<Page<Task>> {

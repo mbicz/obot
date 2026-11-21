@@ -1748,6 +1748,17 @@
                     },
                     "description": "Own identities per external system; never shared with another agent."
                   },
+                  "subscriptions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentSubscription"
+                    },
+                    "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+                  },
+                  "chat": {
+                    "$ref": "#/components/schemas/AgentChatConfig",
+                    "description": "Participation in the workspace chat room."
+                  },
                   "activeHours": {
                     "$ref": "#/components/schemas/ActiveHours"
                   },
@@ -1756,11 +1767,13 @@
                   }
                 },
                 "required": [
+                  "chat",
                   "identities",
                   "memory",
                   "name",
                   "roles",
                   "soul",
+                  "subscriptions",
                   "workspace"
                 ]
               }
@@ -1924,6 +1937,17 @@
                       },
                       "description": "Own identities per external system; never shared with another agent."
                     },
+                    "subscriptions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentSubscription"
+                      },
+                      "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+                    },
+                    "chat": {
+                      "$ref": "#/components/schemas/AgentChatConfig",
+                      "description": "Participation in the workspace chat room."
+                    },
                     "activeHours": {
                       "$ref": "#/components/schemas/ActiveHours"
                     },
@@ -1940,6 +1964,7 @@
                     }
                   },
                   "required": [
+                    "chat",
                     "id",
                     "identities",
                     "memory",
@@ -1947,6 +1972,7 @@
                     "roles",
                     "soul",
                     "state",
+                    "subscriptions",
                     "tasks",
                     "workspace"
                   ]
@@ -2080,6 +2106,17 @@
                       ]
                     },
                     "description": "Own identities per external system; never shared with another agent."
+                  },
+                  "subscriptions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentSubscription"
+                    },
+                    "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+                  },
+                  "chat": {
+                    "$ref": "#/components/schemas/AgentChatConfig",
+                    "description": "Participation in the workspace chat room."
                   },
                   "activeHours": {
                     "$ref": "#/components/schemas/ActiveHours"
@@ -2365,6 +2402,78 @@
           "IDN-4"
         ],
         "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/agents/{id}:spawn": {
+      "post": {
+        "operationId": "post_agents_by_id_spawn",
+        "summary": "Clone an agent's soul, subscriptions and room config into a sibling with a fresh handle",
+        "description": "Clone an agent's soul, subscriptions and room config into a sibling with a fresh handle.",
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AgentId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IDN-1",
+          "HUM-2"
+        ],
+        "x-obot-scope": "write",
         "x-obot-rate-class": "write"
       }
     },
@@ -4039,7 +4148,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-9986-10062-api.ts-9980-10063-api.ts-9975-10063-api.ts-9931-10065-api.ts-9791-10066-api.ts-1087-28751-api.ts-0-28798"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-10198-10274-api.ts-10192-10275-api.ts-10187-10275-api.ts-10143-10277-api.ts-10003-10278-api.ts-1087-28963-api.ts-0-29010"
                 }
               }
             }
@@ -8469,7 +8578,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-19251-19294-api.ts-19245-19295-api.ts-19240-19295-api.ts-19178-19297-api.ts-19030-19298-api.ts-1087-28751-api.ts-0-28798"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-19463-19506-api.ts-19457-19507-api.ts-19452-19507-api.ts-19390-19509-api.ts-19242-19510-api.ts-1087-28963-api.ts-0-29010"
                 }
               }
             }
@@ -13400,7 +13509,8 @@
               "done",
               "failed",
               "decided",
-              "reminded"
+              "reminded",
+              "observed"
             ]
           },
           "text": {
@@ -13620,6 +13730,17 @@
             },
             "description": "Own identities per external system; never shared with another agent."
           },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSubscription"
+            },
+            "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+          },
+          "chat": {
+            "$ref": "#/components/schemas/AgentChatConfig",
+            "description": "Participation in the workspace chat room."
+          },
           "activeHours": {
             "$ref": "#/components/schemas/ActiveHours"
           },
@@ -13643,6 +13764,8 @@
           "roles",
           "memory",
           "identities",
+          "subscriptions",
+          "chat",
           "state"
         ],
         "description": "WHO: identity that persists across tasks, roles and runtimes."
@@ -13738,6 +13861,101 @@
           }
         ],
         "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+      },
+      "AgentSubscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SubscriptionId"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Cel",
+            "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "start",
+              "queue",
+              "observe"
+            ],
+            "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceId",
+            "description": "Restrict to one source. Omit to accept every source the agent can see."
+          },
+          "role": {
+            "$ref": "#/components/schemas/RoleId",
+            "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+          },
+          "goal": {
+            "type": "string",
+            "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Advisory labels such as `github.pull_request`; `when` decides."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "when",
+          "mode",
+          "enabled"
+        ],
+        "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
+      },
+      "SubscriptionId": {
+        "$ref": "#/components/schemas/Id_sub"
+      },
+      "Id_sub": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "SourceId": {
+        "$ref": "#/components/schemas/Id_src"
+      },
+      "Id_src": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "AgentChatConfig": {
+        "type": "object",
+        "properties": {
+          "handles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
+          },
+          "autoJoin": {
+            "type": "boolean",
+            "description": "Speak without being mentioned when another agent has just spoken."
+          },
+          "capacity": {
+            "type": "number",
+            "description": "Concurrent chat turns before the agent is at capacity."
+          },
+          "spawnOnCapacity": {
+            "type": "boolean",
+            "description": "Clone this agent for a turn that exceeds capacity."
+          }
+        },
+        "required": [
+          "handles",
+          "autoJoin",
+          "capacity",
+          "spawnOnCapacity"
+        ],
+        "description": "HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin` lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity` bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping the turn."
       },
       "ActiveHours": {
         "type": "object",
@@ -15204,7 +15422,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-9986-10062-api.ts-9980-10063-api.ts-9975-10063-api.ts-9931-10065-api.ts-9791-10066-api.ts-1087-28751-api.ts-0-28798": {
+      "Page_structure-api.ts-10198-10274-api.ts-10192-10275-api.ts-10187-10275-api.ts-10143-10277-api.ts-10003-10278-api.ts-1087-28963-api.ts-0-29010": {
         "type": "object",
         "properties": {
           "data": {
@@ -15702,13 +15920,6 @@
           "state"
         ],
         "description": "A configured event stream. Each kind normalizes into Envelopes; push kinds receive via `POST /v1/sources/{id}/ingest` or a socket, poll kinds keep a cursor."
-      },
-      "SourceId": {
-        "$ref": "#/components/schemas/Id_src"
-      },
-      "Id_src": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
       "SourceKind": {
         "type": "string",
@@ -17159,7 +17370,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-19251-19294-api.ts-19245-19295-api.ts-19240-19295-api.ts-19178-19297-api.ts-19030-19298-api.ts-1087-28751-api.ts-0-28798": {
+      "Page_structure-api.ts-19463-19506-api.ts-19457-19507-api.ts-19452-19507-api.ts-19390-19509-api.ts-19242-19510-api.ts-1087-28963-api.ts-0-29010": {
         "type": "object",
         "properties": {
           "data": {
@@ -18461,6 +18672,7 @@
           "input.updated",
           "attention.updated",
           "feed.item",
+          "chat.round",
           "action.updated",
           "delivery.updated",
           "trigger.fired",
@@ -18610,6 +18822,34 @@
               "type",
               "seq",
               "item"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "chat.round"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Seq"
+              },
+              "workspace": {
+                "$ref": "#/components/schemas/WorkspaceId"
+              },
+              "turnId": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "workspace",
+              "turnId",
+              "duration"
             ]
           },
           {

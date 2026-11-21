@@ -44,7 +44,7 @@ export interface FeedItem {
   workspace: WorkspaceId;
   agent: AgentId;
   task?: TaskId;
-  kind: "said" | "asked" | "done" | "failed" | "decided" | "reminded";
+  kind: "said" | "asked" | "done" | "failed" | "decided" | "reminded" | "observed";
   text: string;
   cards: Card[];
   urgency: "info" | "action" | "urgent";

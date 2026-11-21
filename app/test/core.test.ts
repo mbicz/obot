@@ -9,6 +9,7 @@ import { Supervisor } from "../server/supervisor.ts";
 import { CliRuntime, DirectAcpRuntime, RuntimeRegistry } from "../server/runtime.ts";
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
+import { ChatService } from "../server/chat-service.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
 import type { Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
@@ -106,7 +107,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -653,6 +654,106 @@ describe("API and shipped UI", () => {
     expect(ui.postsOnLoad).toBe(0);
     expect(ui.ambientOk).toBe(true);
   }, 30_000);
+});
+
+describe("agent subscriptions and the shared room", () => {
+  test("an agent subscription is durable configuration and wakes the agent before routing", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Subs", "app");
+    const coder = ledger.createAgent({
+      workspace: ws.id,
+      name: "Coder",
+      soul: "You fix issues.",
+      subscriptions: [{
+        id: "sub_issue" as never, when: "e.kind == 'issue'", mode: "start",
+        goal: "Fix ${where}", enabled: true,
+      }],
+      chat: { handles: ["coder"] },
+    });
+    expect(ledger.getAgent(coder.id)?.subscriptions).toEqual([{
+      id: "sub_issue", when: "e.kind == 'issue'", mode: "start", goal: "Fix ${where}", enabled: true,
+    }]);
+
+    const disposition = await ambient.intake({
+      id: "env_issue", source: "src_hook" as never, kind: "issue", where: "repo#42",
+      actor: { id: "alice", isBot: false, isSelf: false }, addressed: [] as never[],
+      text: "login is broken", ts: 1, threads: [] as never[],
+    }, ws.id);
+    expect(disposition.outcome.kind).toBe("delivered");
+    await supervisor.drain();
+    expect(ledger.listTasks({ workspace: ws.id }).data.some((task) =>
+      task.agent === coder.id && task.goal === "Fix repo#42",
+    )).toBe(true);
+  });
+
+  test("@mention routes to that agent, and auto-join lets the coordinator pick up the thread", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Room", "app");
+    const coder = ledger.createAgent({
+      workspace: ws.id, name: "Coder", soul: "You write code.", chat: { handles: ["coder"] },
+    });
+    const provider = {
+      id: "litellm" as const,
+      label: "room-stub",
+      reply: async (turns: Array<{ role: string; text: string }>) => {
+        const system = turns[0]!.text;
+        if (system.includes("Reply as Coder")) {
+          return { text: "Yes, done. The other issues remain.", ms: 1 };
+        }
+        return { text: "Want me to queue those issues?", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, provider);
+    const reply = await chat.submit({ id: "in_room1", workspace: ws.id, text: "@coder are you done?", via: "api" });
+
+    const history = ledger.chat(ws.id).data;
+    expect(history.map((message) => message.from)).toEqual(["owner", coder.id, ws.coordinator]);
+    expect(reply.text).toBe("Want me to queue those issues?");
+  });
+
+  test("the coordinator spawns a sibling from a typed control block", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Spawn", "app");
+    const coder = ledger.createAgent({
+      workspace: ws.id, name: "Coder", soul: "You write code.", chat: { handles: ["coder"] },
+    });
+    const provider = {
+      id: "litellm" as const,
+      label: "spawn-stub",
+      reply: async (turns: Array<{ role: string; text: string }>) => {
+        const system = turns[0]!.text;
+        if (system.includes("Reply as Coder 2")) return { text: "Coder 2 here, working on it.", ms: 1 };
+        if (turns.some((turn) => turn.text.includes("spawn another coder"))) {
+          return {
+            text: 'On it.\n```obot-action\n{"kind":"spawn","agent":"coder"}\n```',
+            ms: 1,
+          };
+        }
+        return { text: "At capacity, spawning.", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, provider);
+    await chat.submit({ id: "in_room2", workspace: ws.id, text: "@coordinator do it now and spawn another coder", via: "api" });
+
+    const siblings = ledger.listAgents(ws.id).data.filter((agent) => agent.name === "Coder 2");
+    expect(siblings).toHaveLength(1);
+    expect(siblings[0]!.chat.handles).toContain("coder-2");
+    const history = ledger.chat(ws.id).data;
+    expect(history.some((message) => message.text === "Coder 2 here, working on it.")).toBe(true);
+    expect(history.some((message) => message.text.includes("Spawned @coder-2"))).toBe(true);
+    expect(history.some((message) => message.text.includes("obot-action"))).toBe(false);
+    expect(siblings[0]!.soul.text).toBe(coder.soul.text);
+  });
 });
 
 function reservePort(): number {

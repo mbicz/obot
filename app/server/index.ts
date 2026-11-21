@@ -21,6 +21,9 @@ const chatService = new ChatService(ledger, provider);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
 const ambient = new AmbientLoop(ledger, supervisor, provider);
+chatService.onHandoff = (task) => {
+  void supervisor.startTask(task, "start").catch((error) => console.error(`[chat] handoff ${task.id} failed`, error)).finally(flush);
+};
 const broker = new AuthorityBroker(ledger, cfg, cfg.actionCommand ? new LocalCommandExecutor(cfg.actionCommand) : undefined);
 const ahp = new Ahp(ledger, { model: cfg.litellm.model, chat: chatService });
 const bootAt = new Date().toISOString();
@@ -315,18 +318,30 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     if (!body || typeof body.workspace !== "string" || typeof body.name !== "string" || typeof body.soul !== "string") {
       return apiError("bad_request", "workspace, name and soul are required", 400);
     }
-    const agent = ledger.createAgent({ workspace: body.workspace as WorkspaceId, name: body.name, soul: body.soul });
+    const agent = ledger.createAgent({
+      workspace: body.workspace as WorkspaceId,
+      name: body.name,
+      soul: body.soul,
+      subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
+      chat: body.chat && typeof body.chat === "object" ? body.chat as Agent["chat"] : undefined,
+    });
     flush();
     return json(agent, 201);
   }
 
-  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive))?$/.exec(path);
+  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn))?$/.exec(path);
   if (agentMatch) {
     const id = decodeURIComponent(agentMatch[1]!) as Agent["id"];
     const verb = agentMatch[2];
     if (verb === "pause" && method === "POST") { ledger.setAgentState(id, "paused"); flush(); return json(ledger.getAgent(id)); }
     if (verb === "resume" && method === "POST") { ledger.setAgentState(id, "active"); flush(); return json(ledger.getAgent(id)); }
     if (verb === "archive" && method === "POST") { ledger.setAgentState(id, "archived"); flush(); return json(ledger.getAgent(id)); }
+    if (verb === "spawn" && method === "POST") {
+      const spawned = ledger.spawnAgent(id);
+      if (!spawned) return apiError("not_found", "Agent not found", 404);
+      flush();
+      return json(spawned, 201);
+    }
     if (method === "GET") {
       const agent = ledger.getAgent(id);
       if (!agent) return apiError("not_found", "Agent not found", 404);
@@ -340,12 +355,15 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     if (method === "PATCH") {
       const body = await readBody(req);
       if (!body) return apiError("bad_request", "Expected a JSON object", 400);
-      if (typeof body.soul === "string") {
-        ledger.db.query("UPDATE agents SET soul = ?, soul_version = soul_version + 1, updated_at = ? WHERE id = ?").run(body.soul, new Date().toISOString(), id);
-      }
-      if (typeof body.name === "string") ledger.db.query("UPDATE agents SET name = ? WHERE id = ?").run(body.name, id);
+      const updated = ledger.updateAgent(id, {
+        name: typeof body.name === "string" ? body.name : undefined,
+        soul: typeof body.soul === "string" ? body.soul : undefined,
+        subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
+        chat: body.chat && typeof body.chat === "object" ? body.chat as Partial<Agent["chat"]> : undefined,
+      });
+      if (!updated) return apiError("not_found", "Agent not found", 404);
       flush();
-      return json(ledger.getAgent(id));
+      return json(updated);
     }
   }
 

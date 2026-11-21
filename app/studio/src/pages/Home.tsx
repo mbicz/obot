@@ -1,0 +1,168 @@
+import { useState } from "react";
+import type { Agent, Attention, FeedItem, Task, Trigger, Workspace } from "../../../../contract/index.ts";
+import type { ApiClient, TriggerWithNext } from "../api.ts";
+import { ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
+
+interface HomePageProps {
+  api: ApiClient;
+  workspace: Workspace;
+  epoch: number;
+  onOpenRoom: () => void;
+  onOpenBots: () => void;
+  onOpenTask: (task: string) => void;
+  onAnswerAttention: (attention: Attention["id"], option: string) => Promise<void>;
+}
+
+export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpenTask, onAnswerAttention }: HomePageProps) {
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [feed, setFeed] = useState<FeedItem[]>([]);
+  const [attention, setAttention] = useState<Attention[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [triggers, setTriggers] = useState<TriggerWithNext[]>([]);
+  const [error, setError] = useState<string>();
+
+  const load = async () => {
+    const [agentPage, feedPage, attentionPage, taskPage, triggerPage] = await Promise.all([
+      api.agents(workspace.id),
+      api.feed(workspace.id),
+      api.attention(workspace.id),
+      api.tasks(workspace.id),
+      api.triggers(workspace.id),
+    ]);
+    setAgents(agentPage.data);
+    setFeed([...feedPage.data].sort((a, b) => b.seq - a.seq).slice(0, 8));
+    setAttention(attentionPage.data.slice(0, 3));
+    setTasks(taskPage.data);
+    setTriggers(triggerPage.data);
+  };
+  const polling = usePolling(load, 3000, [workspace.id, epoch]);
+  const failure = error ?? polling.error;
+
+  const running = tasks.filter((task) => task.state === "running" || task.state === "queued").length;
+  const active = agents.filter((agent) => agent.state === "active");
+  const next = [...triggers]
+    .filter((trigger) => trigger.enabled && trigger.nextFireAt)
+    .sort((a, b) => Date.parse(a.nextFireAt!) - Date.parse(b.nextFireAt!))
+    .slice(0, 4);
+
+  const answer = async (id: Attention["id"], option: string) => {
+    setError(undefined);
+    try {
+      await onAnswerAttention(id, option);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  return (
+    <div className="content-page">
+      <section className="home-hero">
+        <h2>Your ambient team</h2>
+        <p>
+          Agents wake from explicit event subscriptions and schedules, do durable work, and report only
+          outcomes. Step into the room when you want to talk to one of them, or to all of them.
+        </p>
+        <div className="home-hero-actions">
+          <button type="button" className="btn btn-primary" onClick={onOpenRoom}>Open the room</button>
+          <button type="button" className="btn" onClick={onOpenBots}>Configure bots</button>
+        </div>
+      </section>
+
+      <div className="home-stats">
+        <div className="home-stat"><strong>{active.length}</strong><span>active bots</span></div>
+        <div className="home-stat"><strong>{attention.length}</strong><span>need you</span></div>
+        <div className="home-stat"><strong>{running}</strong><span>work in flight</span></div>
+        <div className="home-stat"><strong>{triggers.filter((trigger) => trigger.enabled).length}</strong><span>live triggers</span></div>
+      </div>
+
+      <ErrorLine>{failure}</ErrorLine>
+
+      <div className="home-grid">
+        <div className="side-stack">
+          <section>
+            <div className="page-intro">
+              <div><h3>Bots</h3><p>Each bot declares the events that wake it and the handles that reach it in the room.</p></div>
+              <button type="button" className="btn btn-small" onClick={onOpenBots}>Manage</button>
+            </div>
+            <div className="bot-grid" data-testid="home-bots">
+              {agents.length === 0 ? <div className="empty-line">No bots yet. Create one from Bots.</div> : agents.map((agent) => (
+                <article className="bot-card" key={agent.id}>
+                  <div className="bot-card-head">
+                    <span className="bot-orb">{agent.name.slice(0, 1).toUpperCase()}</span>
+                    <div><strong>{agent.name}</strong><span>@{agent.chat.handles[0]} · {agent.state}</span></div>
+                  </div>
+                  <p>{agent.soul.text}</p>
+                  <div className="bot-card-foot">
+                    <span className="pill">{agent.subscriptions.filter((sub) => sub.enabled).length} subscriptions</span>
+                    {agent.chat.autoJoin && <span className="pill">auto-join</span>}
+                    {agent.chat.spawnOnCapacity && <span className="pill">spawns</span>}
+                    <button type="button" className="btn btn-small" onClick={onOpenRoom}>Talk</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <div className="page-intro">
+              <div><h3>Recent activity</h3><p>Typed results, not a transcript.</p></div>
+            </div>
+            {feed.length === 0 ? <div className="empty-line">No activity yet.</div> : (
+              <div className="activity-list" data-testid="home-feed">
+                {feed.map((item) => (
+                  <button
+                    key={item.seq}
+                    type="button"
+                    className="activity-row"
+                    onClick={() => item.task ? onOpenTask(item.task) : undefined}
+                  >
+                    <span className="bot-orb">{item.kind.slice(0, 1).toUpperCase()}</span>
+                    <div className="activity-main">
+                      <strong>{item.kind} · {shortId(item.agent)}</strong>
+                      <p>{item.text}</p>
+                    </div>
+                    <time>{formatTime(item.at)}</time>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="side-stack">
+          <section className="panel">
+            <div className="panel-title">Needs you</div>
+            {attention.length === 0 ? <div className="sub-empty">Nothing is waiting on you.</div> : attention.map((item) => (
+              <div className="need-card" key={item.id}>
+                <strong>{item.question}</strong>
+                <p>{item.kind} · {formatTime(item.createdAt)}</p>
+                <div className="card-options">
+                  {(item.options ?? []).slice(0, 3).map((option) => (
+                    <button key={option} type="button" className="btn btn-small" onClick={() => void answer(item.id, option)}>{option}</button>
+                  ))}
+                  {(!item.options || item.options.length === 0) && (
+                    <button type="button" className="btn btn-small" onClick={() => item.task ? onOpenTask(item.task) : undefined}>Open task</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </section>
+
+          <section className="panel">
+            <div className="panel-title">Next up</div>
+            {next.length === 0 ? <div className="sub-empty">No scheduled runs.</div> : next.map((trigger) => (
+              <div className="next-row" key={trigger.id}>
+                <div>
+                  <strong>{trigger.kind === "schedule" ? trigger.action?.kind === "task" ? trigger.action.goal : trigger.kind : trigger.kind}</strong>
+                  <div><span>{trigger.kind} · {trigger.nextFireAt ? formatTime(trigger.nextFireAt) : "—"}</span></div>
+                </div>
+                <span className="pill">{trigger.enabled ? "live" : "off"}</span>
+              </div>
+            ))}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

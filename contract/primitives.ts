@@ -11,6 +11,7 @@ export type KnowledgeId = Id<"kn">;
 export type TemplateId = Id<"tpl">;
 export type PolicyId = Id<"pol">;
 export type SourceId = Id<"src">;
+export type SubscriptionId = Id<"sub">;
 export type TriggerId = Id<"trg">;
 export type FiringId = Id<"fire">;
 export type TaskId = Id<"task">;

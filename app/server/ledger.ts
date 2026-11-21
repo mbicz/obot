@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
-  Action, ActionClass, Agent, AgentId, Attention, AttentionId, Card, ChatMessage, CompletionContract,
-  Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId, Instant, Mandate, Note, Page, Role,
-  Run, RunId, Seq, ServerEvent, Session, SessionRef, Task, TaskId, TaskState, Trigger, TriggerId,
-  Workspace, WorkspaceId,
+  Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentSubscription, Attention, AttentionId,
+  Card, ChatMessage, CompletionContract, Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId,
+  Instant, Mandate, Note, Page, Role, RoleId, Run, RunId, Seq, ServerEvent, Session, SessionRef, SubscriptionId,
+  Task, TaskId, TaskState, Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -27,6 +27,27 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
 };
 
 export class CommandConflict extends Error {}
+
+/** Lowercase room handle derived from a display name. */
+export const agentSlug = (name: string): string =>
+  name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "agent";
+
+/** Room defaults: one handle, one concurrent turn, no automatic speaking. */
+export function defaultChatConfig(name: string): AgentChatConfig {
+  return { handles: [agentSlug(name)], autoJoin: false, capacity: 1, spawnOnCapacity: false };
+}
+
+function normalizeChat(name: string, chat: Partial<AgentChatConfig> | undefined): AgentChatConfig {
+  const base = defaultChatConfig(name);
+  const handles = [...new Set([base.handles[0]!, ...(chat?.handles ?? []).map((h) => h.toLowerCase().replace(/^@/, ""))])]
+    .filter(Boolean);
+  return {
+    handles,
+    autoJoin: chat?.autoJoin ?? base.autoJoin,
+    capacity: Math.max(1, Math.min(8, chat?.capacity ?? base.capacity)),
+    spawnOnCapacity: chat?.spawnOnCapacity ?? base.spawnOnCapacity,
+  };
+}
 
 export interface AppendRow {
   id: string;
@@ -272,7 +293,7 @@ export class Ledger {
         "INSERT INTO workspaces (id,name,kind,coordinator,router,max_concurrent_runs,created_at) VALUES (?,?,?,?,?,?,?)",
       ).run(id, name, kind, coordinator, JSON.stringify(this.defaultRouter()), 2, at);
       this.db.query(
-        "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO agents (id,workspace,name,soul,soul_version,state,subscriptions,chat,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
       ).run(
         coordinator,
         id,
@@ -284,6 +305,8 @@ export class Ledger {
         ].join(" "),
         1,
         "active",
+        "[]",
+        JSON.stringify({ ...defaultChatConfig("Coordinator"), autoJoin: true, capacity: 2 }),
         at,
         at,
       );
@@ -358,26 +381,34 @@ export class Ledger {
 
   // ───────── agents & roles ─────────
 
-  createAgent(input: { workspace: WorkspaceId; name: string; soul: string; roles?: string[] }): Agent {
+  createAgent(input: {
+    workspace: WorkspaceId;
+    name: string;
+    soul: string;
+    roles?: RoleId[];
+    subscriptions?: AgentSubscription[];
+    chat?: Partial<AgentChatConfig>;
+  }): Agent {
     const id = newId("agt") as AgentId;
     const at = now();
+    const chat = normalizeChat(input.name, input.chat);
     this.db.query(
-      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-    ).run(id, input.workspace, input.name, input.soul, 1, "active", at, at);
+      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,subscriptions,chat,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.workspace, input.name, input.soul, 1, "active", JSON.stringify(input.subscriptions ?? []), JSON.stringify(chat), at, at);
     return this.getAgent(id)!;
   }
 
   ensureAgent(id: AgentId, workspace: WorkspaceId, name: string, soul: string): Agent {
     const at = now();
     this.db.query(
-      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-    ).run(id, workspace, name, soul, 1, "active", at, at);
+      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,subscriptions,chat,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+    ).run(id, workspace, name, soul, 1, "active", "[]", JSON.stringify(defaultChatConfig(name)), at, at);
     return this.getAgent(id)!;
   }
 
   getAgent(id: AgentId): Agent | undefined {
     const r = this.db.query("SELECT * FROM agents WHERE id = ?").get(id) as
-      | { id: string; workspace: string; name: string; soul: string; soul_version: number; state: string }
+      | { id: string; workspace: string; name: string; soul: string; soul_version: number; state: string; subscriptions: string | null; chat: string | null }
       | null;
     if (!r) return undefined;
     return {
@@ -388,8 +419,70 @@ export class Ledger {
       roles: [],
       memory: { read: [{ kind: "workspace" }], pinnedBudgetBytes: 8_192 },
       identities: [],
+      subscriptions: parse<AgentSubscription[]>(r.subscriptions, []),
+      chat: normalizeChat(r.name, parse<Partial<AgentChatConfig>>(r.chat, {})),
       state: r.state as Agent["state"],
     };
+  }
+
+  /** Update identity, room config and event subscriptions in one durable row. */
+  updateAgent(id: AgentId, patch: {
+    name?: string;
+    soul?: string;
+    subscriptions?: AgentSubscription[];
+    chat?: Partial<AgentChatConfig>;
+  }): Agent | undefined {
+    const existing = this.getAgent(id);
+    if (!existing) return undefined;
+    const name = patch.name?.trim() || existing.name;
+    const soul = patch.soul ?? existing.soul.text;
+    const soulVersion = soul === existing.soul.text ? existing.soul.version : existing.soul.version + 1;
+    const chat = normalizeChat(name, { ...existing.chat, ...patch.chat });
+    this.db.query(
+      "UPDATE agents SET name = ?, soul = ?, soul_version = ?, subscriptions = ?, chat = ?, updated_at = ? WHERE id = ?",
+    ).run(
+      name,
+      soul,
+      soulVersion,
+      JSON.stringify(patch.subscriptions ?? existing.subscriptions),
+      JSON.stringify(chat),
+      now(),
+      id,
+    );
+    return this.getAgent(id);
+  }
+
+  /** Active agents that declare an event subscription. Intake evaluates these before routing. */
+  agentsFor(workspace: WorkspaceId): Agent[] {
+    return this.listAgents(workspace).data.filter((agent) => agent.state === "active");
+  }
+
+  agentByHandle(workspace: WorkspaceId, handle: string): Agent | undefined {
+    const wanted = handle.toLowerCase().replace(/^@/, "");
+    return this.agentsFor(workspace).find((agent) =>
+      agent.chat.handles.includes(wanted) || agentSlug(agent.name) === wanted,
+    );
+  }
+
+  /**
+   * Clone an agent's identity and subscriptions into a sibling with a fresh handle.
+   * Used when a room turn exceeds the agent's capacity and it may spawn.
+   */
+  spawnAgent(templateId: AgentId): Agent | undefined {
+    const template = this.getAgent(templateId);
+    if (!template) return undefined;
+    const siblings = this.listAgents(template.workspace).data.filter((agent) =>
+      agent.id !== template.id && agent.name.startsWith(template.name),
+    );
+    const suffix = siblings.length + 2;
+    const name = `${template.name} ${suffix}`;
+    return this.createAgent({
+      workspace: template.workspace,
+      name,
+      soul: template.soul.text,
+      subscriptions: template.subscriptions,
+      chat: { ...template.chat, handles: [...template.chat.handles.map((h) => `${h}-${suffix}`), agentSlug(name)] },
+    });
   }
 
   listAgents(ws?: WorkspaceId): Page<Agent> {
@@ -1303,6 +1396,15 @@ export class Ledger {
        ORDER BY seq ASC LIMIT ?`,
     ).all(ws, after, limit) as EntryRow[];
     return { data: rows.map((r) => this.toChat(r)) };
+  }
+
+  /** The newest `limit` room messages, oldest first. Use this for a model's recent history. */
+  chatTail(ws: WorkspaceId, limit = 24): Page<ChatMessage> {
+    const rows = this.db.query(
+      `SELECT * FROM entries WHERE workspace = ? AND kind IN ('chat.owner','chat.agent')
+       ORDER BY seq DESC LIMIT ?`,
+    ).all(ws, limit) as EntryRow[];
+    return { data: rows.reverse().map((r) => this.toChat(r)) };
   }
 
   /** Real entry id at an entry seq. The event projection carries `ent_<seq>`. */

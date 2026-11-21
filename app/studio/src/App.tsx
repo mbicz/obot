@@ -3,25 +3,25 @@ import type { RootState, SessionState, ChatState } from "@microsoft/agent-host-p
 import type { Attention, Health, Task, Workspace } from "../../../contract/index.ts";
 import { ApiClient, defaultAhpUrl, defaultApiBase, wsToken } from "./api.ts";
 import { AhpConnection, type AhpStatus } from "./ahp.ts";
-import { usePolling } from "./ui.tsx";
+import { Icon, usePolling } from "./ui.tsx";
+import { HomePage } from "./pages/Home.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
-import { FeedPage } from "./pages/Feed.tsx";
 import { AttentionPage } from "./pages/Attention.tsx";
 import { TasksPage } from "./pages/Tasks.tsx";
 import { SchedulesPage } from "./pages/Schedules.tsx";
 import { AgentsPage } from "./pages/Agents.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
 
-type Page = "chat" | "feed" | "attention" | "tasks" | "schedules" | "agents" | "settings";
+type Page = "home" | "room" | "agents" | "attention" | "tasks" | "schedules" | "settings";
 
-const NAV: Array<{ id: Page; label: string; hint: string }> = [
-  { id: "chat", label: "Chat", hint: "Coordinator session" },
-  { id: "feed", label: "Feed", hint: "Ambient results" },
-  { id: "attention", label: "Needs you", hint: "Owner decisions" },
-  { id: "tasks", label: "Tasks", hint: "Durable work" },
-  { id: "schedules", label: "Schedules", hint: "Triggers and checks" },
-  { id: "agents", label: "Agents", hint: "Identity and roles" },
-  { id: "settings", label: "Settings", hint: "Health and endpoints" },
+const NAV: Array<{ id: Page; label: string; hint: string; icon: Parameters<typeof Icon>[0]["name"]; group: string }> = [
+  { id: "home", label: "Home", hint: "Your ambient team", icon: "home", group: "Ambient" },
+  { id: "room", label: "Room", hint: "One conversation, every agent", icon: "room", group: "Ambient" },
+  { id: "agents", label: "Bots", hint: "Identity, room handles and event subscriptions", icon: "bot", group: "Ambient" },
+  { id: "attention", label: "Needs you", hint: "Owner decisions", icon: "attention", group: "Work" },
+  { id: "tasks", label: "Tasks", hint: "Durable work", icon: "task", group: "Work" },
+  { id: "schedules", label: "Schedules", hint: "Triggers and checks", icon: "clock", group: "Work" },
+  { id: "settings", label: "Settings", hint: "Health and endpoints", icon: "settings", group: "System" },
 ];
 
 export interface StudioProps {
@@ -35,7 +35,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const sessionUrl = ahpUrl ?? defaultAhpUrl(apiBase);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string>(initialWorkspaceId ?? "");
-  const [page, setPage] = useState<Page>("chat");
+  const [page, setPage] = useState<Page>("home");
   const [taskFocus, setTaskFocus] = useState<Task["id"]>();
   const [epoch, setEpoch] = useState(0);
   const [bootError, setBootError] = useState<string>();
@@ -94,37 +94,86 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   };
   const runner = health?.components.find((component) => component.kind === "runner");
   const model = runner?.detail?.match(/model=(\S+)/)?.[1] ?? "model —";
+  const current = NAV.find((item) => item.id === page)!;
+  const groups = [...new Set(NAV.map((item) => item.group))];
 
   return (
     <div className="studio-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">⬡</span><div><strong>obot</strong><span>studio</span></div></div>
-        <label className="workspace-label" htmlFor="workspace-select">Workspace</label>
-        <select id="workspace-select" data-testid="workspace-select" value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value); setTaskFocus(undefined); }}>
-          {workspaces.length === 0 && <option value="">Loading…</option>}
-          {workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select>
+        <div className="brand">
+          <span className="brand-mark">⬡</span>
+          <div className="brand-text"><strong>obot</strong><span>studio</span></div>
+        </div>
+        <div className="workspace-block">
+          <label className="workspace-label" htmlFor="workspace-select">Workspace</label>
+          <select id="workspace-select" data-testid="workspace-select" value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value); setTaskFocus(undefined); }}>
+            {workspaces.length === 0 && <option value="">Loading…</option>}
+            {workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+        </div>
         <nav className="main-nav" aria-label="Studio navigation">
-          {NAV.map((item) => <button key={item.id} type="button" className={page === item.id ? "active" : ""} data-testid={`nav-${item.id}`} title={item.hint} onClick={() => setPage(item.id)}><span>{item.label}</span>{navCount(item.id) && <span className="nav-count">{navCount(item.id)}</span>}</button>)}
+          {groups.map((group) => (
+            <div key={group}>
+              <div className="nav-label">{group}</div>
+              {NAV.filter((item) => item.group === group).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={page === item.id ? "active" : ""}
+                  data-testid={`nav-${item.id}`}
+                  title={item.hint}
+                  onClick={() => setPage(item.id)}
+                >
+                  <Icon name={item.icon} className="nav-icon" />
+                  <span className="nav-text">{item.label}</span>
+                  {navCount(item.id) && <span className="nav-count">{navCount(item.id)}</span>}
+                </button>
+              ))}
+            </div>
+          ))}
         </nav>
         <div className="sidebar-foot">
-          <div className="connection-row"><span className={`status-dot status-${ahpStatus}`} /><div><strong>AHP {ahpStatus}</strong><span>seq {serverSeq || "—"}</span></div></div>
+          <div className="connection-row">
+            <span className={`status-dot status-${ahpStatus}`} />
+            <div>
+              <strong data-testid="ahp-status">AHP {ahpStatus}</strong>
+              <span data-testid="ahp-detail">{ahpDetail || "no session"} · seq {serverSeq || "—"}</span>
+            </div>
+          </div>
           <code>{api.base}</code>
         </div>
       </aside>
       <main className="main-pane">
         <header className="topbar">
-          <div><h1>{workspace?.name ?? "obot studio"}</h1><span>{NAV.find((item) => item.id === page)?.hint}</span></div>
-          <div className="topbar-status"><span className={`pill pill-${health?.status ?? "down"}`}>backend {health?.status ?? "connecting"}</span><span className="model-badge" data-testid="model-badge">{model}</span></div>
+          <div>
+            <h1>{workspace?.name ?? "obot studio"}</h1>
+            <span className="topbar-hint">{current.hint}</span>
+          </div>
+          <div className="topbar-status">
+            <span className={`pill pill-${health?.status ?? "down"}`}>backend {health?.status ?? "connecting"}</span>
+            <span className="model-badge" data-testid="model-badge">{model}</span>
+          </div>
         </header>
         <div className="page-body" data-testid={`page-${page}`}>
-          {(bootError ?? workspacePolling.error ?? healthPolling.error) && !workspace && <div className="fatal-state"><h2>Cannot reach obot</h2><p>{bootError ?? workspacePolling.error ?? healthPolling.error}</p><p>Start the backend and check the Management API URL.</p></div>}
-          {workspace && page === "chat" && <ChatPage api={api} workspace={workspace} ahp={ahp} ahpStatus={ahpStatus} ahpDetail={ahpDetail} root={root} chat={chat} />}
-          {workspace && page === "feed" && <FeedPage api={api} workspace={workspace} onOpenTask={openTask} onAnswerAttention={answerAttention} />}
+          {(bootError ?? workspacePolling.error ?? healthPolling.error) && !workspace && (
+            <div className="fatal-state">
+              <h2>Cannot reach obot</h2>
+              <p>{bootError ?? workspacePolling.error ?? healthPolling.error}</p>
+              <p>Start the backend and check the Management API URL.</p>
+            </div>
+          )}
+          {workspace && page === "home" && (
+            <HomePage api={api} workspace={workspace} epoch={epoch} onOpenRoom={() => setPage("room")} onOpenBots={() => setPage("agents")} onOpenTask={openTask} onAnswerAttention={answerAttention} />
+          )}
+          {workspace && page === "room" && (
+            <ChatPage api={api} workspace={workspace} ahp={ahp} ahpStatus={ahpStatus} ahpDetail={ahpDetail} root={root} chat={chat} />
+          )}
+          {workspace && page === "agents" && (
+            <AgentsPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} onOpenRoom={() => setPage("room")} />
+          )}
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}
           {workspace && page === "schedules" && <SchedulesPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />}
-          {workspace && page === "agents" && <AgentsPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />}
           {page === "settings" && <SettingsPage api={api} ahpUrl={sessionUrl} ahpStatus={ahpStatus} epoch={epoch} onWorkspaceCreated={(created) => { setWorkspaces((current) => [...current, created]); setWorkspaceId(created.id); }} />}
         </div>
       </main>

@@ -1,5 +1,39 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Attention, Card } from "../../../contract/index.ts";
+import type { Agent, Attention, Card } from "../../../contract/index.ts";
+
+type IconName = "home" | "room" | "bot" | "attention" | "task" | "clock" | "settings";
+
+const ICON_PATHS: Record<IconName, ReactNode> = {
+  home: <><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></>,
+  room: <><path d="M4 5h16v11H9l-5 4V5Z" /><path d="M8 9h8M8 12h5" /></>,
+  bot: <><rect x="4" y="8" width="16" height="11" rx="3" /><path d="M12 8V4M9 4h6" /><circle cx="9" cy="13" r="1" /><circle cx="15" cy="13" r="1" /><path d="M9 16h6" /></>,
+  attention: <><path d="M12 3 2.5 20h19L12 3Z" /><path d="M12 9v5M12 17.5v.5" /></>,
+  task: <><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></>,
+};
+
+export function Icon({ name, className }: { name: IconName; className?: string }): ReactNode {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
+
+/** Display name for an agent id, with a stable fallback while the roster loads. */
+export function agentName(agents: Agent[], id: string): string {
+  return agents.find((agent) => agent.id === id)?.name ?? (id === "owner" ? "You" : "Agent");
+}
+
+export function agentHandle(agents: Agent[], id: string): string {
+  return agents.find((agent) => agent.id === id)?.chat.handles[0] ?? id.slice(0, 10);
+}
+
+/** AHP room parts carry their speaker in the part id: `part_<agentId>_<entryId>`. */
+export function partSpeaker(partId: string, agents: Agent[]): string | undefined {
+  return agents.find((agent) => partId.startsWith(`part_${agent.id}_`))?.id;
+}
 
 export function formatTime(value?: string): string {
   if (!value) return "";
@@ -219,7 +253,7 @@ export function CardView({ card, actions }: { card: Card; actions?: CardActions 
 }
 
 export function StateBadge({ state }: { state: string }): ReactNode {
-  return <span className={`state state-${state}`}>{state}</span>;
+  return <span className={`state-badge state-${state}`}>{state}</span>;
 }
 
 export function usePolling(

@@ -242,8 +242,9 @@ Channels are projections of durable state:
 - `ahp-root://` — agents from the ledger and host metadata.
 - `ahp-session:/<workspace>` — workspace session: title, status, activity, one
   coordinator chat, `defaultChat`.
-- `ahp-chat:/<workspace>` — coordinator chat: completed turns, an `activeTurn`
-  while a reply is running, and live turn actions.
+- `ahp-chat:/<workspace>` — the shared room: completed owner turns (one markdown
+  part per agent reply), an `activeTurn` while a round is running, and live turn
+  actions.
 
 `serverSeq` is the durable AHP action sequence (`ahp_actions`), projected from
 ledger events; reconnect replays from that action outbox. SSE keeps the ledger
@@ -251,9 +252,26 @@ event seq. Live actions are:
 
 - `chat/turnStarted` from the owner entry event, with `origin` for an AHP
   `dispatchAction`.
-- `chat/responsePart` with the full markdown reply, then `chat/turnComplete`.
+- `chat/responsePart` for each agent reply, named by its speaker
+  (`part_<agentId>_<entryId>`), then `chat/turnComplete` on `chat.round`.
 - `chat/error` with an error part when inference or commit fails; never a fake
   `chat/turnComplete`.
+
+Room routing is deterministic first: `@handle` in the owner message selects the
+agents, and with no mention the coordinator answers. A reply that mentions a
+teammate gives that agent the next turn; agents with `chat.autoJoin` pick up an
+agent-to-agent thread without being named. A round is bounded to six turns, so an
+auto-joining coordinator cannot loop forever. Capacity is a spawn threshold: an
+agent with `chat.spawnOnCapacity` clones itself, and the coordinator may emit one
+typed `obot-action` control block that the host strips and executes through the
+ledger.
+
+Agent event subscriptions are configuration on the agent row
+(`Agent.subscriptions`), not prompt text. Intake evaluates enabled subscriptions
+before event triggers or the decision router; `start` runs a task, `queue` leaves a
+durable queued task, and `observe` records the event as context without work.
+`goal` expands `${text}`, `${kind}` and `${where}`. Source allowlists still decide
+who may originate work.
 - `session/chatUpdated` and `session/activityChanged` for session projections.
 
 A client `turnId` maps to `in_ahp_<hash(turnId)>` and is stored in `ahp_turns`,
@@ -324,7 +342,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 29 tests pass, 184 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 32 tests pass, 196 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -332,7 +350,9 @@ Measured results on 2026-11-20:
   direct ACP open/resume, authority, API, the shipped UI, and the AHP slice (version
   negotiation, ping, root/session/chat snapshots, `listSessions`, live action, reconnect
   replay, unsupported-version error, `dispatchAction` turn stream, active turn snapshot,
-  idempotent re-dispatch, rejection envelope, and `chat/error` on failure).
+  idempotent re-dispatch, rejection envelope, and `chat/error` on failure), plus agent
+  subscriptions (durable config, intake precedence, `${text}`/`${where}` expansion) and
+  the room (`@mention` routing, coordinator auto-join, typed spawn control block).
 - `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
   a task through the task form, answers its Needs-you question, and requires the task to reach
   `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
@@ -341,12 +361,13 @@ Measured results on 2026-11-20:
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
 - `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
   resume, CLI client, and the ACP provider.
-- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 21 checks. It
+- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 27 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
-  (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), and renders the shipped
-  React app through `happy-dom` to send a chat turn and create an agent, schedule and task
-  through the Management API.
+  (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
+  turn produces two speaker-named parts and one completion, and renders the shipped React
+  app through `happy-dom` to land on Home, send a room turn, create a bot, save an explicit
+  event subscription, and create a schedule and task through the Management API.
 - Contract: typecheck, check (80 requirements / 130 operations), generated-file check, and
   Redocly lint pass.
 
@@ -384,9 +405,13 @@ Real external checks:
 - **AHP writes are narrow.** Only `dispatchAction` with `chat/turnStarted` on
   `ahp-chat:/<workspace>` is accepted. `createSession`, `createChat`, `completions`,
   `dispose*`, resource and terminal commands are absent and return `-32601`.
-- **One coordinator chat per workspace.** AHP sessions map to workspaces, not to a task's
-  ACP session; task sessions and transcripts stay on `/v1` until their projection is
-  specified. Multi-chat is not implemented.
+- **One shared room per workspace.** AHP sessions map to workspaces, not to a task's ACP
+  session; task sessions and transcripts stay on `/v1` until their projection is
+  specified. Private per-agent chats, multi-chat and turn paging are not implemented.
+- **Room capacity is a spawn threshold, not a hard queue.** A routed turn still runs on
+  the agent when `spawnOnCapacity` is off; queued room turns are not persisted. Replies
+  are full markdown parts, not token deltas. The typed `obot-action` block is limited to
+  `spawn` and `handoff` and only the coordinator may use it.
 - **AHP actions have their own sequence.** `ahp_actions` gives every projected action a
   unique `serverSeq`; `lastSeenServerSeq` replay cannot skip one action from a multi-action
   ledger event. A failure has no new ledger event; `chat/error` is ephemeral and not

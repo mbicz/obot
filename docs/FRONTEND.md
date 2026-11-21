@@ -17,15 +17,43 @@ client. The backend stays the two-API surface described in
 
 ## Pages
 
+The console is ambient-first: it lands on **Home**, not a chat box. Chat is one
+surface among several, and it is a room shared by every agent.
+
 | Page | API | What it proves |
 |---|---|---|
-| Chat | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
-| Feed | `GET /v1/feed` | ambient projection with typed cards |
+| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | the ambient team at a glance: bots, subscriptions, recent results, needs-you, next runs |
+| Room | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → one or more `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
+| Bots | `/v1/agents`, `/v1/roles` | identity, `@handles`, auto-join/capacity/spawn, and explicit event subscriptions; create/pause/resume/archive/spawn |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |
 | Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks and leased runs |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
-| Agents | `/v1/agents`, `/v1/roles` | agent creation, pause/resume/archive, roles |
 | Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces` | endpoint, health, workspace admin |
+
+## Event subscriptions are bot configuration
+
+A bot's `subscriptions` live on the agent row (`PATCH /v1/agents/{id}`), not in a
+prompt or a harness convention. The Bots detail panel edits them: CEL over the
+normalized envelope `e`, a mode (`start`, `queue`, `observe`), an optional source,
+and a goal template (`${text}`, `${kind}`, `${where}`). Intake evaluates enabled
+subscriptions before triggers or the decision router, so the same event always
+wakes the same agents without a model call.
+
+## The room routes by mention
+
+One composer talks to every agent. `@handle` sends the turn to those agents; with
+no mention the coordinator answers. A reply that mentions a teammate gives that
+agent the next turn, and an agent with `chat.autoJoin` picks up an
+agent-to-agent thread without being named. A round is bounded (six turns), and
+`chat.round` closes the AHP turn after every reply is committed.
+
+A turn can carry several markdown parts, each named by its speaker
+(`part_<agentId>_<entryId>`), so the console renders a multi-agent exchange from
+the standard AHP state instead of a private stream. Capacity is a spawn threshold:
+an agent with `chat.spawnOnCapacity` clones itself when a routed turn exceeds its
+`chat.capacity`. The coordinator may also emit one typed control block
+(` ```obot-action {"kind":"spawn","agent":"handle"} ``` `); the host strips it from
+the transcript and performs the spawn through the ledger.
 
 ## Chat is AHP-first
 
@@ -66,18 +94,21 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 21
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 27
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
 - `/v1` and `/ahp` are proxied through the Studio origin;
 - the official AHP client negotiates 1.1.0, receives root/session/chat snapshots,
   dispatches a turn, and observes the echoed turn, markdown reply and completion;
-- the same durable turn is in the AHP chat snapshot;
-- the shipped React app is rendered through `happy-dom`, shows AHP connected,
-  sends a chat turn through the composer, and renders the reply;
-- the UI creates an agent, a schedule trigger and a durable task through the
-  Management API, and shows the API/AHP endpoints in Settings.
+- a `@coder` room turn produces two parts (the mentioned bot and the auto-joining
+  coordinator), each with a speaker-bearing part id, and exactly one completion;
+- the same durable turns are in the AHP chat snapshot;
+- the shipped React app lands on Home, shows AHP connected, opens the Room, sends
+  a chat turn through the composer, and renders the reply;
+- the UI creates a bot, saves an explicit event subscription, and creates a
+  schedule trigger and a durable task through the Management API;
+- Settings shows the API/AHP endpoints.
 
 The harness is structural and behavioral, not pixel-level: no headless browser is
 installed in this environment.

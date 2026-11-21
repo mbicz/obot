@@ -1,6 +1,6 @@
 import type {
-  AgentId, Envelope, EventDisposition, Firing, RouterDecision, SourceId, Task, TaskId, Trigger, TriggerAction,
-  TriggerId, WorkspaceId,
+  Agent, AgentId, AgentSubscription, Envelope, EventDisposition, Firing, RouterDecision, SourceId, Task, TaskId,
+  Trigger, TriggerAction, TriggerId, WorkspaceId,
 } from "../../contract/index.ts";
 import { evalCel, validateTrigger } from "./domain.ts";
 import { Ledger, newId } from "./ledger.ts";
@@ -131,6 +131,29 @@ export class AmbientLoop {
       return this.#dispose(envelope, workspace, { kind: "dropped", reason: "not-allowed" });
     }
 
+    // Explicit agent configuration comes before any trigger or model routing. A
+    // subscription never authorizes: the source allowlist above already decided that.
+    const subscriptions = this.#matchedSubscriptions(envelope, workspace);
+    if (subscriptions.length) {
+      const started: TaskId[] = [];
+      const observed: AgentId[] = [];
+      for (const { agent, subscription } of subscriptions) {
+        if (subscription.mode === "observe") {
+          this.#observe(envelope, workspace, agent, subscription);
+          observed.push(agent.id);
+          continue;
+        }
+        const role = subscription.role ?? (agent.roles[0] ?? "role_worker") as never;
+        const task = this.#spawnTask(workspace, agent.id, subscriptionGoal(subscription, envelope), role);
+        if (subscription.mode === "queue") this.ledger.updateTask(task.id, { state: "queued" });
+        else await this.supervisor.startTask(task, "event");
+        started.push(task.id);
+      }
+      return this.#dispose(envelope, workspace, started.length
+        ? { kind: "delivered", tasks: started, via: envelope.threads.length ? [envelope.threads[0]!] : [] }
+        : { kind: "filtered" });
+    }
+
     const triggers = this.ledger.listTriggers({ workspace, kind: "event" }).data as Array<Extract<Trigger, { kind: "event" }>>;
     const matched: Array<{ trigger: Extract<Trigger, { kind: "event" }>; explicit: boolean }> = [];
     for (const trigger of triggers) {
@@ -239,6 +262,38 @@ export class AmbientLoop {
     }
   }
 
+  /** Enabled subscriptions on active agents, filtered by source and CEL. */
+  #matchedSubscriptions(envelope: Envelope, workspace: WorkspaceId): Array<{ agent: Agent; subscription: AgentSubscription }> {
+    const matched: Array<{ agent: Agent; subscription: AgentSubscription }> = [];
+    for (const agent of this.ledger.agentsFor(workspace)) {
+      for (const subscription of agent.subscriptions) {
+        if (!subscription.enabled) continue;
+        if (subscription.source && subscription.source !== envelope.source) continue;
+        if (subscription.when.trim()) {
+          try {
+            if (!evalCel(subscription.when, { e: envelope })) continue;
+          } catch {
+            continue;
+          }
+        }
+        matched.push({ agent, subscription });
+      }
+    }
+    return matched;
+  }
+
+  /** Observe mode: the event becomes context for the agent, but no work starts. */
+  #observe(envelope: Envelope, workspace: WorkspaceId, agent: Agent, subscription: AgentSubscription): void {
+    const text = subscriptionGoal(subscription, envelope);
+    const entry = this.ledger.appendLedgerEntry({
+      workspace, kind: "event", actor: agent.id, text: text.slice(0, 4_000), via: "subscription",
+    });
+    this.ledger.appendFeedItem({
+      workspace, agent: agent.id, kind: "observed", text, cards: [], urgency: "info",
+      entry: entry.id, at: entry.at,
+    });
+  }
+
   #dispose(envelope: Envelope, workspace: WorkspaceId, outcome: EventDisposition["outcome"]): EventDisposition {
     const entry = this.ledger.appendLedgerEntry({
       workspace, kind: "event", actor: envelope.actor.id, text: envelope.text.slice(0, 4_000),
@@ -307,6 +362,15 @@ export class AmbientLoop {
       createdBy: { trust: "system" },
     });
   }
+}
+
+/** Expand `${text}`, `${kind}` and `${where}` in a subscription goal. */
+function subscriptionGoal(subscription: AgentSubscription, envelope: Envelope): string {
+  const template = subscription.goal?.trim() || envelope.text || `${envelope.kind} from ${envelope.where}`;
+  return template
+    .replaceAll("${text}", envelope.text)
+    .replaceAll("${kind}", envelope.kind)
+    .replaceAll("${where}", envelope.where);
 }
 
 function scheduledText(trigger: Extract<Trigger, { kind: "schedule" }>): string {

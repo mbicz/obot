@@ -44,13 +44,34 @@ web / CLI / editor / mobile
 |---|---|---|
 | `ahp-root://` | `RootState.agents` from ledger agents; `_meta` carries host, version and ledger seq | Implemented |
 | `ahp-session:/<workspace>` | Ambient session for one workspace: title, status, activity, chat catalog, `defaultChat` | Implemented |
-| `ahp-chat:/<workspace>` | Coordinator chat: completed owner/reply turns from ledger entries, live turn actions, and `dispatchAction` for `chat/turnStarted` | Implemented |
+| `ahp-chat:/<workspace>` | Shared room: completed owner turns from ledger entries, one part per agent reply, live turn actions, and `dispatchAction` for `chat/turnStarted` | Implemented |
 | `ahp-automations://` | Schedules and triggers as an automation catalogue | Later, feature-flagged (AHP automation is experimental) |
 | `ahp-automation-run:/<id>` | One firing or task run as an automation run | Later, feature-flagged |
 
 `ahp-session` is a workspace, not an ACP session. Task ACP sessions and transcripts
-stay behind `/v1` until their projection is specified. `ahp-chat` is the coordinator
-conversation; it is not a task transcript.
+stay behind `/v1` until their projection is specified. `ahp-chat` is the shared
+room; it is not a task transcript.
+
+## Agent subscriptions and room routing
+
+Two pieces of agent configuration cross the Management boundary and shape the
+Session boundary:
+
+- **`Agent.subscriptions`** (`PATCH /v1/agents/{id}`) is the explicit list of
+  events that wake a bot: CEL over the normalized envelope, a mode (`start`,
+  `queue`, `observe`), an optional source, a role and a goal template. Intake
+  evaluates enabled subscriptions before event triggers, addressed agents and the
+  decision router. A subscription never authorizes; the source allowlist does.
+- **`Agent.chat`** is the room contract: `handles` for `@mention`, `autoJoin` for
+  picking up an agent-to-agent thread, `capacity` and `spawnOnCapacity`. The
+  coordinator may emit one typed `obot-action` control block (`spawn` or
+  `handoff`), which the host strips from the transcript and executes through the
+  ledger.
+
+A room round is bounded. Every reply is a durable `chat.agent` entry; a turn may
+collect several markdown parts, each identified by its speaker. `chat.round`
+closes the turn after all replies commit, so a later speaker is never dropped by
+`lastSeenServerSeq` replay.
 
 ## Projection rules
 
@@ -61,14 +82,14 @@ conversation; it is not a task transcript.
   `lastSeenServerSeq` replay cannot skip a second action from one ledger event.
   SSE keeps the ledger event seq; the two cursors are intentionally separate.
 - **Live actions are projections of durable events.** `chat/turnStarted` comes
-  from the owner entry event, `chat/responsePart` and `chat/turnComplete` from the
-  coordinator reply event, `chat/error` from a provider/commit failure,
-  `session/chatUpdated` from owner/reply entries, and `session/activityChanged`
-  from run, task or attention changes.
-- **One reply is one ledger event, but several AHP actions.** `chat/responsePart`
-  and `chat/turnComplete` get distinct `serverSeq`s from `ahp_actions`; replay
-  cannot skip the completion. A failure has no new ledger event, so `chat/error`
-  is ephemeral and not replayed.
+  from the owner entry event, `chat/responsePart` from every agent reply
+  (`part_<agentId>_<entryId>`), `chat/turnComplete` from `chat.round`, `chat/error`
+  from a provider/commit failure, `session/chatUpdated` from owner/reply entries,
+  and `session/activityChanged` from run, task or attention changes.
+- **One reply is one ledger event, but several AHP actions.** Each
+  `chat/responsePart` and the closing `chat/turnComplete` get distinct `serverSeq`s
+  from `ahp_actions`; replay cannot skip a part or the completion. A failure has
+  no new ledger event, so `chat/error` is ephemeral and not replayed.
 - **Turn ids are durable.** A client `turnId` maps to `in_ahp_<hash(turnId)>` and
   is stored in `ahp_turns`, so snapshots and replay return the same id.
 - **`dispatchAction` is narrow.** Only `chat/turnStarted` on `ahp-chat:/<workspace>`
@@ -120,12 +141,14 @@ runs and sessions.
 1. **Landed.** Read-only AHP: `initialize`, `ping`, `subscribe`, `unsubscribe`,
    `reconnect`, `listSessions`; root/session/chat snapshots; replay.
 2. **Landed.** `dispatchAction` for `chat/turnStarted`; `chat/turnStarted`,
-   `chat/responsePart`, `chat/turnComplete`, `chat/error`; active turn in snapshots.
+   one or more `chat/responsePart`, `chat/turnComplete` on `chat.round`,
+   `chat/error`; active turn in snapshots; `@mention` routing and auto-join.
 3. **Next.** `createSession`, `createChat`, `completions`, `fetchTurns`/paging,
    multi-chat, then feature-flagged automation channels; OAuth 2.1/OIDC; optional
    AG-UI.
 
 ## Non-goals for this slice
 
-No OpenBot API, `ahpd`, OpenBot client, full AHP command surface, automation
-channel, AG-UI, A2A, or OpenBot UI port.
+No OpenBot API, `ahpd`, OpenBot generated client, full AHP command surface,
+automation channel, AG-UI, or A2A. Studio borrows OpenBot's visual language, not
+its app or client.

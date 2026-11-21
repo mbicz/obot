@@ -556,28 +556,41 @@ export class Ahp {
   }
 
   #modifiedAt(workspace: WorkspaceId): string {
-    const last = this.ledger.chat(workspace, 0, 1000).data.at(-1);
+    const last = this.ledger.chatTail(workspace, 1).data.at(-1);
     return last?.at ?? this.ledger.workspaceCreatedAt(workspace) ?? EPOCH;
   }
 
-  /** Completed owner/coordinator exchanges, oldest first. A turn is complete only once its reply exists. */
+  /**
+   * Completed owner turns, oldest first. One owner message may collect several agent
+   * replies in the room; each becomes a markdown part whose id names its speaker.
+   */
   #turns(workspace: WorkspaceId): Turn[] {
-    const messages = this.ledger.chat(workspace, 0, 1000).data.slice(-200);
+    const messages = this.ledger.chatTail(workspace, 200).data;
     const turns: Turn[] = [];
-    for (let index = 0; index < messages.length - 1; index++) {
+    for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       if (message.from !== "owner") continue;
-      const reply = messages[index + 1]!;
-      if (reply.from === "owner") continue;
+      const parts = [];
+      let cursor = index + 1;
+      while (cursor < messages.length && messages[cursor]!.from !== "owner") {
+        const reply = messages[cursor]!;
+        parts.push({
+          kind: ResponsePartKind.Markdown as const,
+          id: `part_${reply.from}_${reply.id}`,
+          content: reply.text,
+        });
+        cursor++;
+      }
+      if (parts.length === 0) continue;
       turns.push({
         id: this.ledger.ahpTurnId(String(message.id)) ?? `turn_${message.id}`,
         startedAt: message.at,
         message: { text: message.text, origin: { kind: MessageKind.User } },
-        responseParts: [{ kind: ResponsePartKind.Markdown, id: `part_${reply.id}`, content: reply.text }],
+        responseParts: parts,
         usage: undefined,
         state: TurnState.Complete,
       });
-      index++;
+      index = cursor - 1;
     }
     return turns;
   }
@@ -645,32 +658,43 @@ export class Ahp {
         const workspace = event.item.workspace;
         if (event.item.kind !== "said") return [];
         const chatUpdated = this.#chatUpdated(workspace);
-        // Task dispositions can also be `said`; only the coordinator chat has no task.
+        // Task dispositions can also be `said`; only room replies have no task.
         if (event.item.task) return [chatUpdated];
         const replySeq = Number(String(event.item.entry).replace(/^ent_/, ""));
         const replyId = Number.isFinite(replySeq) ? this.ledger.entryIdAt(replySeq) : undefined;
         const owner = Number.isFinite(replySeq) ? this.ledger.ownerBefore(workspace, replySeq) : undefined;
         if (!replyId || !owner) return [chatUpdated];
-        if (track) this.#active.delete(workspace);
         const turnId = this.ledger.ahpTurnId(String(owner.id)) ?? `turn_${owner.id}`;
+        // One owner turn may have several speakers. Each reply is a part; the turn
+        // stays active until `chat.round`, so a later speaker is never lost.
         return [
           {
             channel: chatUri(workspace),
             action: {
               type: ActionType.ChatResponsePart,
               turnId,
-              part: { kind: ResponsePartKind.Markdown, id: `part_${replyId}`, content: event.item.text },
-            },
-          },
-          {
-            channel: chatUri(workspace),
-            action: {
-              type: ActionType.ChatTurnComplete,
-              turnId,
-              duration: Math.max(0, Date.parse(event.item.at) - Date.parse(owner.at)),
+              part: {
+                kind: ResponsePartKind.Markdown,
+                id: `part_${event.item.agent}_${replyId}`,
+                content: event.item.text,
+              },
             },
           },
           chatUpdated,
+        ];
+      }
+      case "chat.round": {
+        if (track) this.#active.delete(event.workspace);
+        return [
+          {
+            channel: chatUri(event.workspace),
+            action: {
+              type: ActionType.ChatTurnComplete,
+              turnId: event.turnId,
+              duration: Math.max(0, event.duration),
+            },
+          },
+          this.#chatUpdated(event.workspace),
         ];
       }
       case "run.updated": {
