@@ -40,7 +40,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 const tmp = mkdtempSync(join(tmpdir(), "obot-studio-e2e-"));
 const processes: Array<ReturnType<typeof Bun.spawn>> = [];
 let inference: ReturnType<typeof Bun.serve> | undefined;
-let studio: ReturnType<typeof Bun.serve> | undefined;
+
 let root: import("react-dom/client").Root | undefined;
 
 function stopProcesses(): void {
@@ -103,28 +103,40 @@ try {
   }, 15_000, "backend health");
 
   const studioPort = reservePort();
-  studio = Bun.serve({
-    hostname: "127.0.0.1",
-    port: studioPort,
-    async fetch(req) {
-      const pathname = decodeURIComponent(new URL(req.url).pathname);
-      const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-      const file = Bun.file(join(STUDIO_DIR, "dist", relative));
-      if (await file.exists()) return new Response(file);
-      if (!relative.includes(".")) return new Response(Bun.file(join(STUDIO_DIR, "dist", "index.html")));
-      return new Response("Not Found", { status: 404 });
+  const studioBase = `http://127.0.0.1:${studioPort}`;
+  const studioProcess = Bun.spawn(["bun", "serve.ts"], {
+    cwd: STUDIO_DIR,
+    env: {
+      ...process.env,
+      OBOT_API: api,
+      OBOT_STUDIO_PORT: String(studioPort),
+      OBOT_STUDIO_HOST: "127.0.0.1",
     },
+    stdout: "pipe",
+    stderr: "pipe",
   });
+  processes.push(studioProcess);
+  await waitFor(async () => {
+    try {
+      return (await fetch(`${studioBase}/`)).ok;
+    } catch {
+      return false;
+    }
+  }, 15_000, "studio server");
 
-  const index = await fetch(`http://127.0.0.1:${studioPort}/`);
+  const index = await fetch(`${studioBase}/`);
   const html = await index.text();
   check("studio serves index", index.ok && html.includes('id="root"'), `status=${index.status}`);
+  check("studio serves same-origin API", html.includes("__OBOT_SAME_ORIGIN__"));
   const asset = /src="([^"]+\.js)"/.exec(html)?.[1];
   check("studio serves built JS", Boolean(asset), asset ?? "missing asset");
   if (asset) {
-    const js = await fetch(`http://127.0.0.1:${studioPort}${asset}`);
+    const js = await fetch(`${studioBase}${asset}`);
     check("studio JS asset is reachable", js.ok, `status=${js.status}`);
   }
+  const proxied = await fetch(`${studioBase}/v1/health`);
+  const proxiedBody = await proxied.json().catch(() => undefined) as { status?: string } | undefined;
+  check("studio proxies the Management API", proxied.ok && proxiedBody?.status === "ok", `status=${proxied.status}`);
 
   const workspace = await json<{ id: string; coordinator: string }>(`${api}/v1/workspaces`, {
     method: "POST",
@@ -134,7 +146,7 @@ try {
   check("management API creates a workspace", Boolean(workspace.id), workspace.id);
 
   // Protocol-level AHP check: the official client, not a hand-rolled socket.
-  const transport = await WebSocketTransport.connect(`ws://127.0.0.1:${apiPort}/ahp`);
+  const transport = await WebSocketTransport.connect(`ws://127.0.0.1:${studioPort}/ahp`);
   const ahp = new AhpClient(transport);
   ahp.connect();
   const init = await ahp.initialize({
@@ -176,20 +188,17 @@ try {
 
   // Real DOM harness: render the shipped React app, not a copy.
   const BunWebSocket = globalThis.WebSocket;
-  GlobalRegistrator.register({ url: `http://127.0.0.1:${studioPort}/` });
+  GlobalRegistrator.register({ url: `${studioBase}/` });
   globalThis.WebSocket = BunWebSocket;
   window.fetch = fetch;
+  window.__OBOT_SAME_ORIGIN__ = true;
   document.body.innerHTML = '<div id="root"></div>';
 
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { App } = await import("./src/App.tsx");
   root = createRoot(document.getElementById("root")!);
-  root.render(React.createElement(App, {
-    apiBase: api,
-    ahpUrl: `ws://127.0.0.1:${apiPort}/ahp`,
-    initialWorkspaceId: workspace.id,
-  }));
+  root.render(React.createElement(App, { initialWorkspaceId: workspace.id }));
 
   await waitFor(() => document.querySelector('[data-testid="workspace-select"]'), 15_000, "workspace select");
   await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected"), 15_000, "AHP connected");
@@ -242,14 +251,13 @@ try {
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
-  check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === api);
-  check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${apiPort}/ahp`);
+  check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
+  check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {
   // Keep happy-dom registered: React's scheduler may still reference `window`
   // during teardown. The process exits explicitly below.
-  studio?.stop(true);
   inference?.stop(true);
   stopProcesses();
   rmSync(tmp, { recursive: true, force: true });

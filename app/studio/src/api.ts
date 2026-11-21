@@ -70,17 +70,27 @@ const DEFAULT_API = "http://127.0.0.1:8787";
 
 export function defaultApiBase(): string {
   const fromQuery = new URLSearchParams(window.location.search).get("api");
-  return (fromQuery || __OBOT_API__ || DEFAULT_API).replace(/\/+$/, "");
+  if (fromQuery) return fromQuery.replace(/\/+$/, "");
+  // Vite replaces this at build time; a direct Bun import has no define.
+  const configured = typeof __OBOT_API__ === "string" ? __OBOT_API__ : "";
+  if (configured) return configured.replace(/\/+$/, "");
+  // serve.ts injects this flag and proxies /v1 + /ahp on the Studio origin.
+  // That keeps an HTTPS tunnel from blocking plain-HTTP loopback calls.
+  if (window.__OBOT_SAME_ORIGIN__) return window.location.origin.replace(/\/+$/, "");
+  return DEFAULT_API;
 }
 
 export function defaultAhpUrl(apiBase: string): string {
   const fromQuery = new URLSearchParams(window.location.search).get("ahp");
   if (fromQuery) return fromQuery;
-  if (__OBOT_AHP__) return __OBOT_AHP__;
+  const configured = typeof __OBOT_AHP__ === "string" ? __OBOT_AHP__ : "";
+  if (configured) return configured;
   const url = new URL(apiBase);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = "/ahp";
   url.search = "";
+  const token = wsToken();
+  if (token) url.searchParams.set("token", token);
   return url.toString();
 }
 

@@ -37,7 +37,7 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP + happy-dom, 19 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 21 checks
 ```
 
 Spikes: [`context-engine`](spikes/context-engine) (S3, ledger + briefs + rollover) · [`outer-loop`](spikes/outer-loop) (S2, supervisor + recovery) · [`event-core`](spikes/event-core) (S0, CEL fast path) · [`paseo-hands`](spikes/paseo-hands) (S1, Paseo as runner).

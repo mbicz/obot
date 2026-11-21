@@ -341,11 +341,12 @@ Measured results on 2026-11-20:
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
 - `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
   resume, CLI client, and the ACP provider.
-- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 19 checks. It
-  builds the console, starts the real backend with a stub LiteLLM, checks the served index
-  and JS, drives the official AHP client through `dispatchAction` → `chat/responsePart` →
-  `chat/turnComplete`, and renders the shipped React app through `happy-dom` to send a chat
-  turn and create an agent, schedule and task through the Management API.
+- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 21 checks. It
+  builds the console, starts the real backend with a stub LiteLLM, checks the served index,
+  same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
+  (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), and renders the shipped
+  React app through `happy-dom` to send a chat turn and create an agent, schedule and task
+  through the Management API.
 - Contract: typecheck, check (80 requirements / 130 operations), generated-file check, and
   Redocly lint pass.
 

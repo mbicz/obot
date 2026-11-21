@@ -152,10 +152,14 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP + happy-dom, 19 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 21 checks
 ```
 
-See [`../docs/FRONTEND.md`](../docs/FRONTEND.md) for the page map, verification and gaps.
+`serve.ts` proxies `/v1` and `/ahp` to `OBOT_API` (default
+`http://127.0.0.1:8787`), so the browser only talks to the Studio origin. For a
+side browser or LAN client, bind `OBOT_HOST=0.0.0.0` and
+`OBOT_STUDIO_HOST=0.0.0.0`, then open `http://<host-ip>:5174/`. See
+[`../docs/FRONTEND.md`](../docs/FRONTEND.md) for the page map, verification and gaps.
 
 ## Verification
 
