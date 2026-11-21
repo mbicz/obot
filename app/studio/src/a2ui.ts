@@ -338,7 +338,7 @@ export interface WorkspaceSurfaceInput {
     subscriptions: number;
   }>;
   running: number;
-  attention: Array<{ id: string; question: string; kind: string; options?: string[] }>;
+  attention: Array<{ id: string; task: string; question: string; kind: string; options?: string[] }>;
 }
 
 /**
@@ -370,7 +370,7 @@ export function workspaceSurface(input: WorkspaceSurfaceInput): A2uiSurface[] {
         { id: "teamDivider", component: "Divider" },
         { id: "teamTitle", component: "Text", variant: "caption", text: "Team" },
         { id: "team", component: "List", children: { path: "/agents", componentId: "agentRow" } },
-        { id: "agentRow", component: "Card", child: "agentLayout" },
+        { id: "agentRow", component: "Button", variant: "borderless", child: "agentLayout", action: { event: { name: "openBot", context: { agent: { "@path": "id" } } } } },
         {
           id: "agentLayout",
           component: "Column",
@@ -381,7 +381,10 @@ export function workspaceSurface(input: WorkspaceSurfaceInput): A2uiSurface[] {
         { id: "attentionDivider", component: "Divider" },
         { id: "attentionTitle", component: "Text", variant: "caption", text: "Needs you" },
         { id: "attention", component: "List", children: { path: "/attention", componentId: "attentionRow" } },
-        { id: "attentionRow", component: "Text", text: { "@call": "formatString", args: { value: "${question} · ${kind}" } } },
+        { id: "attentionRow", component: "Button", variant: "borderless", child: "attentionLayout", action: { event: { name: "openTask", context: { task: { "@path": "task" } } } } },
+        { id: "attentionLayout", component: "Column", children: ["attentionQuestion", "attentionKind"] },
+        { id: "attentionQuestion", component: "Text", text: { "@call": "formatString", args: { value: "${question}" } } },
+        { id: "attentionKind", component: "Text", variant: "caption", text: { "@call": "formatString", args: { value: "${kind}" } } },
         { id: "actionsDivider", component: "Divider" },
         { id: "actions", component: "Row", children: ["talkButton", "configureButton"], justify: "start" },
         { id: "talkLabel", component: "Text", text: "Talk to the room" },
@@ -403,7 +406,7 @@ export function workspaceSurface(input: WorkspaceSurfaceInput): A2uiSurface[] {
           subscriptions: agent.subscriptions,
           primarySuffix: agent.id === input.coordinator ? " · primary" : agent.parent ? " · child" : "",
         })),
-        attention: input.attention.map((item) => ({ id: item.id, question: item.question, kind: item.kind })),
+        attention: input.attention.map((item) => ({ id: item.id, task: item.task, question: item.question, kind: item.kind })),
       },
     },
   }];

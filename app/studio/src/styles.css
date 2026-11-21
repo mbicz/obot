@@ -985,6 +985,21 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   color: var(--faint);
 }
 .primary-surface .a2ui-surface { width: 100%; }
+.primary-surface .a2ui-button-borderless {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.primary-surface .a2ui-button-borderless:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.05); }
+.primary-surface .a2ui-button-borderless .a2ui-column { align-items: flex-start; gap: 2px; }
+.primary-surface .a2ui-button-borderless .a2ui-text .md { font-size: 13px; font-weight: 600; }
+.primary-surface .a2ui-button-borderless .a2ui-text .md p { margin: 0; }
+.primary-surface .a2ui-button-borderless .a2ui-caption { margin-top: 2px; }
 .primary-surface .a2ui-column > .a2ui-text:first-child .md { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
 .primary-surface .a2ui-column > .a2ui-text:first-child .md p { margin: 0; }
 

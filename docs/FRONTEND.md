@@ -45,7 +45,7 @@ would force a full rebuild on every ambient change and a private action channel.
 
 | Page | API | What it proves |
 |---|---|---|
-| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | primary-agent A2UI surface, the sibling/child tree, recent results, needs-you, next runs |
+| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | primary-agent A2UI surface (click a bot row to configure it, an attention row to open its task), the sibling/child tree, recent results, needs-you, next runs |
 | Room | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → one or more `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
 | Bots | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/roles`, `/v1/sources` | identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, and explicit event subscriptions; create/pause/resume/archive/spawn/child |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |

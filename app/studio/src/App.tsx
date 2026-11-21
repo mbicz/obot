@@ -37,6 +37,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const [workspaceId, setWorkspaceId] = useState<string>(initialWorkspaceId ?? "");
   const [page, setPage] = useState<Page>("home");
   const [taskFocus, setTaskFocus] = useState<Task["id"]>();
+  const [agentFocus, setAgentFocus] = useState<string>();
   const [epoch, setEpoch] = useState(0);
   const [bootError, setBootError] = useState<string>();
   const [health, setHealth] = useState<Health>();
@@ -83,6 +84,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
 
   const refresh = () => setEpoch((value) => value + 1);
   const openTask = (task: string) => { setTaskFocus(task as Task["id"]); setPage("tasks"); };
+  const openBot = (agent: string) => { setAgentFocus(agent); setPage("agents"); };
   const answerAttention = async (attention: Attention["id"], option: string) => {
     await api.answerAttention(attention, { text: option, option });
     refresh();
@@ -166,13 +168,13 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
             </div>
           )}
           {workspace && page === "home" && (
-            <HomePage api={api} workspace={workspace} epoch={epoch} onOpenRoom={() => setPage("room")} onOpenBots={() => setPage("agents")} onOpenTask={openTask} onAnswerAttention={answerAttention} />
+            <HomePage api={api} workspace={workspace} epoch={epoch} onOpenRoom={() => setPage("room")} onOpenBots={() => setPage("agents")} onOpenBot={openBot} onOpenTask={openTask} onAnswerAttention={answerAttention} />
           )}
           {workspace && page === "room" && (
             <ChatPage api={api} workspace={workspace} ahp={ahp} ahpStatus={ahpStatus} ahpDetail={ahpDetail} root={root} chat={chat} />
           )}
           {workspace && page === "agents" && (
-            <AgentsPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} onOpenRoom={() => setPage("room")} />
+            <AgentsPage api={api} workspace={workspace} epoch={epoch} focusAgent={agentFocus} onChanged={refresh} onOpenRoom={() => setPage("room")} />
           )}
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}

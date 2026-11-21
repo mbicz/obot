@@ -8,6 +8,7 @@ interface AgentsPageProps {
   api: ApiClient;
   workspace: Workspace;
   epoch: number;
+  focusAgent?: string;
   onChanged: () => void;
   onOpenRoom: () => void;
 }
@@ -29,7 +30,7 @@ const blankPlugin = (): Agent["plugins"][number] => ({
   enabled: true,
 });
 
-export function AgentsPage({ api, workspace, epoch, onChanged, onOpenRoom }: AgentsPageProps) {
+export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onOpenRoom }: AgentsPageProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
@@ -55,6 +56,10 @@ export function AgentsPage({ api, workspace, epoch, onChanged, onOpenRoom }: Age
     setSelected((current) => agentPage.data.some((agent) => agent.id === current) ? current : agentPage.data[0]?.id);
   };
   const polling = usePolling(load, 4000, [workspace.id, epoch]);
+
+  useEffect(() => {
+    if (focusAgent) setSelected(focusAgent);
+  }, [focusAgent]);
 
   const current = agents.find((agent) => agent.id === selected);
   useEffect(() => {

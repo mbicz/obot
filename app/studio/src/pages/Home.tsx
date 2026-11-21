@@ -11,11 +11,12 @@ interface HomePageProps {
   epoch: number;
   onOpenRoom: () => void;
   onOpenBots: () => void;
+  onOpenBot: (agent: string) => void;
   onOpenTask: (task: string) => void;
   onAnswerAttention: (attention: Attention["id"], option: string) => Promise<void>;
 }
 
-export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpenTask, onAnswerAttention }: HomePageProps) {
+export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpenBot, onOpenTask, onAnswerAttention }: HomePageProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [attention, setAttention] = useState<Attention[]>([]);
@@ -59,11 +60,19 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
       subscriptions: agent.subscriptions.filter((sub) => sub.enabled).length,
     })),
     running,
-    attention: attention.map((item) => ({ id: item.id, question: item.question, kind: item.kind, options: item.options })),
+    attention: attention.map((item) => ({ id: item.id, task: item.task, question: item.question, kind: item.kind, options: item.options })),
   })[0]!;
   const surfaceAction = (action: A2uiAction) => {
+    const context = action.context ?? {};
     if (action.name === "openRoom") onOpenRoom();
-    if (action.name === "openBots") onOpenBots();
+    else if (action.name === "openBots") onOpenBots();
+    else if (action.name === "openBot") {
+      const agent = String(context.agent ?? "");
+      if (agent) onOpenBot(agent);
+    } else if (action.name === "openTask") {
+      const task = String(context.task ?? "");
+      if (task) onOpenTask(task);
+    }
   };
   const next = [...triggers]
     .filter((trigger) => trigger.enabled && trigger.nextFireAt)
