@@ -1,4 +1,5 @@
 import { loadConfig } from "./config.ts";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { COORDINATOR_ID, Ledger, newId } from "./ledger.ts";
 import { makeProvider } from "./providers.ts";
 import { ChatService, IdempotencyMismatch } from "./chat-service.ts";
@@ -40,7 +41,7 @@ for (const workspace of ledger.listWorkspaces().data) {
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "access-control-allow-headers": "authorization, content-type, idempotency-key, last-event-id",
+  "access-control-allow-headers": "authorization, content-type, idempotency-key, last-event-id, ce-specversion, ce-type, ce-source, ce-id, ce-subject, ce-time, webhook-id, webhook-timestamp, webhook-signature",
 };
 
 const subscribers = new Set<(events: ServerEvent[]) => void>();
@@ -103,6 +104,177 @@ async function readBody(req: Request): Promise<Record<string, unknown> | undefin
 
 function limit(url: URL, fallback = 50): number {
   return Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? fallback) || fallback));
+}
+
+// ───────── event protocol helpers ─────────
+
+interface CloudEventShape {
+  id: string;
+  source: string;
+  type: string;
+  subject?: string;
+  time?: number;
+  data: Record<string, unknown>;
+}
+
+/** Structured (`specversion` in JSON) or binary (`ce-*` headers) CloudEvents 1.0. */
+function readCloudEvent(headers: Headers, body: Record<string, unknown> | undefined): CloudEventShape | undefined {
+  if (body && typeof body.specversion === "string") {
+    const data = body.data && typeof body.data === "object" && !Array.isArray(body.data)
+      ? body.data as Record<string, unknown>
+      : {};
+    return {
+      id: typeof body.id === "string" ? body.id : "",
+      source: typeof body.source === "string" ? body.source : "",
+      type: typeof body.type === "string" ? body.type : "message",
+      subject: typeof body.subject === "string" ? body.subject : undefined,
+      time: typeof body.time === "string" ? Date.parse(body.time) : undefined,
+      data,
+    };
+  }
+  if (headers.get("ce-specversion")) {
+    const time = headers.get("ce-time");
+    return {
+      id: headers.get("ce-id") ?? "",
+      source: headers.get("ce-source") ?? "",
+      type: headers.get("ce-type") ?? "message",
+      subject: headers.get("ce-subject") ?? undefined,
+      time: time ? Date.parse(time) : undefined,
+      data: body ?? {},
+    };
+  }
+  return undefined;
+}
+
+function envelopeFromCloudEvent(event: CloudEventShape, workspace: WorkspaceId, fallbackText?: string): Envelope {
+  const data = event.data;
+  const actor = data.actor && typeof data.actor === "object" && !Array.isArray(data.actor)
+    ? data.actor as Envelope["actor"]
+    : { id: event.source || "unknown", isBot: true, isSelf: false };
+  const text = typeof data.text === "string" ? data.text : fallbackText ?? JSON.stringify(data);
+  return {
+    id: event.id || newId("evt"),
+    source: event.source as Envelope["source"],
+    kind: event.type,
+    where: event.subject ?? event.source,
+    actor,
+    addressed: Array.isArray(data.addressed) ? data.addressed as Envelope["addressed"] : [],
+    text,
+    ts: event.time && Number.isFinite(event.time) ? event.time : Date.now(),
+    threads: Array.isArray(data.threads) ? data.threads as Envelope["threads"] : [],
+    url: typeof data.url === "string" ? data.url : undefined,
+  };
+}
+
+/** Standard Webhooks: HMAC-SHA256 over `id.timestamp.body`, base64, `v1,` prefixed. */
+function verifyStandardWebhook(credential: string, headers: Headers, raw: string): { ok: boolean; reason?: string } {
+  const id = headers.get("webhook-id");
+  const timestamp = headers.get("webhook-timestamp");
+  const signature = headers.get("webhook-signature");
+  if (!id || !timestamp || !signature) return { ok: false, reason: "missing webhook signature headers" };
+  const seconds = Number(timestamp);
+  if (!Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) {
+    return { ok: false, reason: "stale webhook timestamp" };
+  }
+  const key = Buffer.from(credential.replace(/^whsec_/, ""), "base64");
+  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${raw}`).digest();
+  for (const entry of signature.split(" ")) {
+    const [version, value] = entry.split(",");
+    if (version !== "v1" || !value) continue;
+    const candidate = Buffer.from(value, "base64");
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return { ok: true };
+  }
+  return { ok: false, reason: "webhook signature mismatch" };
+}
+
+// ───────── MCP event tools ─────────
+
+const MCP_TOOLS = [
+  {
+    name: "emit_event",
+    description: "Push one event into a workspace. It enters the same intake path as POST /v1/events: source allowlist, then agent subscriptions, then triggers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: { type: "string", description: "Workspace id. Optional when the source belongs to one workspace." },
+        source: { type: "string", description: "Source id. Must exist for an allowlist to apply." },
+        type: { type: "string", description: "CloudEvents type, for example `push` or `com.github.issue.opened`." },
+        subject: { type: "string", description: "CloudEvents subject: the thing the event is about." },
+        text: { type: "string", description: "Human-readable event text." },
+        data: { type: "object", description: "CloudEvents data payload." },
+        id: { type: "string", description: "Idempotency id. A duplicate id is dropped." },
+        actor: { type: "object", description: "{ id, isBot, isSelf }" },
+        addressed: { type: "array", items: { type: "string" }, description: "Agent ids addressed by the event." },
+        threads: { type: "array", items: { type: "string" } },
+      },
+      required: ["source", "type"],
+    },
+  },
+  {
+    name: "list_sources",
+    description: "List event sources, optionally for one workspace. Each source carries its allowlist and bound bots.",
+    inputSchema: {
+      type: "object",
+      properties: { workspace: { type: "string" } },
+    },
+  },
+  {
+    name: "get_agent",
+    description: "Read one agent and its manifest: parent, skills, plugins and event subscriptions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: { type: "string", description: "Agent id." },
+        workspace: { type: "string", description: "Workspace id when resolving by handle." },
+        handle: { type: "string", description: "Room handle, without @." },
+      },
+    },
+  },
+] as const;
+
+type McpToolResult = { value?: unknown; error?: string };
+
+async function callMcpTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
+  switch (name) {
+    case "list_sources":
+      return { value: ledger.listSources(typeof args.workspace === "string" ? args.workspace as WorkspaceId : undefined) };
+    case "get_agent": {
+      const agent = typeof args.agent === "string"
+        ? ledger.getAgent(args.agent as Agent["id"])
+        : typeof args.handle === "string" && typeof args.workspace === "string"
+          ? ledger.agentByHandle(args.workspace as WorkspaceId, args.handle)
+          : undefined;
+      if (!agent) return { error: "Agent not found" };
+      return { value: { agent, manifest: ledger.manifest(agent.id) } };
+    }
+    case "emit_event": {
+      const sourceId = typeof args.source === "string" ? args.source : "";
+      if (!sourceId) return { error: "source is required" };
+      const source = ledger.getSource(sourceId);
+      const workspaceId = typeof args.workspace === "string" ? args.workspace : source?.workspace;
+      const workspace = workspaceId ? ledger.getWorkspace(workspaceId as WorkspaceId) : undefined;
+      if (!workspace) return { error: "Workspace not found" };
+      const data: Record<string, unknown> = args.data && typeof args.data === "object" && !Array.isArray(args.data)
+        ? { ...(args.data as Record<string, unknown>) }
+        : {};
+      if (typeof args.text === "string") data.text ??= args.text;
+      if (args.actor && typeof args.actor === "object" && !Array.isArray(args.actor)) data.actor = args.actor;
+      if (Array.isArray(args.addressed)) data.addressed = args.addressed;
+      if (Array.isArray(args.threads)) data.threads = args.threads;
+      const event: CloudEventShape = {
+        id: typeof args.id === "string" ? args.id : newId("evt"),
+        source: sourceId,
+        type: typeof args.type === "string" ? args.type : "message",
+        subject: typeof args.subject === "string" ? args.subject : undefined,
+        data,
+      };
+      const disposition = await ambient.intake(envelopeFromCloudEvent(event, workspace.id, typeof args.text === "string" ? args.text : undefined), workspace.id);
+      flush();
+      return { value: disposition };
+    }
+    default:
+      return { error: `Unknown tool ${name}` };
+  }
 }
 
 function health(): Health {
@@ -292,7 +464,8 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     const ws = decodeURIComponent(chatMatch[1]!) as WorkspaceId;
     if (method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0) || 0;
-      const page: Page<ChatMessage> = ledger.chat(ws, after, limit(url));
+      const tail = url.searchParams.get("tail") === "1";
+      const page: Page<ChatMessage> = tail ? ledger.chatTail(ws, limit(url)) : ledger.chat(ws, after, limit(url));
       return json(page);
     }
     if (method === "POST") return chat(ws, req);
@@ -694,10 +867,90 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
+  // ───────── MCP event tools ─────────
+
+  if (path === "/mcp" && method === "POST") {
+    const body = await readBody(req);
+    if (!body) return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    const id = body.id ?? null;
+    const methodName = typeof body.method === "string" ? body.method : "";
+    const params = body.params && typeof body.params === "object" && !Array.isArray(body.params)
+      ? body.params as Record<string, unknown>
+      : {};
+    if (methodName === "initialize") {
+      return json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "obot", version: "0.2.0" },
+        },
+      });
+    }
+    if (methodName === "notifications/initialized" || methodName === "notifications/cancelled") {
+      return new Response(null, { status: 202, headers: CORS });
+    }
+    if (methodName === "tools/list") return json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } });
+    if (methodName === "tools/call") {
+      const name = typeof params.name === "string" ? params.name : "";
+      const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+        ? params.arguments as Record<string, unknown>
+        : {};
+      const result = await callMcpTool(name, args);
+      if (result.error) {
+        return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: result.error }], isError: true } });
+      }
+      return json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(result.value) }],
+          structuredContent: result.value,
+          isError: false,
+        },
+      });
+    }
+    return json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown method ${methodName}` } });
+  }
+
   // ───────── generic intake & dispositions ─────────
 
   if (path === "/v1/events" && method === "POST") {
-    const body = await readBody(req);
+    const raw = await req.text();
+    let body: Record<string, unknown> | undefined;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      body = undefined;
+    }
+
+    // CloudEvents 1.0: structured JSON or binary `ce-*` headers.
+    const cloud = readCloudEvent(req.headers, body);
+    if (cloud) {
+      if (!cloud.id || !cloud.source) return apiError("bad_request", "CloudEvent id and source are required", 400);
+      const source = ledger.getSource(cloud.source);
+      const workspaceId = url.searchParams.get("workspace")
+        ?? (typeof body?.workspace === "string" ? body.workspace : undefined)
+        ?? (typeof cloud.data.workspace === "string" ? cloud.data.workspace : undefined)
+        ?? source?.workspace;
+      const workspace = workspaceId ? ledger.getWorkspace(workspaceId as WorkspaceId) : undefined;
+      if (!workspace) return apiError("not_found", "Workspace not found", 404);
+
+      // A source that opts into signatures, or any request that presents one, is
+      // verified with Standard Webhooks before intake sees the payload.
+      const requiresSignature = Boolean(source?.config?.requireSignature) || req.headers.has("webhook-signature");
+      if (requiresSignature) {
+        if (!source) return apiError("unauthorized", "Unknown source for signature verification", 401);
+        const check = verifyStandardWebhook(source.credential, req.headers, raw);
+        if (!check.ok) return apiError("unauthorized", check.reason ?? "Invalid webhook signature", 401);
+      }
+      const disposition = await ambient.intake(envelopeFromCloudEvent(cloud, workspace.id), workspace.id);
+      flush();
+      return json(disposition, 202);
+    }
+
     if (!body || typeof body.id !== "string" || typeof body.source !== "string" || typeof body.workspace !== "string") {
       return apiError("bad_request", "id, source and workspace are required", 400);
     }

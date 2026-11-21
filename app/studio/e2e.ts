@@ -72,7 +72,20 @@ try {
       if (new URL(req.url).pathname !== "/v1/chat/completions") {
         return new Response("not found", { status: 404 });
       }
-      return Response.json({ choices: [{ message: { content: "PONG-STUDIO" } }] });
+      const surface = JSON.stringify([{
+        version: "1.0",
+        createSurface: {
+          surfaceId: "reply_card",
+          components: [
+            { id: "root", component: "Card", child: "reply_column" },
+            { id: "reply_column", component: "Column", children: ["reply_text"] },
+            { id: "reply_text", component: "Text", text: "Surface from the agent." },
+          ],
+        },
+      }]);
+      return Response.json({
+        choices: [{ message: { content: `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\`` } }],
+      });
     },
   });
 
@@ -177,7 +190,7 @@ try {
   const started = events.find((event) => event.action.type === "chat/turnStarted");
   const part = events.find((event) => event.action.type === "chat/responsePart");
   check("AHP echoes the owner turn", started?.action.turnId === turnId, started?.action.turnId ?? "missing");
-  check("AHP streams the reply part", part?.action.part?.content === "PONG-STUDIO", part?.action.part?.content ?? "missing");
+  check("AHP streams the reply part", part?.action.part?.content?.includes("PONG-STUDIO") === true, part?.action.part?.content?.slice(0, 80) ?? "missing");
 
   // A room turn can collect several speakers. The mentioned bot answers, and the
   // coordinator auto-joins the agent-to-agent thread without being named.
@@ -225,6 +238,10 @@ try {
   await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected"), 15_000, "AHP connected");
   check("studio lands on the ambient home", Boolean(document.querySelector('[data-testid="page-home"]')));
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected") ?? false);
+  await waitFor(() => document.querySelector('[data-testid="workspace-surface"] .a2ui-surface'), 10_000, "workspace surface");
+  check("home renders the A2UI workspace surface",
+    document.querySelector('[data-testid="workspace-surface"]')?.textContent?.includes("Team") ?? false,
+    document.querySelector('[data-testid="workspace-surface"]')?.textContent?.slice(0, 120));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
@@ -239,6 +256,11 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.body.textContent?.includes("PONG-STUDIO"), 15_000, "UI reply");
     check("studio renders the AHP chat reply", document.body.textContent?.includes("PONG-STUDIO") ?? false);
+    await waitFor(() => document.querySelector('[data-testid="chat-transcript"] .a2ui-surface'), 10_000, "reply surface");
+    check("studio renders an A2UI surface from the agent",
+      document.querySelector('[data-testid="chat-transcript"]')?.textContent?.includes("Surface from the agent.") ?? false);
+    check("studio strips the A2UI fence from the prose",
+      !(document.querySelector('[data-testid="chat-transcript"]')?.textContent ?? "").includes('"createSurface"'));
   }
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();

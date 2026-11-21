@@ -22,17 +22,30 @@ surface among several, and it is a room shared by every agent.
 
 ## Material
 
-The visual language is the **Haptic surface**: one porcelain material, raised and
-inset wells, a mint signal, mono micro-labels and a serif italic for the one word
-that matters. The shell keeps the three-surface idea — a raised sidebar, a raised
-device panel, inset readouts — instead of flat cards and borders. The reference is
-[`003-haptic-surface.html`](https://miaai-lab.github.io/DeepSeek-v4.1-Flash-100-HTML-Files/003-haptic-surface.html).
-Home carries the primary-agent dial; Room uses raised agent bubbles and an inset
-owner bubble; Bots uses inset wells for manifests and subscriptions.
+The visual language follows the **Grok / OpenBot** reference: a near-black canvas
+(`#0a0a0c`), one compact sidebar, hairline borders instead of shadows, white
+primary actions, a mint signal for live state, and mono micro-labels. The shell
+keeps the ambient-first information architecture; it drops the neumorphic Haptic
+material.
+
+Agent-rendered UI uses **A2UI 1.0**. A surface is a stream of `createSurface`,
+`updateComponents`, `updateDataModel` and `deleteSurface` messages; components
+are an adjacency list rooted at `root`; values bind with `{"@path": "/..."}` or
+`{"@call": "..."}`. The Studio renders the Basic Catalog (`Text`, `Card`, `Row`,
+`Column`, `List`, `Divider`, `Button`, `TextField`, `CheckBox`, `ChoicePicker`,
+`Image`, `Icon`, `Tabs`, `Modal`, `Slider`, `DateTimeInput`) in
+`app/studio/src/A2ui.tsx`. An agent emits a fenced ```a2ui block; the fence is
+stripped from the prose and the surface renders below it. A `Button` action
+returns to the room as an addressed turn. Home's primary-agent surface is built
+from ledger state with the same catalog (`workspaceSurface` in `a2ui.ts`).
+
+A2UI was chosen over Open-JSON-UI: A2UI has streaming updates, a data model and
+actions; Open-JSON-UI is a static tree with no update or action semantics, so it
+would force a full rebuild on every ambient change and a private action channel.
 
 | Page | API | What it proves |
 |---|---|---|
-| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | primary-agent dial, the sibling/child tree, recent results, needs-you, next runs |
+| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | primary-agent A2UI surface, the sibling/child tree, recent results, needs-you, next runs |
 | Room | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → one or more `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
 | Bots | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/roles`, `/v1/sources` | identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, and explicit event subscriptions; create/pause/resume/archive/spawn/child |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |
@@ -63,6 +76,13 @@ no mention the coordinator answers. A reply that mentions a teammate gives that
 agent the next turn, and an agent with `chat.autoJoin` picks up an
 agent-to-agent thread without being named. A round is bounded (six turns), and
 `chat.round` closes the AHP turn after every reply is committed.
+
+The composer prefers AHP. On a plain-HTTP LAN origin `crypto.subtle` and
+`crypto.randomUUID` are unavailable, so the client sends over the Management API
+instead; both transports call the same `ChatService.submit` round. If an AHP
+dispatch is not acknowledged, the retry posts the host's derived input id so it
+coalesces with the claim rather than creating a second owner turn. A stuck active
+turn does not disable the composer: the next send queues over HTTP.
 
 A turn can carry several markdown parts, each named by its speaker
 (`part_<agentId>_<entryId>`), so the console renders a multi-agent exchange from
@@ -111,7 +131,7 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 29
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 32
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -121,8 +141,9 @@ predicates:
 - a `@coder` room turn produces two parts (the mentioned bot and the auto-joining
   coordinator), each with a speaker-bearing part id, and exactly one completion;
 - the same durable turns are in the AHP chat snapshot;
-- the shipped React app lands on Home, shows AHP connected, opens the Room, sends
-  a chat turn through the composer, and renders the reply;
+- the shipped React app lands on Home, shows AHP connected, renders the A2UI
+  workspace surface, opens the Room, sends a chat turn through the composer, and
+  renders both the prose and the A2UI reply surface without the raw fence;
 - the UI creates a bot, saves an explicit event subscription, saves injected
   skills in the manifest, creates a child under its parent, and creates a
   schedule trigger and a durable task through the Management API;
@@ -136,5 +157,9 @@ installed in this environment.
 - No OAuth/OIDC; the existing optional bearer seam is reused.
 - `ahp-session` maps to a workspace; task transcripts still use `/v1`.
 - AHP automation channels (`ahp-automations://`) are not exposed yet.
-- No A2A delegation or AG-UI projection.
+- No A2A delegation or AG-UI projection; A2UI rides in markdown parts.
+- The Work/Config tab consolidation is still open; Home and Bots carry the
+  current split.
+- The extended eval (`configure-from-room`, `child-agent`) is wired but the
+  model matrix has not been re-run.
 - No OpenBot code was copied; only its layout and product ideas are borrowed.

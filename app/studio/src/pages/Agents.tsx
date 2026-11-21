@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Agent, AgentSubscription, Role, Source, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
+import { randomId } from "../ids.ts";
 import { ErrorLine, StateBadge, shortId, usePolling } from "../ui.tsx";
 
 interface AgentsPageProps {
@@ -12,7 +13,7 @@ interface AgentsPageProps {
 }
 
 const blankSubscription = (): AgentSubscription => ({
-  id: `sub_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}` as AgentSubscription["id"],
+  id: randomId("sub", 8) as AgentSubscription["id"],
   when: "",
   mode: "start",
   handler: "self",
@@ -21,7 +22,7 @@ const blankSubscription = (): AgentSubscription => ({
 });
 
 const blankPlugin = (): Agent["plugins"][number] => ({
-  id: `plg_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}` as Agent["plugins"][number]["id"],
+  id: randomId("plg", 8) as Agent["plugins"][number]["id"],
   name: "mcp",
   kind: "mcp",
   command: [],

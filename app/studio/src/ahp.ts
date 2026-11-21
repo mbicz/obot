@@ -16,6 +16,7 @@ import {
 import { AhpClient } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
 import type { AgentId, WorkspaceId } from "../../../contract/index.ts";
+import { randomId } from "./ids.ts";
 
 export type AhpStatus = "idle" | "connecting" | "connected" | "closed" | "error";
 
@@ -289,6 +290,18 @@ export function turnError(turn: Turn | ActiveTurn): string | undefined {
     if (part.kind === ResponsePartKind.Error) return part.error.message;
   }
   return undefined;
+}
+
+/**
+ * The host maps an AHP turn id to `in_ahp_<sha256(turnId).slice(0,20)>`. The same
+ * id can be posted to the Management API, so an unacknowledged dispatch retried
+ * over HTTP coalesces with the AHP claim instead of creating a second turn.
+ */
+export async function ahpInputId(turnId: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) return randomId("in_ahp");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(turnId));
+  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `in_ahp_${hex.slice(0, 20)}`;
 }
 
 export function coordinatorName(root: RootState | undefined, coordinator: AgentId | undefined): string {

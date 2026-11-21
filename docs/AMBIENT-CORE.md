@@ -177,7 +177,14 @@ inputs; recent dispositions are in the brief. Recovery notes are separate from t
   supported subset covers paths, literals, comparison, `&&`/`||`/`!`, `in`, arrays, and
   `contains`/`startsWith`/`endsWith`/`matches`/`size`/`lowerAscii`/`upperAscii`.
 - **Intake.** `POST /v1/events` dedupes by envelope id, drops self and not-allowed actors,
-  applies source allowlists, and records one `EventDisposition` per envelope.
+  applies source allowlists, and records one `EventDisposition` per envelope. It accepts
+  a plain envelope, a structured CloudEvent (`specversion`, `type`, `source`, `id`,
+  `subject`, `data`) or a binary CloudEvent (`ce-*` headers). `POST /mcp` exposes the
+  same intake as `emit_event` (`initialize`, `tools/list`, `tools/call`), with
+  `list_sources` and `get_agent` alongside it. A source with
+  `config.requireSignature`, or any request carrying `webhook-signature`, is verified
+  with Standard Webhooks (HMAC-SHA256 over `id.timestamp.body`, five-minute window)
+  before intake sees the payload.
 - **Routing.** Explicit triggers and addressed agents start work deterministically. Only
   candidate triggers fall back to the local chat model, which returns a typed
   `spawn`/`deliver`/`ask`/`ignore` choice. The fallback is `ignore`.
@@ -352,7 +359,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 34 tests pass, 210 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 40 tests pass, 234 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -362,23 +369,27 @@ Measured results on 2026-11-20:
   replay, unsupported-version error, `dispatchAction` turn stream, active turn snapshot,
   idempotent re-dispatch, rejection envelope, and `chat/error` on failure), plus agent
   subscriptions (durable config, intake precedence, `${text}`/`${where}` expansion),
-  the room (`@mention` routing, coordinator auto-join, typed spawn control block), and
-  the manifest (hierarchy/cycle rejection, skills/plugins round-trip, orchestrator
-  handler creating a coordinator task).
+  the room (`@mention` routing, coordinator auto-join, typed spawn and configure control
+  blocks), the manifest (hierarchy/cycle rejection, skills/plugins round-trip, orchestrator
+  handler creating a coordinator task), and the A2UI renderer (fence parsing, surface
+  updates, bindings, workspace surface).
 - `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
   a task through the task form, answers its Needs-you question, and requires the task to reach
   `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
   Attention, transcript, and a typed feed item.
 - `verification/chat-idempotency/verify.sh`: VERIFIED, exit 0. TLC safety/retry/concurrent
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
-- `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
-  resume, CLI client, and the ACP provider.
-- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 29 checks. It
+- `app` full gate with real inference: VERIFIED, 45 checks, including SSE live delivery
+  and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
+  an unsigned source event rejected, a bad signature rejected, and signed structured and
+  binary CloudEvents accepted.
+- `app/studio` gate: VERIFIED, 32 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
   turn produces two speaker-named parts and one completion, and renders the shipped React
-  app through `happy-dom` to land on Home, send a room turn, create a bot, save an explicit
+  app through `happy-dom` to land on Home, render the A2UI workspace surface, send a room
+  turn, render the A2UI reply surface without the raw fence, create a bot, save an explicit
   event subscription, save injected skills in the manifest, create a child, and create a
   schedule and task through the Management API.
 - Contract: typecheck, check (80 requirements / 134 operations), generated-file check, and

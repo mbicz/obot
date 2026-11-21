@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Agent, Attention, FeedItem, Task, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient, TriggerWithNext } from "../api.ts";
+import { workspaceSurface, type A2uiAction } from "../a2ui.ts";
+import { A2uiSurfaceView } from "../A2ui.tsx";
 import { ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
 
 interface HomePageProps {
@@ -41,9 +43,28 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
   const running = tasks.filter((task) => task.state === "running" || task.state === "queued").length;
   const primary = agents.find((agent) => agent.id === workspace.coordinator);
   const primaryName = primary?.name ?? "Coordinator";
-  const primaryInitial = primaryName.slice(0, 1).toUpperCase();
   const siblings = agents.filter((agent) => agent.id !== primary?.id && !agent.parent);
   const orphans = agents.filter((agent) => agent.parent && !agents.some((parent) => parent.id === agent.parent));
+  const surface = workspaceSurface({
+    workspace,
+    coordinator: workspace.coordinator,
+    agents: agents.filter((agent) => agent.state !== "archived").map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      handle: agent.chat.handles[0] ?? agent.id,
+      state: agent.state,
+      parent: agent.parent,
+      skills: agent.skills,
+      plugins: agent.plugins.map((plugin) => plugin.name),
+      subscriptions: agent.subscriptions.filter((sub) => sub.enabled).length,
+    })),
+    running,
+    attention: attention.map((item) => ({ id: item.id, question: item.question, kind: item.kind, options: item.options })),
+  })[0]!;
+  const surfaceAction = (action: A2uiAction) => {
+    if (action.name === "openRoom") onOpenRoom();
+    if (action.name === "openBots") onOpenBots();
+  };
   const next = [...triggers]
     .filter((trigger) => trigger.enabled && trigger.nextFireAt)
     .sort((a, b) => Date.parse(a.nextFireAt!) - Date.parse(b.nextFireAt!))
@@ -76,24 +97,12 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
           </div>
         </div>
 
-        <div className="primary-device">
-          <div className="primary-device-head">
-            <span className="mono">Primary agent</span>
-            <span className="led"><i aria-hidden="true" />ready</span>
+        <div className="primary-surface" data-testid="workspace-surface">
+          <div className="primary-surface-head">
+            <span className="mono">A2UI · workspace surface</span>
+            <span className="led"><i aria-hidden="true" />live</span>
           </div>
-          <div className="primary-dial">
-            <div className="primary-dial-face">
-              <span className="initial">{primaryInitial}</span>
-              <span className="name">{primaryName}</span>
-              <span className="label">coordinator</span>
-            </div>
-          </div>
-          <div className="primary-readout">
-            <div><span>Bots</span><b>{agents.length}</b></div>
-            <div><span>Needs you</span><b>{attention.length}</b></div>
-            <div><span>In flight</span><b>{running}</b></div>
-          </div>
-          <button type="button" className="btn btn-primary" onClick={onOpenRoom}>Talk to {primaryName}</button>
+          <A2uiSurfaceView surface={surface} onAction={surfaceAction} />
         </div>
       </section>
 
@@ -109,7 +118,18 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
             <div className="team-tree" data-testid="home-bots">
               {agents.length === 0 ? <div className="empty-line">No bots yet. Create one from Bots.</div> : (
                 <>
-                  {primary && <TreeRow agent={primary} primary onTalk={onOpenRoom} onConfigure={onOpenBots} />}
+                  {primary && (
+                    <div className="tree-branch">
+                      <TreeRow agent={primary} primary onTalk={onOpenRoom} onConfigure={onOpenBots} />
+                      {agents.some((child) => child.parent === primary.id) && (
+                        <div className="tree-children">
+                          {agents.filter((child) => child.parent === primary.id).map((child) => (
+                            <TreeRow key={child.id} agent={child} child onTalk={onOpenRoom} onConfigure={onOpenBots} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {siblings.map((agent) => {
                     const children = agents.filter((child) => child.parent === agent.id);
                     return (

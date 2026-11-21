@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ResponsePartKind, type ActiveTurn, type ChatState, type RootState, type Turn } from "@microsoft/agent-host-protocol";
 import type { Agent, ChatMessage, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
-import { turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
+import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
+import { surfacesFrom, type A2uiAction } from "../a2ui.ts";
+import { A2uiSurfaces } from "../A2ui.tsx";
+import { hasSubtleCrypto, randomId } from "../ids.ts";
 import { ErrorLine, Markdown, agentHandle, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
 
 interface PendingTurn { id: string; text: string; startedAt: string }
@@ -21,10 +24,14 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
   const [pending, setPending] = useState<PendingTurn>();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [preferRest, setPreferRest] = useState(false);
+  const [restNote, setRestNote] = useState("");
   const transcriptRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const ackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = chat?.activeTurn;
+  const activeStuck = active ? Date.now() - Date.parse(active.startedAt) > 90_000 : false;
   const coordinator = useMemo(
     () => agents.find((agent) => agent.id === workspace.coordinator)?.name
       ?? root?.agents.find((entry) => entry.provider === workspace.coordinator)?.displayName
@@ -75,32 +82,76 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
     });
   };
 
-  const send = () => {
-    const text = draft.trim();
-    if (!text || pending || active) return;
-    if (!ahp || ahpStatus !== "connected") {
-      setError("AHP dispatchAction is unavailable. Reconnect the session channel before sending; Studio does not fall back to a REST chat POST or fabricate a reply stream.");
-      return;
-    }
-    const turn: PendingTurn = { id: `turn_studio_${crypto.randomUUID().replace(/-/g, "")}`, text, startedAt: new Date().toISOString() };
+  /**
+   * The Management API runs the same ChatService round. It is the transport when
+   * AHP is unavailable, and the retry when a dispatch is not acknowledged. Passing
+   * the host's derived AHP input id makes the retry coalesce with the claim instead
+   * of creating a second owner turn.
+   */
+  const sendRest = async (text: string, id?: string) => {
+    setSending(true);
     setError(undefined);
+    setRestNote("");
     try {
-      ahp.startTurn(turn.id, text);
+      const inputId = id ?? randomId("in_studio");
+      await api.sendChat(workspace.id, inputId, text, "web");
       setDraft("");
-      setPending(turn);
-      ackTimer.current = setTimeout(() => {
-        setPending(undefined);
-        setError("The host did not acknowledge chat/turnStarted. This server may not support AHP dispatchAction; no REST fallback or synthetic stream was used.");
-      }, 12_000);
+      setPreferRest(true);
+      setRestNote("Sent over the Management API.");
+      await load();
     } catch (cause) {
-      setPending(undefined);
       setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSending(false);
     }
   };
 
+  const sendText = (input: string) => {
+    const text = input.trim();
+    if (!text || sending) return;
+    const useAhp = Boolean(ahp && ahpStatus === "connected" && !preferRest && !pending && (!active || activeStuck) && hasSubtleCrypto());
+    if (!useAhp) {
+      void sendRest(text);
+      return;
+    }
+    const turn: PendingTurn = { id: randomId("turn_studio"), text, startedAt: new Date().toISOString() };
+    setError(undefined);
+    setRestNote("");
+    try {
+      ahp!.startTurn(turn.id, text);
+      setDraft("");
+      setPending(turn);
+      ackTimer.current = setTimeout(() => {
+        void (async () => {
+          const inputId = await ahpInputId(turn.id);
+          setPending(undefined);
+          setRestNote("AHP did not acknowledge; retrying over the Management API.");
+          await sendRest(turn.text, inputId);
+        })();
+      }, 8000);
+    } catch {
+      setPending(undefined);
+      void sendRest(text);
+    }
+  };
+
+  const send = () => sendText(draft);
+
+  /**
+   * An A2UI `Button` event returns to the room as an addressed turn. The host
+   * stays the only writer; a surface action is a normal chat command, not a
+   * side channel into the ledger.
+   */
+  const surfaceAction = (action: A2uiAction) => {
+    const target = agents.find((agent) => agent.id === workspace.coordinator)?.chat.handles[0] ?? "coordinator";
+    const context = action.context && Object.keys(action.context).length > 0 ? ` ${JSON.stringify(action.context)}` : "";
+    sendText(`@${target} ${action.name}${context}`);
+  };
+
   const submit = (event: FormEvent) => { event.preventDefault(); send(); };
-  const showRest = !chat;
-  const empty = chat ? chat.turns.length === 0 && !active && !pending : history.length === 0 && !pending;
+  const showRest = preferRest || !chat;
+  const busy = !preferRest && ahpStatus === "connected" && Boolean(pending) && !activeStuck;
+  const empty = showRest ? history.length === 0 && !sending : chat!.turns.length === 0 && !active && !pending;
 
   return (
     <div className="chat-page">
@@ -112,6 +163,7 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
         </div>
         <div>
           <span className={`pill pill-${ahpStatus}`} data-testid="ahp-status">AHP {ahpStatus}</span>
+          <span className="pill" data-testid="transport">{showRest ? "HTTP" : "AHP"}</span>
           <span className="meta-faint" data-testid="ahp-detail">{ahpDetail || "no session"}</span>
         </div>
       </div>
@@ -129,13 +181,19 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
           </div>
         )}
         {showRest && history.map((message) => (
-          <RestMessage key={message.id} message={message} agents={agents} />
+          <RestMessage key={message.id} message={message} agents={agents} onAction={surfaceAction} />
         ))}
-        {chat?.turns.map((turn) => (
-          <CompletedTurn key={turn.id} turn={turn} agents={agents} />
+        {!showRest && chat?.turns.map((turn) => (
+          <CompletedTurn key={turn.id} turn={turn} agents={agents} onAction={surfaceAction} />
         ))}
-        {pending && !active && <OwnerBubble text={pending.text} at={pending.startedAt} pending />}
-        {(active || pending) && <LiveTurn active={active} awaitingAck={!active && Boolean(pending)} agents={agents} coordinator={coordinator} />}
+        {!showRest && pending && !active && <OwnerBubble text={pending.text} at={pending.startedAt} pending />}
+        {!showRest && (active || pending) && <LiveTurn active={active} awaitingAck={!active && Boolean(pending)} agents={agents} coordinator={coordinator} onAction={surfaceAction} />}
+        {sending && (
+          <article className="message message-owner message-live" data-testid="message-sending">
+            <div className="message-head"><span className="message-who">You</span><span className="message-time">sending over HTTP</span></div>
+            <div className="bubble"><span className="typing"><i /><i /><i /></span></div>
+          </article>
+        )}
       </div>
 
       <ErrorLine>{error ?? polling.error}</ErrorLine>
@@ -158,19 +216,25 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
           }}
         />
-        <button type="submit" className="send" data-testid="chat-send" disabled={Boolean(pending || active) || !draft.trim()} aria-label="Send message">Send</button>
+        <button type="submit" className="send" data-testid="chat-send" disabled={sending || busy || !draft.trim()} aria-label="Send message">Send</button>
       </form>
-      <div className="composer-hint">Enter to send · Shift+Enter for a new line · AHP dispatchAction only</div>
+      <div className="composer-hint">
+        {restNote || (showRest
+          ? "AHP unavailable — sends over the Management API · Enter to send"
+          : activeStuck
+            ? "Turn looks stuck — the next send queues over HTTP · Enter to send"
+            : "Enter to send · Shift+Enter for a new line · AHP dispatchAction")}
+      </div>
     </div>
   );
 }
 
-function RestMessage({ message, agents }: { message: ChatMessage; agents: Agent[] }) {
+function RestMessage({ message, agents, onAction }: { message: ChatMessage; agents: Agent[]; onAction?: (action: A2uiAction) => void }) {
   if (message.from === "owner") return <OwnerBubble text={message.text} at={message.at} />;
-  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} />;
+  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} onAction={onAction} />;
 }
 
-function CompletedTurn({ turn, agents }: { turn: Turn; agents: Agent[] }) {
+function CompletedTurn({ turn, agents, onAction }: { turn: Turn; agents: Agent[]; onAction?: (action: A2uiAction) => void }) {
   const parts = turn.responseParts.filter((part) => part.kind === ResponsePartKind.Markdown);
   return (
     <div className="ahp-turn" data-testid="ahp-turn">
@@ -182,6 +246,7 @@ function CompletedTurn({ turn, agents }: { turn: Turn; agents: Agent[] }) {
           text={part.content}
           at={turn.startedAt}
           agents={agents}
+          onAction={onAction}
         />
       ))}
       {parts.length === 0 && <ErrorLine>{turnError(turn) ?? "Turn ended without a response part."}</ErrorLine>}
@@ -198,9 +263,16 @@ function OwnerBubble({ text, at, pending = false }: { text: string; at?: string;
   );
 }
 
-function AgentBubble({ agent, text, at, agents }: { agent?: string; text: string; at?: string; agents: Agent[] }) {
+function AgentBubble({ agent, text, at, agents, onAction }: {
+  agent?: string;
+  text: string;
+  at?: string;
+  agents: Agent[];
+  onAction?: (action: A2uiAction) => void;
+}) {
   const name = agent ? agentName(agents, agent) : "Coordinator";
   const handle = agent ? agentHandle(agents, agent) : "coordinator";
+  const { text: prose, surfaces } = surfacesFrom(text);
   return (
     <article className="message message-agent" data-testid="message-agent">
       <div className="message-head">
@@ -208,17 +280,26 @@ function AgentBubble({ agent, text, at, agents }: { agent?: string; text: string
         <span className="message-who">{name}</span>
         <span className="message-time">@{handle}{at ? ` · ${formatTime(at)}` : ""}</span>
       </div>
-      <div className="bubble"><Markdown text={text} /></div>
+      <div className="bubble">
+        {prose ? <Markdown text={prose} /> : null}
+        <A2uiSurfaces surfaces={surfaces} onAction={onAction} />
+      </div>
     </article>
   );
 }
 
-function LiveTurn({ active, awaitingAck, agents, coordinator }: { active?: ActiveTurn; awaitingAck: boolean; agents: Agent[]; coordinator: string }) {
+function LiveTurn({ active, awaitingAck, agents, coordinator, onAction }: {
+  active?: ActiveTurn;
+  awaitingAck: boolean;
+  agents: Agent[];
+  coordinator: string;
+  onAction?: (action: A2uiAction) => void;
+}) {
   const parts = active?.responseParts.filter((part) => part.kind === ResponsePartKind.Markdown) ?? [];
   return (
     <>
       {parts.map((part) => (
-        <AgentBubble key={part.id} agent={partSpeaker(part.id, agents)} text={part.content} agents={agents} />
+        <AgentBubble key={part.id} agent={partSpeaker(part.id, agents)} text={part.content} agents={agents} onAction={onAction} />
       ))}
       {parts.length === 0 && (
         <article className="message message-agent message-live" data-testid="message-live">

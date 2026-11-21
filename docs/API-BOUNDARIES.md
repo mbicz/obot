@@ -30,9 +30,12 @@ web / CLI / editor / mobile
 |---|---|---|
 | **AHP 1.1.0** | `/ahp` session/sync API | Implemented read-only slice; version negotiated at `initialize` |
 | **ACP** | Runner port, downstream agent sessions | Implemented (`DirectAcpRuntime`, CLI adapter) |
-| **MCP** | Agent tools and management tools, generated from `contract/` | Contract surface; not wired to AHP |
+| **MCP** | Agent tools and management tools generated from `contract/`; event push at `/mcp` | Tool list generated; `/mcp` JSON-RPC implements `initialize`, `tools/list`, `tools/call` for `emit_event`, `list_sources`, `get_agent` |
 | **A2A** | Agent-to-agent, later | Not adopted |
-| **AG-UI** | Optional generative-UI transport, later | Not adopted |
+| **AG-UI** | Optional generative-UI transport, later | Not adopted; A2UI is carried in markdown |
+| **A2UI 1.0** | Studio surfaces and agent-rendered UI | Implemented renderer for the Basic Catalog |
+| **CloudEvents 1.0** | `POST /v1/events` | Structured JSON and binary `ce-*` headers |
+| **Standard Webhooks** | Source webhooks | HMAC-SHA256 over `id.timestamp.body`, five-minute window |
 | **OpenAPI 3.1** | Management API description | Generated from `contract/` |
 | **RFC 9457** | Target management error format (`application/problem+json`) | Target convention; current `/v1` returns the typed `ApiError` envelope |
 | **cursor + limit** | Management list operations | Partly present: `limit` and `after`; `Page<T>.next` exists but not every list fills it. Target is opaque cursors on every list |
@@ -64,9 +67,9 @@ Session boundary:
   decision router. A subscription never authorizes; the source allowlist does.
 - **`Agent.chat`** is the room contract: `handles` for `@mention`, `autoJoin` for
   picking up an agent-to-agent thread, `capacity` and `spawnOnCapacity`. The
-  coordinator may emit one typed `obot-action` control block (`spawn` or
-  `handoff`), which the host strips from the transcript and executes through the
-  ledger.
+  coordinator may emit one typed `obot-action` control block (`spawn`,
+  `handoff`, `configure` or `create-child`), which the host strips from the
+  transcript and executes through the ledger.
 - **`AgentManifest`** (`GET/PUT /v1/agents/{id}/manifest`) is the protocol object
   for one bot: `parent`, injected `skills`, `plugins` (MCP servers or runtime
   tools), and the full subscription list. A parent must be in the same workspace
@@ -85,6 +88,28 @@ agent, `orchestrator` creates a coordinator task that names the subscribed agent
 The coordinator task can report a disposition; it cannot yet spawn work from a
 disposition, so orchestrator routing is currently a decision surface, not a full
 delegation loop.
+
+## Event ingestion
+
+Three entry points converge on `AmbientLoop.intake`, so source allowlists and
+subscriptions are the only policy:
+
+- **MCP JSON-RPC** at `POST /mcp`. `initialize` negotiates protocol `2025-06-18`;
+  `tools/list` returns `emit_event`, `list_sources` and `get_agent`; `tools/call`
+  runs them. `emit_event` builds a CloudEvents-shaped envelope and calls intake.
+- **CloudEvents 1.0** at `POST /v1/events`. Structured JSON carries
+  `specversion`, `id`, `source`, `type`, `subject` and `data`; binary mode uses
+  `ce-specversion`, `ce-id`, `ce-source`, `ce-type`, `ce-subject` and `ce-time`
+  with the body as data. The workspace comes from `?workspace=`, the body, the
+  data, or the source row, in that order.
+- **Plain envelope** at `POST /v1/events` (`id`, `source`, `workspace`, `kind`,
+  `where`, `text`, `actor`, `addressed`, `threads`) remains the low-level form.
+
+A source that sets `config.requireSignature`, or any request carrying
+`webhook-signature`, is verified with Standard Webhooks: HMAC-SHA256 over
+`webhook-id.webhook-timestamp.body`, base64, `v1,` prefixed, with a five-minute
+replay window. A missing, stale or mismatched signature is `401`; the payload
+never reaches intake.
 
 ## Projection rules
 

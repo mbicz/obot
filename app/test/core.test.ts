@@ -816,6 +816,44 @@ describe("agent subscriptions and the shared room", () => {
     expect(task?.state).toBe("queued");
     expect(coder.subscriptions[0]?.handler).toBe("orchestrator");
   });
+
+  test("the coordinator configures a bot manifest from the room", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Configure", "app");
+    const coder = ledger.createAgent({
+      workspace: ws.id, name: "Coder", soul: "Write code.", chat: { handles: ["coder"] },
+    });
+    const control = {
+      kind: "configure",
+      agent: "coder",
+      skills: ["skill_review"],
+      subscriptions: [{
+        id: "sub_push", when: "e.kind == 'push'", mode: "start", handler: "self",
+        goal: "Handle ${text}", enabled: true,
+      }],
+    };
+    const provider = {
+      id: "litellm" as const,
+      label: "configure-stub",
+      reply: async (turns: Array<{ role: string; text: string }>) => {
+        const system = turns[0]!.text;
+        if (system.includes("Reply as Coder")) return { text: "Configured.", ms: 1 };
+        return { text: `Done.\n\`\`\`obot-action\n${JSON.stringify(control)}\n\`\`\``, ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, provider);
+    await chat.submit({ id: "in_configure", workspace: ws.id, text: "add a push subscription to the coder", via: "api" });
+
+    const manifest = ledger.manifest(coder.id)!;
+    expect(manifest.skills).toEqual(["skill_review"]);
+    expect(manifest.subscriptions[0]?.when).toBe("e.kind == 'push'");
+    expect(manifest.subscriptions[0]?.goal).toBe("Handle ${text}");
+    const history = ledger.chat(ws.id).data;
+    expect(history.some((message) => message.text.includes("obot-action"))).toBe(false);
+    expect(history.some((message) => message.text.includes("Configured @coder"))).toBe(true);
+  });
 });
 
 function reservePort(): number {

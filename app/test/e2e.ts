@@ -1,4 +1,5 @@
 import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import { runUiHarness } from "./ui.ts";
 
@@ -91,6 +92,14 @@ async function post(path: string, body: unknown): Promise<{ status: number; data
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+async function postRaw(path: string, body: string | unknown, headers: Record<string, string>): Promise<{ status: number; data: any }> {
+  const res = await fetch(`${api}${path}`, {
+    method: "POST",
+    headers,
+    body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return { status: res.status, data: await res.json() };
 }
@@ -206,6 +215,96 @@ async function main(): Promise<void> {
   const cliOut = await new Response(cli.stdout).text();
   const cliCode = await cli.exited;
   check("CLI client works against the same API", cliCode === 0 && cliOut.includes(cliNonce), `rc=${cliCode} out=${cliOut.trim().slice(0, 100)}`);
+
+  // 10c. standard event protocols: MCP push, CloudEvents, Standard Webhooks
+  const secret = `whsec_${Buffer.from("e2e-webhook-secret").toString("base64")}`;
+  const source = await post("/v1/sources", {
+    workspace: ws.id, kind: "webhook", credential: secret,
+    config: { requireSignature: true }, allow: ["github"], bots: [],
+  });
+  check("event source created", source.status === 201 && /^src_/.test(source.data.id), source.data.id);
+  const sourceId = source.data.id as string;
+
+  const sink = await post("/v1/agents", {
+    workspace: ws.id, name: "Event Sink", soul: "Record events.",
+    chat: { handles: ["sink"] },
+    subscriptions: [{
+      id: `sub_e2e_${nonce.toLowerCase()}`, when: "e.kind == 'push'", mode: "queue",
+      handler: "self", goal: "Handle ${text}", enabled: true,
+    }],
+  });
+  check("subscribed event bot created", sink.status === 201 && sink.data.subscriptions[0]?.when === "e.kind == 'push'", sink.data.id);
+
+  const mcpInit = await post("/mcp", {
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
+  });
+  check("MCP initialize advertises tools", mcpInit.data.result?.capabilities?.tools !== undefined);
+  const mcpTools = await post("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
+  check("MCP exposes the event tools", ["emit_event", "list_sources", "get_agent"].every((name) =>
+    mcpTools.data.result?.tools?.some((tool: any) => tool.name === name)));
+
+  const mcpEvent = await post("/mcp", {
+    jsonrpc: "2.0", id: 3, method: "tools/call",
+    params: {
+      name: "emit_event",
+      arguments: {
+        workspace: ws.id, source: sourceId, type: "push", subject: "repo#1",
+        id: `evt_mcp_${nonce.toLowerCase()}`,
+        data: { text: "mcp push", actor: { id: "github", isBot: true, isSelf: false } },
+      },
+    },
+  });
+  check("MCP emit_event enters intake", mcpEvent.data.result?.structuredContent?.outcome?.kind === "delivered",
+    JSON.stringify(mcpEvent.data.result?.structuredContent ?? mcpEvent.data.error));
+  const afterMcp = await get(`/v1/tasks?workspace=${ws.id}`);
+  check("MCP event woke the subscribed bot", afterMcp.data.some((task: any) => task.agent === sink.data.id && String(task.goal).includes("mcp push")),
+    afterMcp.data.filter((task: any) => task.agent === sink.data.id).map((task: any) => task.goal).join(" | "));
+
+  const cloudBody = {
+    specversion: "1.0",
+    id: `ce_${nonce.toLowerCase()}`,
+    source: sourceId,
+    type: "push",
+    subject: "repo#2",
+    data: { text: "cloud push", actor: { id: "github", isBot: true, isSelf: false } },
+  };
+  const unsigned = await postRaw(`/v1/events?workspace=${ws.id}`, cloudBody, { "content-type": "application/cloudevents+json" });
+  check("unsigned source event is rejected", unsigned.status === 401, unsigned.data?.userMessage);
+
+  const rawCloud = JSON.stringify(cloudBody);
+  const stamp = Math.floor(Date.now() / 1000);
+  const sign = (id: string, timestamp: number, raw: string): string =>
+    createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64"))
+      .update(`${id}.${timestamp}.${raw}`).digest("base64");
+  const bad = await postRaw(`/v1/events?workspace=${ws.id}`, rawCloud, {
+    "content-type": "application/cloudevents+json",
+    "webhook-id": `msg_bad_${nonce}`, "webhook-timestamp": String(stamp), "webhook-signature": "v1,AAAA",
+  });
+  check("bad webhook signature is rejected", bad.status === 401, bad.data?.userMessage);
+
+  const goodId = `msg_${nonce.toLowerCase()}`;
+  const good = await postRaw(`/v1/events?workspace=${ws.id}`, rawCloud, {
+    "content-type": "application/cloudevents+json",
+    "webhook-id": goodId, "webhook-timestamp": String(stamp),
+    "webhook-signature": `v1,${sign(goodId, stamp, rawCloud)}`,
+  });
+  check("signed CloudEvent is accepted", good.status === 202 && good.data?.outcome?.kind === "delivered",
+    JSON.stringify(good.data?.outcome ?? good.data));
+
+  const binaryBody = JSON.stringify({ text: "binary push", actor: { id: "github", isBot: true, isSelf: false } });
+  const binId = `msg_bin_${nonce.toLowerCase()}`;
+  const binary = await postRaw(`/v1/events?workspace=${ws.id}`, binaryBody, {
+    "content-type": "application/json",
+    "ce-specversion": "1.0", "ce-id": `ce_bin_${nonce.toLowerCase()}`, "ce-source": sourceId,
+    "ce-type": "push", "ce-subject": "repo#3",
+    "webhook-id": binId, "webhook-timestamp": String(stamp),
+    "webhook-signature": `v1,${sign(binId, stamp, binaryBody)}`,
+  });
+  check("binary CloudEvent is accepted", binary.status === 202 && binary.data?.outcome?.kind === "delivered",
+    JSON.stringify(binary.data?.outcome ?? binary.data));
+  const afterCloud = await get(`/v1/tasks?workspace=${ws.id}`);
+  check("CloudEvents woke the subscribed bot", afterCloud.data.filter((task: any) => task.agent === sink.data.id).length >= 2);
 
   // 10b. the real shipped web/app.js, driven through a minimal DOM against the live backend
   const uiNonce = `UI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;

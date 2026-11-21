@@ -19,6 +19,7 @@ import type {
   Workspace,
   WorkspaceId,
 } from "../../../contract/index.ts";
+import { randomId } from "./ids.ts";
 
 export interface ApiErrorBody {
   code: string;
@@ -103,7 +104,7 @@ export function wsToken(): string | undefined {
 }
 
 export function id(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
+  return randomId(prefix);
 }
 
 export class ApiClient {
@@ -300,7 +301,16 @@ export class ApiClient {
   }
 
   chat(workspace: WorkspaceId): Promise<Page<ChatMessage>> {
-    return this.get<Page<ChatMessage>>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat`);
+    return this.get<Page<ChatMessage>>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat?tail=1&limit=100`);
+  }
+
+  /**
+   * Management-API chat send. This is the fallback when AHP is unavailable or a
+   * dispatch is not acknowledged; the server runs the same ChatService round, so
+   * an AHP turn id and an HTTP input id can share one durable command.
+   */
+  sendChat(workspace: WorkspaceId, id: string, text: string, via: "web" | "api" = "web"): Promise<ChatMessage> {
+    return this.post<ChatMessage>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat`, { id, text, via });
   }
 }
 

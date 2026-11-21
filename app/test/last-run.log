@@ -1,6 +1,6 @@
-ts=2026-11-21T06:37:05.360Z
+ts=2026-11-21T15:08:09.415Z
 verdict=VERIFIED
-checks=34
+checks=45
 PASS backend health — components=5
 PASS provider is litellm — provider=litellm model=deepseek-v4.1-flash-1017
 PASS model is the configured local model — provider=litellm model=deepseek-v4.1-flash-1017
@@ -9,14 +9,14 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_d37ba4d429e4488ea703
-PASS coordinator agent assigned — agt_coord_d37ba4d429e4488ea703
+PASS workspace created — ws_bd892818071a4b5aaf13
+PASS coordinator agent assigned — agt_coord_bd892818071a4b5aaf13
 PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_d37ba4d429e4488ea703
-PASS reply contains the real model's answer — OBOT-E2E-NF8KYRKC
+PASS reply is from the coordinator, not an echo — agt_coord_bd892818071a4b5aaf13
+PASS reply contains the real model's answer — OBOT-E2E-KTM9YEV4
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
@@ -29,9 +29,20 @@ PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-BN03PS
+PASS CLI client works against the same API — rc=0 out=CLI-UOW6SD
+PASS event source created — src_636dca1ad2fa4d388fbb
+PASS subscribed event bot created — agt_438a0659eeaa49aaa6ab
+PASS MCP initialize advertises tools
+PASS MCP exposes the event tools
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_ktm9yev4","entry":"ent_5","outcome":{"kind":"delivered","tasks":["task_806b5a3918e54878b961"],"via":[]}}
+PASS MCP event woke the subscribed bot — Handle mcp push
+PASS unsigned source event is rejected — missing webhook signature headers
+PASS bad webhook signature is rejected — webhook signature mismatch
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_2175ba08ea5246ad95e1"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_9d4429a08b4845618220"],"via":[]}
+PASS CloudEvents woke the subscribed bot
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-NF8KYRKC
+PASS ACP provider answers end to end — OBOT-ACP-KTM9YEV4
 PASS ACP path sends no greeting — count=2

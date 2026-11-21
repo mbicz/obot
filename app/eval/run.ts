@@ -217,7 +217,7 @@ async function scenarioSpawn(api: string, model: string): Promise<ScenarioResult
     ...room.checks,
     { name: "spawned a sibling", ok: Boolean(sibling), detail: sibling ? `${sibling.id} @${sibling.chat.handles[0]}` : "no Coder 2" },
     { name: "sibling spoke", ok: Boolean(sibling && room.parts.some((event) => event.action.part?.id?.startsWith(`part_${sibling.id}_`))), detail: sibling ? "part check" : "missing sibling" },
-    { name: "control block stripped", ok: !history.data.some((message) => message.text.includes("obot-action")), detail: "transcript" },
+    { name: "control block stripped", ok: !history.data.some((message) => /```obot-action/.test(message.text)), detail: "transcript" },
   ];
   return {
     model, scenario: "spawn-on-request", ok: checks.every((check) => check.ok), checks,
@@ -265,6 +265,51 @@ async function scenarioSubscription(api: string, model: string): Promise<Scenari
   return {
     model, scenario: "subscription-intake", ok: checks.every((check) => check.ok), checks,
     ms: Date.now() - started, parts: 0, speakers: [], reply: "",
+  };
+}
+
+async function scenarioConfigure(api: string, model: string): Promise<ScenarioResult> {
+  const workspace = await createWorkspace(api, `Eval configure ${model}`);
+  const coder = await createCoder(api, workspace.id);
+  const room = await runRoomTurn(
+    api,
+    workspace.id,
+    "@coordinator configure @coder: attach skill id skill_review and add a push subscription with id sub_push, when e.kind == 'push', mode start, handler self, goal 'Handle ${text}'. Use one obot-action configure block, then confirm in one short sentence.",
+  );
+  const manifest = await json<{ skills: string[]; subscriptions: Array<{ id: string; when: string }> }>(`${api}/v1/agents/${coder.id}/manifest`);
+  const history = await json<{ data: Array<{ from: string; text: string }> }>(`${api}/v1/workspaces/${workspace.id}/chat`);
+  const checks = [
+    ...room.checks,
+    { name: "skill attached", ok: manifest.skills.includes("skill_review" as never), detail: manifest.skills.join(",") || "none" },
+    { name: "subscription attached", ok: manifest.subscriptions.some((sub) => sub.when === "e.kind == 'push'"), detail: JSON.stringify(manifest.subscriptions) },
+    { name: "control block stripped", ok: !history.data.some((message) => /```obot-action/.test(message.text)), detail: "transcript" },
+  ];
+  return {
+    model, scenario: "configure-from-room", ok: checks.every((check) => check.ok), checks,
+    ms: room.ms, parts: room.parts.length, speakers: room.parts.map((event) => event.action.part?.id ?? ""), reply: room.reply,
+    error: room.error,
+  };
+}
+
+async function scenarioChild(api: string, model: string): Promise<ScenarioResult> {
+  const workspace = await createWorkspace(api, `Eval child ${model}`);
+  const coder = await createCoder(api, workspace.id);
+  const room = await runRoomTurn(
+    api,
+    workspace.id,
+    "@coordinator have @coder create a child agent named Reviewer with soul 'Review the change. Report one disposition.' Use one obot-action create-child block, then confirm in one short sentence.",
+  );
+  const agents = await json<{ data: Array<{ id: string; name: string; parent?: string }> }>(`${api}/v1/agents?workspace=${workspace.id}`);
+  const child = agents.data.find((agent) => agent.name === "Reviewer");
+  const checks = [
+    ...room.checks,
+    { name: "child created", ok: Boolean(child), detail: child ? child.id : "no Reviewer" },
+    { name: "child points at the sibling", ok: child?.parent === coder.id, detail: child?.parent ?? "missing" },
+  ];
+  return {
+    model, scenario: "child-agent", ok: checks.every((check) => check.ok), checks,
+    ms: room.ms, parts: room.parts.length, speakers: room.parts.map((event) => event.action.part?.id ?? ""), reply: room.reply,
+    error: room.error,
   };
 }
 
@@ -321,7 +366,7 @@ async function runModel(model: string): Promise<ScenarioResult[]> {
         return false;
       }
     }, 20_000, `${model} health`);
-    for (const scenario of [scenarioSubscription, scenarioMention, scenarioCoordinator, scenarioSpawn]) {
+    for (const scenario of [scenarioSubscription, scenarioMention, scenarioCoordinator, scenarioSpawn, scenarioConfigure, scenarioChild]) {
       try {
         results.push(await scenario(api, model));
       } catch (error) {
@@ -389,7 +434,7 @@ const report = [
   ]),
 ].join("\n");
 
-writeFileSync(join(import.meta.dir, "report.md"), report);
+writeFileSync(join(import.meta.dir, "report.md"), report.replace(/[ \t]+$/gm, ""));
 writeFileSync(join(import.meta.dir, "report.json"), JSON.stringify(results, null, 2));
 console.log(`\n${table(results)}\n`);
 console.log(`wrote ${join(import.meta.dir, "report.md")}`);

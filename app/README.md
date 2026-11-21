@@ -153,7 +153,7 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP proxy + happy-dom, 29 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 32 checks
 ```
 
 Studio lands on Home (bots, subscriptions, recent results, needs-you, next runs),

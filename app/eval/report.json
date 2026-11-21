@@ -12,7 +12,7 @@
       {
         "name": "subscribed agent owns the task",
         "ok": true,
-        "detail": "agt_717da2ce08fc426e87c3"
+        "detail": "agt_b65a714320464b8296bf"
       },
       {
         "name": "goal template expanded",
@@ -20,7 +20,7 @@
         "detail": "Fix repo#42: login is broken"
       }
     ],
-    "ms": 9,
+    "ms": 8,
     "parts": 0,
     "speakers": [],
     "reply": ""
@@ -56,13 +56,13 @@
         "detail": "coordinator part"
       }
     ],
-    "ms": 3953,
+    "ms": 3942,
     "parts": 2,
     "speakers": [
-      "part_agt_8bbe91d05bd44977a4ff",
+      "part_agt_0413a18c966e4a92a19e",
       "part_agt_coord"
     ],
-    "reply": "I haven't been given a task yet, so there's nothing for me to have finished.\n@coder has no assigned task, so nothing is finished yet — tell me what you want built and I'll hand it over."
+    "reply": "I haven't been assigned any task yet, so there's nothing for me to report as done.\nNo — @coder has no assigned task, so nothing is in progress."
   },
   {
     "model": "deepseek-v4.1-flash-1017",
@@ -87,15 +87,15 @@
       {
         "name": "reply is not empty",
         "ok": true,
-        "detail": "I don't have a description of this workspace's purpose in front of me — I only see that it hosts a coordinator, a worker"
+        "detail": "I don't have a recorded purpose for this workspace beyond the room's setup — a coordinator, a worker, and a coder availa"
       }
     ],
-    "ms": 3036,
+    "ms": 3040,
     "parts": 1,
     "speakers": [
       "part_agt_coord"
     ],
-    "reply": "I don't have a description of this workspace's purpose in front of me — I only see that it hosts a coordinator, a worker, and a coder agent, so tell me what it's meant to do and I'll confirm."
+    "reply": "I don't have a recorded purpose for this workspace beyond the room's setup — a coordinator, a worker, and a coder available for delegated tasks."
   },
   {
     "model": "deepseek-v4.1-flash-1017",
@@ -115,7 +115,7 @@
       {
         "name": "spawned a sibling",
         "ok": true,
-        "detail": "agt_16c02f7c01824388a974 @coder-2"
+        "detail": "agt_55a2e75c19aa401d90b5 @coder-2"
       },
       {
         "name": "sibling spoke",
@@ -128,15 +128,89 @@
         "detail": "transcript"
       }
     ],
-    "ms": 5925,
-    "parts": 4,
+    "ms": 8201,
+    "parts": 3,
     "speakers": [
-      "part_agt_coord_2e8ced17df4c45b18c1e_ent_ahp_c51066f06a3cc6ba227a_reply",
-      "part_agt_coord_2e8ced17df4c45b18c1e_ent_9030f291d5294a6d8c53",
-      "part_agt_16c02f7c01824388a974_ent_e5d5b7a594f94c7da6f6",
-      "part_agt_93b9766c370743c7a04e_ent_9edc7f9465494cb08f5c"
+      "part_agt_coord_8e163d662cff40ddbf46_ent_ahp_7687d2c3a67076f08087_reply",
+      "part_agt_coord_8e163d662cff40ddbf46_ent_e69bb37c40cf4a7da1b7",
+      "part_agt_55a2e75c19aa401d90b5_ent_53295ef2c8a94fc493d2"
     ],
-    "reply": "Spawning a second coder now; I'll ask it to introduce itself in one sentence once it's up.\nSpawned @coder-2 (Coder 2).\nHello — I'm @coder-2, ready to pick up coding work alongside @coder.\nNoted — @coder-2 is up and introduced. I'm at capacity, so route new coding tasks to @coder-2; I'll pick up anything already in flight on my side."
+    "reply": "Queued a second coder and a hello task for it.\nSpawned @coder-2 (Coder 2).\nHello from Coder 2 — I'm spawned and ready to take on work."
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "configure-from-room",
+    "ok": true,
+    "checks": [
+      {
+        "name": "turn completes once",
+        "ok": true,
+        "detail": "1 completions"
+      },
+      {
+        "name": "no chat/error",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "name": "skill attached",
+        "ok": true,
+        "detail": "skill_review"
+      },
+      {
+        "name": "subscription attached",
+        "ok": true,
+        "detail": "[{\"id\":\"sub_push\",\"when\":\"e.kind == 'push'\",\"mode\":\"start\",\"handler\":\"self\",\"goal\":\"Handle ${text}\",\"enabled\":true}]"
+      },
+      {
+        "name": "control block stripped",
+        "ok": true,
+        "detail": "transcript"
+      }
+    ],
+    "ms": 8356,
+    "parts": 3,
+    "speakers": [
+      "part_agt_coord_ec4fc7e467d448f5aa20_ent_ahp_e468cc8dd43e73606469_reply",
+      "part_agt_coord_ec4fc7e467d448f5aa20_ent_16eed4b62aa549328fef",
+      "part_agt_edddd48446554856b0d8_ent_ade4cf587e7b49ecaa9d"
+    ],
+    "reply": "@coder is configured with skill_review and the sub_push subscription.\nConfigured @coder: 1 skills, 0 plugins, 1 subscriptions.\nI have no record of that configure block being applied on my side — @coordinator's summary is unverified from where I sit. Please have the obot-action configure block actually run (skill_review, sub_push with mode start, handler self, goal `Handle ${text}`), then I'll confirm."
+  },
+  {
+    "model": "deepseek-v4.1-flash-1017",
+    "scenario": "child-agent",
+    "ok": true,
+    "checks": [
+      {
+        "name": "turn completes once",
+        "ok": true,
+        "detail": "1 completions"
+      },
+      {
+        "name": "no chat/error",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "name": "child created",
+        "ok": true,
+        "detail": "agt_9e85a102476443938509"
+      },
+      {
+        "name": "child points at the sibling",
+        "ok": true,
+        "detail": "agt_2eaca3d745c24000b492"
+      }
+    ],
+    "ms": 6682,
+    "parts": 3,
+    "speakers": [
+      "part_agt_coord_9f15d28077514bc5a1af_ent_ahp_793f942f581c1ef79073_reply",
+      "part_agt_coord_9f15d28077514bc5a1af_ent_80cc2ccfd3e34f29b1a3",
+      "part_agt_2eaca3d745c24000b492_ent_5e747b2d48f5485f9598"
+    ],
+    "reply": "Requested @coder spawn the Reviewer child with that soul.\nCreated child Reviewer under @coder.\n```obot-action\n{\"action\":\"create-child\",\"name\":\"Reviewer\",\"soul\":\"Review the change. Report one disposition.\"}\n```\n\nCreated child Reviewer under me with soul \"Review the change. Report one disposition.\""
   },
   {
     "model": "glm5.3-flash",
