@@ -322,6 +322,9 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       workspace: body.workspace as WorkspaceId,
       name: body.name,
       soul: body.soul,
+      parent: typeof body.parent === "string" ? body.parent as Agent["id"] : undefined,
+      skills: Array.isArray(body.skills) ? body.skills as Agent["skills"] : undefined,
+      plugins: Array.isArray(body.plugins) ? body.plugins as Agent["plugins"] : undefined,
       subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
       chat: body.chat && typeof body.chat === "object" ? body.chat as Agent["chat"] : undefined,
     });
@@ -329,7 +332,33 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     return json(agent, 201);
   }
 
-  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn))?$/.exec(path);
+  const manifestMatch = /^\/v1\/agents\/([^/]+)\/manifest$/.exec(path);
+  if (manifestMatch) {
+    const id = decodeURIComponent(manifestMatch[1]!) as Agent["id"];
+    if (method === "GET") {
+      const manifest = ledger.manifest(id);
+      return manifest ? json(manifest) : apiError("not_found", "Agent not found", 404);
+    }
+    if (method === "PUT") {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      try {
+        const manifest = ledger.putManifest(id, {
+          parent: body.parent === null ? null : typeof body.parent === "string" ? body.parent as Agent["id"] : undefined,
+          skills: Array.isArray(body.skills) ? body.skills as Agent["skills"] : undefined,
+          plugins: Array.isArray(body.plugins) ? body.plugins as Agent["plugins"] : undefined,
+          subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
+        });
+        if (!manifest) return apiError("not_found", "Agent not found", 404);
+        flush();
+        return json(manifest);
+      } catch (error) {
+        return apiError("bad_request", String(error).slice(0, 300), 400);
+      }
+    }
+  }
+
+  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn|child))?$/.exec(path);
   if (agentMatch) {
     const id = decodeURIComponent(agentMatch[1]!) as Agent["id"];
     const verb = agentMatch[2];
@@ -341,6 +370,27 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       if (!spawned) return apiError("not_found", "Agent not found", 404);
       flush();
       return json(spawned, 201);
+    }
+    if (verb === "child" && method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body.name !== "string" || typeof body.soul !== "string") {
+        return apiError("bad_request", "name and soul are required", 400);
+      }
+      try {
+        const child = ledger.createChild(id, {
+          name: body.name,
+          soul: body.soul,
+          skills: Array.isArray(body.skills) ? body.skills as Agent["skills"] : undefined,
+          plugins: Array.isArray(body.plugins) ? body.plugins as Agent["plugins"] : undefined,
+          subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
+          chat: body.chat && typeof body.chat === "object" ? body.chat as Agent["chat"] : undefined,
+        });
+        if (!child) return apiError("not_found", "Agent not found", 404);
+        flush();
+        return json(child, 201);
+      } catch (error) {
+        return apiError("bad_request", String(error).slice(0, 300), 400);
+      }
     }
     if (method === "GET") {
       const agent = ledger.getAgent(id);
@@ -355,12 +405,20 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     if (method === "PATCH") {
       const body = await readBody(req);
       if (!body) return apiError("bad_request", "Expected a JSON object", 400);
-      const updated = ledger.updateAgent(id, {
-        name: typeof body.name === "string" ? body.name : undefined,
-        soul: typeof body.soul === "string" ? body.soul : undefined,
-        subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
-        chat: body.chat && typeof body.chat === "object" ? body.chat as Partial<Agent["chat"]> : undefined,
-      });
+      let updated: Agent | undefined;
+      try {
+        updated = ledger.updateAgent(id, {
+          name: typeof body.name === "string" ? body.name : undefined,
+          soul: typeof body.soul === "string" ? body.soul : undefined,
+          parent: typeof body.parent === "string" ? body.parent as Agent["id"] : undefined,
+          skills: Array.isArray(body.skills) ? body.skills as Agent["skills"] : undefined,
+          plugins: Array.isArray(body.plugins) ? body.plugins as Agent["plugins"] : undefined,
+          subscriptions: Array.isArray(body.subscriptions) ? body.subscriptions as Agent["subscriptions"] : undefined,
+          chat: body.chat && typeof body.chat === "object" ? body.chat as Partial<Agent["chat"]> : undefined,
+        });
+      } catch (error) {
+        return apiError("bad_request", String(error).slice(0, 300), 400);
+      }
       if (!updated) return apiError("not_found", "Agent not found", 404);
       flush();
       return json(updated);

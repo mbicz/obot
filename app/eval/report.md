@@ -1,20 +1,22 @@
 # Agent behaviour eval
 
 Models: deepseek-v4.1-flash-1017, glm5.3-flash, qwen3.8-flash-next
-Date: 2026-11-21T06:06:55.927Z
+Date: 2026-11-21T06:41:11.378Z
 
 | model | subscription-intake | mention-routing | coordinator-default | spawn-on-request | preflight |
 |---|---|---|---|---|---|
-| deepseek-v4.1-flash-1017 | pass · 13ms | pass · 3951ms | pass · 3035ms | pass · 6072ms | — |
-| glm5.3-flash | — | — | — | — | FAIL · 0ms |
-| qwen3.8-flash-next | — | — | — | — | FAIL · 0ms |
+| deepseek-v4.1-flash-1017 | pass · 9ms | pass · 3953ms | pass · 3036ms | pass · 5925ms | — |
+| glm5.3-flash | — | — | — | — | unavailable |
+| qwen3.8-flash-next | — | — | — | — | unavailable |
+
+Preflight failures mean the model could not be reached (for example, the inference host is reserved by another lane); they are infrastructure findings, not model behaviour.
 
 ## Detail
 
 ### deepseek-v4.1-flash-1017 · subscription-intake — PASS
 
 - PASS event delivered: delivered
-- PASS subscribed agent owns the task: agt_297cdf0329124ababca3
+- PASS subscribed agent owns the task: agt_717da2ce08fc426e87c3
 - PASS goal template expanded: Fix repo#42: login is broken
 
 
@@ -42,7 +44,7 @@ Reply: I don't have a description of this workspace's purpose in front of me —
 
 - PASS turn completes once: 1 completions
 - PASS no chat/error: 
-- PASS spawned a sibling: agt_0ff067f43e8c4ccb9bed @coder-2
+- PASS spawned a sibling: agt_16c02f7c01824388a974 @coder-2
 - PASS sibling spoke: part check
 - PASS control block stripped: transcript
 

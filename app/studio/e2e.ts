@@ -268,11 +268,36 @@ try {
     .find((button) => button.textContent?.trim() === "Save bot");
   saveBot?.click();
   await waitFor(() => document.body.textContent?.includes("Saved."), 10_000, "bot save");
-  const agentPage = await json<{ data: Array<{ name: string; subscriptions: Array<{ when: string }> }> }>(
+  const agentPage = await json<{ data: Array<{ id: string; name: string; parent?: string; skills: string[]; subscriptions: Array<{ when: string }> }> }>(
     `${api}/v1/agents?workspace=${workspace.id}`,
   );
   const worker = agentPage.data.find((agent) => agent.name === "Studio Worker");
   check("studio saves an explicit event subscription", worker?.subscriptions[0]?.when === "e.kind == 'push'", worker?.subscriptions[0]?.when ?? "missing");
+
+  await waitFor(() => document.querySelector('[data-testid="manifest-panel"]'), 5_000, "manifest panel");
+  nativeSet(document.querySelector<HTMLInputElement>("#bot-skills"), "skill_review");
+  const saveManifest = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find((button) => button.textContent?.trim() === "Save bot");
+  saveManifest?.click();
+  await waitFor(async () => {
+    const manifest = await json<{ skills: string[] }>(`${api}/v1/agents/${worker?.id}/manifest`);
+    return manifest.skills[0] === "skill_review";
+  }, 10_000, "manifest skills");
+  const manifest = await json<{ skills: string[] }>(`${api}/v1/agents/${worker?.id}/manifest`);
+  check("studio saves injected skills in the manifest", manifest.skills[0] === "skill_review", manifest.skills.join(","));
+
+  nativeSet(document.querySelector<HTMLInputElement>('input[placeholder="Child name"]'), "Studio Reviewer");
+  nativeSet(document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Child soul"]'), "Review the change.");
+  const addChild = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find((button) => button.textContent?.trim() === "Add child");
+  await waitFor(() => !addChild?.disabled, 5_000, "child create enabled");
+  addChild?.click();
+  await waitFor(() => document.body.textContent?.includes("Studio Reviewer"), 10_000, "child created");
+  const withChild = await json<{ data: Array<{ id: string; name: string; parent?: string }> }>(
+    `${api}/v1/agents?workspace=${workspace.id}`,
+  );
+  const child = withChild.data.find((agent) => agent.name === "Studio Reviewer");
+  check("studio creates a child under its parent", Boolean(child?.parent) && child?.parent === worker?.id, child?.parent ?? "missing");
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="schedule-form"]'), 5_000, "schedules page");

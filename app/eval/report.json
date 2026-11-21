@@ -12,7 +12,7 @@
       {
         "name": "subscribed agent owns the task",
         "ok": true,
-        "detail": "agt_297cdf0329124ababca3"
+        "detail": "agt_717da2ce08fc426e87c3"
       },
       {
         "name": "goal template expanded",
@@ -20,7 +20,7 @@
         "detail": "Fix repo#42: login is broken"
       }
     ],
-    "ms": 13,
+    "ms": 9,
     "parts": 0,
     "speakers": [],
     "reply": ""
@@ -56,10 +56,10 @@
         "detail": "coordinator part"
       }
     ],
-    "ms": 3951,
+    "ms": 3953,
     "parts": 2,
     "speakers": [
-      "part_agt_0440b67d5c75485d9dc2",
+      "part_agt_8bbe91d05bd44977a4ff",
       "part_agt_coord"
     ],
     "reply": "I haven't been given a task yet, so there's nothing for me to have finished.\n@coder has no assigned task, so nothing is finished yet — tell me what you want built and I'll hand it over."
@@ -90,7 +90,7 @@
         "detail": "I don't have a description of this workspace's purpose in front of me — I only see that it hosts a coordinator, a worker"
       }
     ],
-    "ms": 3035,
+    "ms": 3036,
     "parts": 1,
     "speakers": [
       "part_agt_coord"
@@ -115,7 +115,7 @@
       {
         "name": "spawned a sibling",
         "ok": true,
-        "detail": "agt_0ff067f43e8c4ccb9bed @coder-2"
+        "detail": "agt_16c02f7c01824388a974 @coder-2"
       },
       {
         "name": "sibling spoke",
@@ -128,13 +128,13 @@
         "detail": "transcript"
       }
     ],
-    "ms": 6072,
+    "ms": 5925,
     "parts": 4,
     "speakers": [
-      "part_agt_coord_ba910d259c3b4e69a6c4_ent_ahp_574c08c3c827d7359692_reply",
-      "part_agt_coord_ba910d259c3b4e69a6c4_ent_76d02ebfacbf480db78a",
-      "part_agt_0ff067f43e8c4ccb9bed_ent_971289d7ff0b49fea22f",
-      "part_agt_bd94a09410b342c1ab91_ent_5fd4aad10d3b4ace8e50"
+      "part_agt_coord_2e8ced17df4c45b18c1e_ent_ahp_c51066f06a3cc6ba227a_reply",
+      "part_agt_coord_2e8ced17df4c45b18c1e_ent_9030f291d5294a6d8c53",
+      "part_agt_16c02f7c01824388a974_ent_e5d5b7a594f94c7da6f6",
+      "part_agt_93b9766c370743c7a04e_ent_9edc7f9465494cb08f5c"
     ],
     "reply": "Spawning a second coder now; I'll ask it to introduce itself in one sentence once it's up.\nSpawned @coder-2 (Coder 2).\nHello — I'm @coder-2, ready to pick up coding work alongside @coder.\nNoted — @coder-2 is up and introduced. I'm at capacity, so route new coding tasks to @coder-2; I'll pick up anything already in flight on my side."
   },

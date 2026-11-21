@@ -143,8 +143,10 @@ export class AmbientLoop {
           observed.push(agent.id);
           continue;
         }
-        const role = subscription.role ?? (agent.roles[0] ?? "role_worker") as never;
-        const task = this.#spawnTask(workspace, agent.id, subscriptionGoal(subscription, envelope), role);
+        const goal = subscriptionGoal(subscription, envelope);
+        const task = subscription.handler === "orchestrator"
+          ? this.#spawnCoordinatorTask(workspace, agent, goal)
+          : this.#spawnTask(workspace, agent.id, goal, subscription.role ?? (agent.roles[0] ?? "role_worker") as never);
         if (subscription.mode === "queue") this.ledger.updateTask(task.id, { state: "queued" });
         else await this.supervisor.startTask(task, "event");
         started.push(task.id);
@@ -350,6 +352,24 @@ export class AmbientLoop {
     const task = this.#spawnTask(workspace, this.ledger.workerFor(workspace), `Run template ${action.template}`);
     await this.supervisor.startTask(task, reason);
     return task;
+  }
+
+  /**
+   * An orchestrator-handled event becomes a coordinator task. The coordinator owns
+   * the decision; the subscribed agent is named in the goal so the decision can
+   * route or hand off. This run cannot spawn work from a disposition yet.
+   */
+  #spawnCoordinatorTask(workspace: WorkspaceId, subscribed: Agent, goal: string): Task {
+    const coordinator = this.ledger.coordinatorFor(workspace);
+    return this.ledger.createTask({
+      workspace,
+      agent: coordinator,
+      role: "role_coordinator" as never,
+      goal: `Route for @${subscribed.chat.handles[0]}: ${goal}`,
+      visibility: "normal",
+      mandate: { strength: "inferred", scope: "triggered work", grantedBy: "ent_trigger" as never, policyVersion: "v1" },
+      createdBy: { trust: "system" },
+    });
   }
 
   #spawnTask(workspace: WorkspaceId, agent: AgentId, goal: string, role = "role_worker", visibility: Task["visibility"] = "normal"): Task {

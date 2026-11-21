@@ -588,6 +588,43 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent);
 .bot-card-head span { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.05em; color: var(--muted); }
 .bot-card p { margin: 0; font-size: 11px; color: var(--muted); font-weight: 300; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bot-card-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+
+.team-tree { display: flex; flex-direction: column; gap: 8px; }
+.tree-branch { display: flex; flex-direction: column; gap: 8px; }
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: var(--raise-xs);
+  transition: box-shadow 0.22s, transform 0.22s;
+}
+.tree-row:hover { box-shadow: var(--raise-sm); transform: translateY(-1px); }
+.tree-primary { padding: 15px 17px; box-shadow: var(--raise-sm); }
+.tree-primary .bot-orb { width: 38px; height: 38px; font-size: 17px; }
+.tree-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tree-main strong { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+.tree-main span {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-actions { display: flex; gap: 6px; flex: none; }
+.tree-children {
+  margin-left: 24px;
+  padding-left: 16px;
+  border-left: 1px dashed rgba(51, 58, 72, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tree-child { box-shadow: var(--inset); }
+.tree-child:hover { box-shadow: var(--inset); transform: none; }
 .bot-orb {
   display: grid;
   place-items: center;

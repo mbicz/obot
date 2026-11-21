@@ -1,4 +1,4 @@
-ts=2026-11-21T05:44:52.844Z
+ts=2026-11-21T06:37:05.360Z
 verdict=VERIFIED
 checks=34
 PASS backend health — components=5
@@ -9,14 +9,14 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_704fd85a4ea34c64892f
-PASS coordinator agent assigned — agt_coord_704fd85a4ea34c64892f
+PASS workspace created — ws_d37ba4d429e4488ea703
+PASS coordinator agent assigned — agt_coord_d37ba4d429e4488ea703
 PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_704fd85a4ea34c64892f
-PASS reply contains the real model's answer — OBOT-E2E-1FSR822N
+PASS reply is from the coordinator, not an echo — agt_coord_d37ba4d429e4488ea703
+PASS reply contains the real model's answer — OBOT-E2E-NF8KYRKC
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
@@ -29,9 +29,9 @@ PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-GMIVFT
+PASS CLI client works against the same API — rc=0 out=CLI-BN03PS
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-1FSR822N
+PASS ACP provider answers end to end — OBOT-ACP-NF8KYRKC
 PASS ACP path sends no greeting — count=2

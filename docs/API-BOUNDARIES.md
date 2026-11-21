@@ -67,11 +67,24 @@ Session boundary:
   coordinator may emit one typed `obot-action` control block (`spawn` or
   `handoff`), which the host strips from the transcript and executes through the
   ledger.
+- **`AgentManifest`** (`GET/PUT /v1/agents/{id}/manifest`) is the protocol object
+  for one bot: `parent`, injected `skills`, `plugins` (MCP servers or runtime
+  tools), and the full subscription list. A parent must be in the same workspace
+  and cannot form a cycle; `POST /v1/agents/{id}:child` creates a child under a
+  sibling. The workspace coordinator is the primary agent; siblings have no
+  parent; children point at the sibling that owns them. The tree is derived, not
+  stored twice.
 
 A room round is bounded. Every reply is a durable `chat.agent` entry; a turn may
 collect several markdown parts, each identified by its speaker. `chat.round`
 closes the turn after all replies commit, so a later speaker is never dropped by
 `lastSeenServerSeq` replay.
+
+A subscription's `handler` decides who acts on a match: `self` runs the subscribed
+agent, `orchestrator` creates a coordinator task that names the subscribed agent.
+The coordinator task can report a disposition; it cannot yet spawn work from a
+disposition, so orchestrator routing is currently a decision surface, not a full
+delegation loop.
 
 ## Projection rules
 

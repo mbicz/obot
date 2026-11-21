@@ -107,7 +107,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -671,13 +671,13 @@ describe("agent subscriptions and the shared room", () => {
       name: "Coder",
       soul: "You fix issues.",
       subscriptions: [{
-        id: "sub_issue" as never, when: "e.kind == 'issue'", mode: "start",
+        id: "sub_issue" as never, when: "e.kind == 'issue'", mode: "start", handler: "self",
         goal: "Fix ${where}", enabled: true,
       }],
       chat: { handles: ["coder"] },
     });
     expect(ledger.getAgent(coder.id)?.subscriptions).toEqual([{
-      id: "sub_issue", when: "e.kind == 'issue'", mode: "start", goal: "Fix ${where}", enabled: true,
+      id: "sub_issue", when: "e.kind == 'issue'", mode: "start", handler: "self", goal: "Fix ${where}", enabled: true,
     }]);
 
     const disposition = await ambient.intake({
@@ -753,6 +753,68 @@ describe("agent subscriptions and the shared room", () => {
     expect(history.some((message) => message.text.includes("Spawned @coder-2"))).toBe(true);
     expect(history.some((message) => message.text.includes("obot-action"))).toBe(false);
     expect(siblings[0]!.soul.text).toBe(coder.soul.text);
+  });
+
+  test("the manifest persists hierarchy, injected capabilities and handlers", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Manifest", "app");
+    const lead = ledger.createAgent({ workspace: ws.id, name: "Lead", soul: "Own the project." });
+    const child = ledger.createChild(lead.id, { name: "Child", soul: "Do the subtask." })!;
+    expect(child.parent).toBe(lead.id);
+    expect(ledger.childrenOf(lead.id).map((agent) => agent.id)).toEqual([child.id]);
+
+    const manifest = ledger.putManifest(lead.id, {
+      skills: ["skill_review" as never],
+      plugins: [{
+        id: "plg_github" as never, name: "github", kind: "mcp",
+        command: ["npx", "-y", "@modelcontextprotocol/server-github"], enabled: true,
+      }],
+      subscriptions: [{
+        id: "sub_push" as never, when: "e.kind == 'push'", mode: "start",
+        handler: "orchestrator", goal: "Route ${where}", enabled: true,
+      }],
+    })!;
+    expect(manifest.skills).toEqual(["skill_review"]);
+    expect(manifest.plugins[0]?.kind).toBe("mcp");
+    expect(manifest.subscriptions[0]?.handler).toBe("orchestrator");
+    expect(ledger.manifest(child.id)?.parent).toBe(lead.id);
+
+    expect(() => ledger.updateAgent(lead.id, { parent: child.id })).toThrow(/cycle/);
+    expect(ledger.getAgent(child.id)?.parent).toBe(lead.id);
+  });
+
+  test("an orchestrator-handled subscription creates a coordinator task", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Orchestrate", "app");
+    const coder = ledger.createAgent({
+      workspace: ws.id,
+      name: "Coder",
+      soul: "Fix issues.",
+      subscriptions: [{
+        id: "sub_issue" as never, when: "e.kind == 'issue'", mode: "queue",
+        handler: "orchestrator", goal: "Fix ${where}", enabled: true,
+      }],
+      chat: { handles: ["coder"] },
+    });
+    const disposition = await ambient.intake({
+      id: "env_orchestrate", source: "src_hook" as never, kind: "issue", where: "repo#7",
+      actor: { id: "alice", isBot: false, isSelf: false }, addressed: [] as never[],
+      text: "flaky test", ts: 1, threads: [] as never[],
+    }, ws.id);
+    expect(disposition.outcome.kind).toBe("delivered");
+    const task = ledger.listTasks({ workspace: ws.id }).data.find((entry) => entry.goal.startsWith("Route for @coder"));
+    expect(task?.agent).toBe(ws.coordinator);
+    expect(task?.role).toBe("role_coordinator");
+    expect(task?.goal).toContain("Fix repo#7");
+    expect(task?.state).toBe("queued");
+    expect(coder.subscriptions[0]?.handler).toBe("orchestrator");
   });
 });
 

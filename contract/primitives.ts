@@ -7,6 +7,7 @@ export type ViewId = Id<"view">;
 export type AgentId = Id<"agt">;
 export type RoleId = Id<"role">;
 export type SkillId = Id<"skill">;
+export type PluginId = Id<"plg">;
 export type KnowledgeId = Id<"kn">;
 export type TemplateId = Id<"tpl">;
 export type PolicyId = Id<"pol">;

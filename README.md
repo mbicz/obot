@@ -4,7 +4,7 @@ A self-hosted control plane for a team of ambient, proactive agents. Events, sch
 
 **The ledger is the truth; an agent's context window is a disposable cache compiled from it.** Agents (who) play Roles (how) on Tasks (what), which execute as leased Runs in replaceable Sessions on any ACP runtime: omp, opencode, Claude Code, Codex, or Paseo as a broker.
 
-Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + an ambient-first Studio console**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, explicit agent event subscriptions, schedules/triggers/intake, a shared multi-agent room, a Management REST API, an AHP 1.1 session API, and a Home/Room/Bots/Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
+Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + an ambient-first Studio console**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, explicit agent event subscriptions, workspace manifests (primary/sibling/child hierarchy, injected skills/plugins, event handlers), schedules/triggers/intake, a shared multi-agent room, a Management REST API, an AHP 1.1 session API, and a Home/Room/Bots/Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
 
 The two wire APIs share one ledger: **Management** `/v1` (REST/OpenAPI) creates and controls workspaces, agents, schedules, triggers and tasks; **Session** `/ahp` (AHP 1.1 over WebSocket) synchronizes root, session and chat state. ACP stays downstream between obot and a runtime.
 
@@ -37,7 +37,7 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP proxy + happy-dom, 27 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 29 checks
 ```
 
 Spikes: [`context-engine`](spikes/context-engine) (S3, ledger + briefs + rollover) · [`outer-loop`](spikes/outer-loop) (S2, supervisor + recovery) · [`event-core`](spikes/event-core) (S0, CEL fast path) · [`paseo-hands`](spikes/paseo-hands) (S1, Paseo as runner).

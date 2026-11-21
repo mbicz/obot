@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
-  Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentSubscription, Attention, AttentionId,
+  Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
   Card, ChatMessage, CompletionContract, Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId,
-  Instant, Mandate, Note, Page, Role, RoleId, Run, RunId, Seq, ServerEvent, Session, SessionRef, SubscriptionId,
-  Task, TaskId, TaskState, Trigger, TriggerId, Workspace, WorkspaceId,
+  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Run, RunId, Seq, ServerEvent, Session, SessionRef,
+  SkillId, SubscriptionId, Task, TaskId, TaskState, Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -35,6 +35,25 @@ export const agentSlug = (name: string): string =>
 /** Room defaults: one handle, one concurrent turn, no automatic speaking. */
 export function defaultChatConfig(name: string): AgentChatConfig {
   return { handles: [agentSlug(name)], autoJoin: false, capacity: 1, spawnOnCapacity: false };
+}
+
+/** Older rows predate `handler`; default to the subscribed agent handling the event. */
+function normalizeSubscription(subscription: AgentSubscription): AgentSubscription {
+  return {
+    ...subscription,
+    when: subscription.when ?? "",
+    mode: subscription.mode === "queue" || subscription.mode === "observe" ? subscription.mode : "start",
+    handler: subscription.handler === "orchestrator" ? "orchestrator" : "self",
+    enabled: subscription.enabled !== false,
+  };
+}
+
+function normalizeSubscriptions(subscriptions: AgentSubscription[]): AgentSubscription[] {
+  return subscriptions.map(normalizeSubscription);
+}
+
+function normalizePlugins(plugins: PluginRef[]): PluginRef[] {
+  return plugins.map((plugin) => ({ ...plugin, enabled: plugin.enabled !== false }));
 }
 
 function normalizeChat(name: string, chat: Partial<AgentChatConfig> | undefined): AgentChatConfig {
@@ -386,6 +405,9 @@ export class Ledger {
     name: string;
     soul: string;
     roles?: RoleId[];
+    parent?: AgentId;
+    skills?: SkillId[];
+    plugins?: PluginRef[];
     subscriptions?: AgentSubscription[];
     chat?: Partial<AgentChatConfig>;
   }): Agent {
@@ -393,22 +415,37 @@ export class Ledger {
     const at = now();
     const chat = normalizeChat(input.name, input.chat);
     this.db.query(
-      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,subscriptions,chat,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.workspace, input.name, input.soul, 1, "active", JSON.stringify(input.subscriptions ?? []), JSON.stringify(chat), at, at);
+      `INSERT INTO agents
+       (id,workspace,name,soul,soul_version,state,parent,skills,plugins,subscriptions,chat,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.workspace, input.name, input.soul, 1, "active",
+      input.parent ?? null,
+      JSON.stringify(input.skills ?? []),
+      JSON.stringify(normalizePlugins(input.plugins ?? [])),
+      JSON.stringify(normalizeSubscriptions(input.subscriptions ?? [])),
+      JSON.stringify(chat), at, at,
+    );
     return this.getAgent(id)!;
   }
 
   ensureAgent(id: AgentId, workspace: WorkspaceId, name: string, soul: string): Agent {
     const at = now();
     this.db.query(
-      "INSERT INTO agents (id,workspace,name,soul,soul_version,state,subscriptions,chat,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-    ).run(id, workspace, name, soul, 1, "active", "[]", JSON.stringify(defaultChatConfig(name)), at, at);
+      `INSERT INTO agents
+       (id,workspace,name,soul,soul_version,state,parent,skills,plugins,subscriptions,chat,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
+    ).run(id, workspace, name, soul, 1, "active", null, "[]", "[]", "[]", JSON.stringify(defaultChatConfig(name)), at, at);
     return this.getAgent(id)!;
   }
 
   getAgent(id: AgentId): Agent | undefined {
     const r = this.db.query("SELECT * FROM agents WHERE id = ?").get(id) as
-      | { id: string; workspace: string; name: string; soul: string; soul_version: number; state: string; subscriptions: string | null; chat: string | null }
+      | {
+          id: string; workspace: string; name: string; soul: string; soul_version: number; state: string;
+          parent: string | null; skills: string | null; plugins: string | null;
+          subscriptions: string | null; chat: string | null;
+        }
       | null;
     if (!r) return undefined;
     return {
@@ -419,37 +456,129 @@ export class Ledger {
       roles: [],
       memory: { read: [{ kind: "workspace" }], pinnedBudgetBytes: 8_192 },
       identities: [],
-      subscriptions: parse<AgentSubscription[]>(r.subscriptions, []),
+      parent: (r.parent ?? undefined) as AgentId | undefined,
+      skills: parse<SkillId[]>(r.skills, []),
+      plugins: normalizePlugins(parse<PluginRef[]>(r.plugins, [])),
+      subscriptions: normalizeSubscriptions(parse<AgentSubscription[]>(r.subscriptions, [])),
       chat: normalizeChat(r.name, parse<Partial<AgentChatConfig>>(r.chat, {})),
       state: r.state as Agent["state"],
     };
   }
 
-  /** Update identity, room config and event subscriptions in one durable row. */
+  /** Update identity, hierarchy, injected capabilities, room config and subscriptions. */
   updateAgent(id: AgentId, patch: {
     name?: string;
     soul?: string;
+    parent?: AgentId;
+    skills?: SkillId[];
+    plugins?: PluginRef[];
     subscriptions?: AgentSubscription[];
     chat?: Partial<AgentChatConfig>;
   }): Agent | undefined {
     const existing = this.getAgent(id);
     if (!existing) return undefined;
+    if (patch.parent !== undefined) this.assertParent(id, patch.parent);
     const name = patch.name?.trim() || existing.name;
     const soul = patch.soul ?? existing.soul.text;
     const soulVersion = soul === existing.soul.text ? existing.soul.version : existing.soul.version + 1;
     const chat = normalizeChat(name, { ...existing.chat, ...patch.chat });
     this.db.query(
-      "UPDATE agents SET name = ?, soul = ?, soul_version = ?, subscriptions = ?, chat = ?, updated_at = ? WHERE id = ?",
+      `UPDATE agents SET name = ?, soul = ?, soul_version = ?, parent = ?, skills = ?, plugins = ?,
+       subscriptions = ?, chat = ?, updated_at = ? WHERE id = ?`,
     ).run(
       name,
       soul,
       soulVersion,
-      JSON.stringify(patch.subscriptions ?? existing.subscriptions),
+      patch.parent ?? existing.parent ?? null,
+      JSON.stringify(patch.skills ?? existing.skills),
+      JSON.stringify(normalizePlugins(patch.plugins ?? existing.plugins)),
+      JSON.stringify(normalizeSubscriptions(patch.subscriptions ?? existing.subscriptions)),
       JSON.stringify(chat),
       now(),
       id,
     );
     return this.getAgent(id);
+  }
+
+  /** The protocol object for one bot: hierarchy, injected capabilities and event bindings. */
+  manifest(id: AgentId): AgentManifest | undefined {
+    const agent = this.getAgent(id);
+    if (!agent) return undefined;
+    return {
+      agent: agent.id,
+      parent: agent.parent,
+      skills: agent.skills,
+      plugins: agent.plugins,
+      subscriptions: agent.subscriptions,
+    };
+  }
+
+  putManifest(id: AgentId, input: {
+    parent?: AgentId | null;
+    skills?: SkillId[];
+    plugins?: PluginRef[];
+    subscriptions?: AgentSubscription[];
+  }): AgentManifest | undefined {
+    const existing = this.getAgent(id);
+    if (!existing) return undefined;
+    if (typeof input.parent === "string") this.assertParent(id, input.parent);
+    const parent = input.parent === null ? null : input.parent ?? existing.parent ?? null;
+    this.db.query(
+      "UPDATE agents SET parent = ?, skills = ?, plugins = ?, subscriptions = ?, updated_at = ? WHERE id = ?",
+    ).run(
+      parent,
+      JSON.stringify(input.skills ?? existing.skills),
+      JSON.stringify(normalizePlugins(input.plugins ?? existing.plugins)),
+      JSON.stringify(normalizeSubscriptions(input.subscriptions ?? existing.subscriptions)),
+      now(),
+      id,
+    );
+    return this.manifest(id);
+  }
+
+  /** Create a child under a sibling. The child inherits the workspace, not the parent's soul. */
+  createChild(parentId: AgentId, input: {
+    name: string;
+    soul: string;
+    skills?: SkillId[];
+    plugins?: PluginRef[];
+    subscriptions?: AgentSubscription[];
+    chat?: Partial<AgentChatConfig>;
+  }): Agent | undefined {
+    const parent = this.getAgent(parentId);
+    if (!parent) return undefined;
+    return this.createAgent({
+      workspace: parent.workspace,
+      name: input.name,
+      soul: input.soul,
+      parent: parentId,
+      skills: input.skills,
+      plugins: input.plugins,
+      subscriptions: input.subscriptions,
+      chat: input.chat,
+    });
+  }
+
+  childrenOf(agentId: AgentId): Agent[] {
+    const rows = this.db.query("SELECT id FROM agents WHERE parent = ? ORDER BY created_at").all(agentId) as Array<{ id: string }>;
+    return rows.map((row) => this.getAgent(row.id as AgentId)!).filter(Boolean);
+  }
+
+  /** Reject a parent from another workspace, a self-parent, or a cycle. */
+  private assertParent(id: AgentId, parent: AgentId): void {
+    if (id === parent) throw new Error("invalid_parent: an agent cannot parent itself");
+    const agent = this.getAgent(id);
+    const candidate = this.getAgent(parent);
+    if (!agent || !candidate) throw new Error("invalid_parent: unknown agent");
+    if (agent.workspace !== candidate.workspace) throw new Error("invalid_parent: cross-workspace parent");
+    let cursor: AgentId | undefined = parent;
+    const seen = new Set<string>();
+    while (cursor) {
+      if (cursor === id) throw new Error("invalid_parent: cycle");
+      if (seen.has(cursor)) throw new Error("invalid_parent: cycle");
+      seen.add(cursor);
+      cursor = this.getAgent(cursor)?.parent;
+    }
   }
 
   /** Active agents that declare an event subscription. Intake evaluates these before routing. */
@@ -480,6 +609,9 @@ export class Ledger {
       workspace: template.workspace,
       name,
       soul: template.soul.text,
+      parent: template.parent,
+      skills: template.skills,
+      plugins: template.plugins,
       subscriptions: template.subscriptions,
       chat: { ...template.chat, handles: [...template.chat.handles.map((h) => `${h}-${suffix}`), agentSlug(name)] },
     });

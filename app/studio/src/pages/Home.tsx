@@ -42,6 +42,8 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
   const primary = agents.find((agent) => agent.id === workspace.coordinator);
   const primaryName = primary?.name ?? "Coordinator";
   const primaryInitial = primaryName.slice(0, 1).toUpperCase();
+  const siblings = agents.filter((agent) => agent.id !== primary?.id && !agent.parent);
+  const orphans = agents.filter((agent) => agent.parent && !agents.some((parent) => parent.id === agent.parent));
   const next = [...triggers]
     .filter((trigger) => trigger.enabled && trigger.nextFireAt)
     .sort((a, b) => Date.parse(a.nextFireAt!) - Date.parse(b.nextFireAt!))
@@ -104,22 +106,30 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
               <div><h3>Bots</h3><p>Each bot declares the events that wake it and the capabilities injected into its sessions.</p></div>
               <button type="button" className="btn btn-small" onClick={onOpenBots}>Manage</button>
             </div>
-            <div className="bot-grid" data-testid="home-bots">
-              {agents.length === 0 ? <div className="empty-line">No bots yet. Create one from Bots.</div> : agents.map((agent) => (
-                <article className="bot-card" key={agent.id}>
-                  <div className="bot-card-head">
-                    <span className="bot-orb">{agent.name.slice(0, 1).toUpperCase()}</span>
-                    <div><strong>{agent.name}</strong><span>@{agent.chat.handles[0]} · {agent.state}</span></div>
-                  </div>
-                  <p>{agent.soul.text}</p>
-                  <div className="bot-card-foot">
-                    <span className="pill">{agent.subscriptions.filter((sub) => sub.enabled).length} subscriptions</span>
-                    {agent.chat.autoJoin && <span className="pill">auto-join</span>}
-                    {agent.chat.spawnOnCapacity && <span className="pill">spawns</span>}
-                    <button type="button" className="btn btn-small" onClick={onOpenRoom}>Talk</button>
-                  </div>
-                </article>
-              ))}
+            <div className="team-tree" data-testid="home-bots">
+              {agents.length === 0 ? <div className="empty-line">No bots yet. Create one from Bots.</div> : (
+                <>
+                  {primary && <TreeRow agent={primary} primary onTalk={onOpenRoom} onConfigure={onOpenBots} />}
+                  {siblings.map((agent) => {
+                    const children = agents.filter((child) => child.parent === agent.id);
+                    return (
+                      <div className="tree-branch" key={agent.id}>
+                        <TreeRow agent={agent} onTalk={onOpenRoom} onConfigure={onOpenBots} />
+                        {children.length > 0 && (
+                          <div className="tree-children">
+                            {children.map((child) => (
+                              <TreeRow key={child.id} agent={child} child onTalk={onOpenRoom} onConfigure={onOpenBots} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {orphans.map((agent) => (
+                    <TreeRow key={agent.id} agent={agent} onTalk={onOpenRoom} onConfigure={onOpenBots} />
+                  ))}
+                </>
+              )}
             </div>
           </section>
 
@@ -181,6 +191,29 @@ export function HomePage({ api, workspace, epoch, onOpenRoom, onOpenBots, onOpen
             ))}
           </section>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function TreeRow({ agent, primary = false, child = false, onTalk, onConfigure }: {
+  agent: Agent;
+  primary?: boolean;
+  child?: boolean;
+  onTalk: () => void;
+  onConfigure: () => void;
+}) {
+  const subscriptions = agent.subscriptions.filter((sub) => sub.enabled).length;
+  return (
+    <div className={`tree-row${primary ? " tree-primary" : ""}${child ? " tree-child" : ""}`}>
+      <span className="bot-orb">{agent.name.slice(0, 1).toUpperCase()}</span>
+      <div className="tree-main">
+        <strong>{agent.name}{primary && <span className="pill">primary</span>}</strong>
+        <span>@{agent.chat.handles[0]} · {agent.state} · {subscriptions} subs · {agent.skills.length} skills · {agent.plugins.length} plugins</span>
+      </div>
+      <div className="tree-actions">
+        <button type="button" className="btn btn-small" onClick={onTalk}>Talk</button>
+        <button type="button" className="btn btn-small" onClick={onConfigure}>Configure</button>
       </div>
     </div>
   );

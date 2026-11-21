@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentChatConfig,
+  AgentManifest,
   AgentSubscription,
   Attention,
   ChatMessage,
@@ -199,10 +200,37 @@ export class ApiClient {
   updateAgent(agent: Agent["id"], patch: {
     name?: string;
     soul?: string;
+    parent?: Agent["id"];
+    skills?: Agent["skills"];
+    plugins?: Agent["plugins"];
     subscriptions?: AgentSubscription[];
     chat?: Partial<AgentChatConfig>;
   }): Promise<Agent> {
     return this.patch<Agent>(`/v1/agents/${encodeURIComponent(agent)}`, patch);
+  }
+
+  manifest(agent: Agent["id"]): Promise<AgentManifest> {
+    return this.get<AgentManifest>(`/v1/agents/${encodeURIComponent(agent)}/manifest`);
+  }
+
+  putManifest(agent: Agent["id"], manifest: {
+    parent?: Agent["id"] | null;
+    skills?: Agent["skills"];
+    plugins?: Agent["plugins"];
+    subscriptions?: AgentSubscription[];
+  }): Promise<AgentManifest> {
+    return this.put<AgentManifest>(`/v1/agents/${encodeURIComponent(agent)}/manifest`, manifest);
+  }
+
+  createChild(parent: Agent["id"], body: {
+    name: string;
+    soul: string;
+    skills?: Agent["skills"];
+    plugins?: Agent["plugins"];
+    subscriptions?: AgentSubscription[];
+    chat?: Partial<AgentChatConfig>;
+  }): Promise<Agent> {
+    return this.post<Agent>(`/v1/agents/${encodeURIComponent(parent)}:child`, body);
   }
 
   roles(): Promise<Page<Role>> {

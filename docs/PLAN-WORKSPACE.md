@@ -10,6 +10,23 @@ sources it listens to. An event can be handled by the orchestrator or directly b
 a sub-agent. Events enter through standard protocols (MCP push, webhooks,
 CloudEvents), not only a private REST call.
 
+## Status (2026-11-21)
+
+- **Phase 0 — eval baseline.** Landed. `app/eval/report.md` records DeepSeek V4.1
+  Flash passing all four scenarios; GLM 5.3 Flash and Qwen 3.8 Flash Next are
+  unavailable because the inference host is reserved by the DeepSeek lane.
+- **Phase 1 — manifest model and API.** Landed. Migration v8; `Agent.parent`,
+  `skills`, `plugins`; `AgentSubscription.handler`; `GET/PUT
+  /v1/agents/{id}/manifest`; `POST /v1/agents/{id}:child`; orchestrator-handled
+  subscriptions create a coordinator task.
+- **Phase 3 — workspace UX.** Landed in part. Home renders the primary/sibling/
+  child tree; Bots edits the manifest (parent, skills, plugins) and creates
+  children. The Work/Config tab consolidation is still open.
+- **Phase 2 — event protocol API.** Next: MCP `/mcp`, CloudEvents, webhook
+  signatures.
+- **Phase 4 — eval extension.** Next: `configure-from-room` and `child-agent`
+  scenarios.
+
 ## Current behaviour
 
 - `Agent` has a soul, subscriptions, and room config, but no parent, skills,
@@ -53,19 +70,19 @@ The tree is derived, never stored twice.
 
 ## Phases
 
-### Phase 1 — Manifest model and API
+### Phase 1 — Manifest model and API (landed)
 
 - Contract: `PluginId`, `PluginRef`, `Agent.parent`, `Agent.skills`,
   `Agent.plugins`, `AgentSubscription.handler`, `AgentManifest`.
 - Migration v8: `parent`, `skills`, `plugins` on `agents`.
 - Ledger: read/write the manifest; create a child with a parent; validate that a
-  child cannot parent itself or cross workspaces.
+  child cannot parent itself, cross workspaces, or form a cycle.
 - API: `GET/PUT /v1/agents/{id}/manifest`, `POST /v1/agents/{id}:child`.
 - Ambient: `handler: "self"` keeps today's direct run; `handler: "orchestrator"`
   creates a coordinator task for the event. The coordinator run can report a
   disposition; it cannot yet spawn work from a disposition (documented gap).
-- Verify: unit tests for manifest round-trip, hierarchy, and both handlers; the
-  existing app e2e stays green.
+- Verify: 34 app tests pass, including manifest round-trip, hierarchy/cycle
+  rejection, and both handlers; app e2e 34 checks and studio e2e 29 checks pass.
 
 ### Phase 2 — Event protocol API
 
@@ -78,7 +95,7 @@ The tree is derived, never stored twice.
 - Verify: an MCP client test pushes an event and observes a subscribed task; a
   CloudEvents POST does the same; a bad signature is rejected.
 
-### Phase 3 — Workspace UX
+### Phase 3 — Workspace UX (landed in part)
 
 - Replace the busy Home/Room/Bots split with one **Workspace** view:
   - primary agent header with a direct composer;
@@ -88,8 +105,10 @@ The tree is derived, never stored twice.
   - Needs you and recent results in a narrow side column.
 - Work (tasks/feed/needs-you) and Config (skills, sources, schedules, settings)
   are secondary tabs, not top-level destinations.
-- Verify: Studio e2e renders the tree, edits a manifest, and sends a primary-agent
-  turn; a screenshot at 1280×900 and 720×900 is inspected.
+- Landed: the tree, manifest editor (parent/skills/plugins), child creation and
+  primary-agent turn. The Work/Config tab consolidation remains open.
+- Verify: Studio e2e renders the tree, edits a manifest, creates a child, and
+  sends a primary-agent turn; screenshots at 1280×900 and 720×900 were inspected.
 
 ### Phase 4 — Eval extension
 

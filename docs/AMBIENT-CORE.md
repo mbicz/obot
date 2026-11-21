@@ -271,7 +271,17 @@ Agent event subscriptions are configuration on the agent row
 before event triggers or the decision router; `start` runs a task, `queue` leaves a
 durable queued task, and `observe` records the event as context without work.
 `goal` expands `${text}`, `${kind}` and `${where}`. Source allowlists still decide
-who may originate work.
+who may originate work. A subscription's `handler` chooses the actor: `self` runs
+the subscribed agent; `orchestrator` creates a coordinator task that names the
+subscribed agent. The coordinator run can report a disposition but cannot yet
+spawn work from it.
+
+`AgentManifest` (`GET/PUT /v1/agents/{id}/manifest`) is the protocol object for a
+bot: `parent`, injected `skills`, `plugins` (MCP servers or runtime tools), and the
+subscription list. A parent must be in the same workspace and cannot form a cycle;
+`POST /v1/agents/{id}:child` creates a child under a sibling. The workspace
+coordinator is the primary agent, siblings have no parent, and children point at
+the sibling that owns them. The tree is derived from `parent`, never stored twice.
 - `session/chatUpdated` and `session/activityChanged` for session projections.
 
 A client `turnId` maps to `in_ahp_<hash(turnId)>` and is stored in `ahp_turns`,
@@ -342,7 +352,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 32 tests pass, 196 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 34 tests pass, 210 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -351,8 +361,10 @@ Measured results on 2026-11-20:
   negotiation, ping, root/session/chat snapshots, `listSessions`, live action, reconnect
   replay, unsupported-version error, `dispatchAction` turn stream, active turn snapshot,
   idempotent re-dispatch, rejection envelope, and `chat/error` on failure), plus agent
-  subscriptions (durable config, intake precedence, `${text}`/`${where}` expansion) and
-  the room (`@mention` routing, coordinator auto-join, typed spawn control block).
+  subscriptions (durable config, intake precedence, `${text}`/`${where}` expansion),
+  the room (`@mention` routing, coordinator auto-join, typed spawn control block), and
+  the manifest (hierarchy/cycle rejection, skills/plugins round-trip, orchestrator
+  handler creating a coordinator task).
 - `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
   a task through the task form, answers its Needs-you question, and requires the task to reach
   `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
@@ -361,14 +373,15 @@ Measured results on 2026-11-20:
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
 - `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
   resume, CLI client, and the ACP provider.
-- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 27 checks. It
+- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 29 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
   turn produces two speaker-named parts and one completion, and renders the shipped React
   app through `happy-dom` to land on Home, send a room turn, create a bot, save an explicit
-  event subscription, and create a schedule and task through the Management API.
-- Contract: typecheck, check (80 requirements / 130 operations), generated-file check, and
+  event subscription, save injected skills in the manifest, create a child, and create a
+  schedule and task through the Management API.
+- Contract: typecheck, check (80 requirements / 134 operations), generated-file check, and
   Redocly lint pass.
 
 Real external checks:

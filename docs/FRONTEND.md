@@ -32,9 +32,9 @@ owner bubble; Bots uses inset wells for manifests and subscriptions.
 
 | Page | API | What it proves |
 |---|---|---|
-| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | the ambient team at a glance: bots, subscriptions, recent results, needs-you, next runs |
+| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks`, `/v1/triggers` | primary-agent dial, the sibling/child tree, recent results, needs-you, next runs |
 | Room | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → one or more `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
-| Bots | `/v1/agents`, `/v1/roles` | identity, `@handles`, auto-join/capacity/spawn, and explicit event subscriptions; create/pause/resume/archive/spawn |
+| Bots | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/roles`, `/v1/sources` | identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, and explicit event subscriptions; create/pause/resume/archive/spawn/child |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |
 | Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks and leased runs |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
@@ -44,10 +44,17 @@ owner bubble; Bots uses inset wells for manifests and subscriptions.
 
 A bot's `subscriptions` live on the agent row (`PATCH /v1/agents/{id}`), not in a
 prompt or a harness convention. The Bots detail panel edits them: CEL over the
-normalized envelope `e`, a mode (`start`, `queue`, `observe`), an optional source,
-and a goal template (`${text}`, `${kind}`, `${where}`). Intake evaluates enabled
-subscriptions before triggers or the decision router, so the same event always
-wakes the same agents without a model call.
+normalized envelope `e`, a mode (`start`, `queue`, `observe`), a handler (`self`
+or `orchestrator`), an optional source, and a goal template (`${text}`,
+`${kind}`, `${where}`). Intake evaluates enabled subscriptions before triggers or
+the decision router, so the same event always wakes the same agents without a
+model call.
+
+The same panel edits the **manifest**: `parent` (none, or a sibling), injected
+skills and MCP/tool plugins, and child creation. The Home tree renders the
+primary agent, its siblings and their children; a child is indented under the
+sibling that owns it. A cycle or a cross-workspace parent is rejected at the API
+boundary.
 
 ## The room routes by mention
 
@@ -104,7 +111,7 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 27
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 29
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -116,7 +123,8 @@ predicates:
 - the same durable turns are in the AHP chat snapshot;
 - the shipped React app lands on Home, shows AHP connected, opens the Room, sends
   a chat turn through the composer, and renders the reply;
-- the UI creates a bot, saves an explicit event subscription, and creates a
+- the UI creates a bot, saves an explicit event subscription, saves injected
+  skills in the manifest, creates a child under its parent, and creates a
   schedule trigger and a durable task through the Management API;
 - Settings shows the API/AHP endpoints.
 

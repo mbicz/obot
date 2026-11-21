@@ -1315,6 +1315,24 @@
                 },
                 "description": "Own identities per external system; never shared with another agent."
               },
+              "parent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "The agent that owns this one. Omitted for the primary agent and for top-level siblings; set for a child. The tree is derived from this field."
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SkillId"
+                },
+                "description": "Skill bundles injected into every session of this agent."
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PluginRef"
+                },
+                "description": "MCP servers and tools injected into every session of this agent."
+              },
               "subscriptions": {
                 "type": "array",
                 "items": {
@@ -1338,7 +1356,9 @@
               "identities",
               "memory",
               "name",
+              "plugins",
               "roles",
+              "skills",
               "soul",
               "subscriptions",
               "workspace"
@@ -1421,6 +1441,14 @@
                 ],
                 "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
               },
+              "handler": {
+                "type": "string",
+                "enum": [
+                  "self",
+                  "orchestrator"
+                ],
+                "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
+              },
               "source": {
                 "$ref": "#/$defs/SourceId",
                 "description": "Restrict to one source. Omit to accept every source the agent can see."
@@ -1448,6 +1476,7 @@
               "id",
               "when",
               "mode",
+              "handler",
               "enabled"
             ],
             "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
@@ -1496,7 +1525,15 @@
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
+          "Id_plg": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
           "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_skill": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
@@ -1515,6 +1552,55 @@
           "Id_ws": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "PluginId": {
+            "$ref": "#/$defs/Id_plg"
+          },
+          "PluginRef": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/PluginId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "mcp",
+                  "tool"
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
+              },
+              "url": {
+                "type": "string",
+                "description": "HTTP MCP endpoint."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables passed to the server; secret values are references, never literals."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "enabled"
+            ],
+            "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
           },
           "RoleId": {
             "$ref": "#/$defs/Id_role"
@@ -1583,6 +1669,9 @@
               }
             ],
             "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+          },
+          "SkillId": {
+            "$ref": "#/$defs/Id_skill"
           },
           "SourceId": {
             "$ref": "#/$defs/Id_src"
@@ -1713,6 +1802,24 @@
                 },
                 "description": "Own identities per external system; never shared with another agent."
               },
+              "parent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "The agent that owns this one. Omitted for the primary agent and for top-level siblings; set for a child. The tree is derived from this field."
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SkillId"
+                },
+                "description": "Skill bundles injected into every session of this agent."
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PluginRef"
+                },
+                "description": "MCP servers and tools injected into every session of this agent."
+              },
               "subscriptions": {
                 "type": "array",
                 "items": {
@@ -1810,6 +1917,14 @@
                 ],
                 "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
               },
+              "handler": {
+                "type": "string",
+                "enum": [
+                  "self",
+                  "orchestrator"
+                ],
+                "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
+              },
               "source": {
                 "$ref": "#/$defs/SourceId",
                 "description": "Restrict to one source. Omit to accept every source the agent can see."
@@ -1837,6 +1952,7 @@
               "id",
               "when",
               "mode",
+              "handler",
               "enabled"
             ],
             "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
@@ -1885,7 +2001,15 @@
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
+          "Id_plg": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
           "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_skill": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
           },
@@ -1904,6 +2028,55 @@
           "Id_ws": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "PluginId": {
+            "$ref": "#/$defs/Id_plg"
+          },
+          "PluginRef": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/PluginId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "mcp",
+                  "tool"
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
+              },
+              "url": {
+                "type": "string",
+                "description": "HTTP MCP endpoint."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables passed to the server; secret values are references, never literals."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "enabled"
+            ],
+            "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
           },
           "RoleId": {
             "$ref": "#/$defs/Id_role"
@@ -1972,6 +2145,9 @@
               }
             ],
             "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+          },
+          "SkillId": {
+            "$ref": "#/$defs/Id_skill"
           },
           "SourceId": {
             "$ref": "#/$defs/Id_src"
@@ -2121,6 +2297,480 @@
           "Id_agt": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_agents_by_id_manifest",
+      "description": "GET /v1/agents/{id}/manifest: Read one bot's manifest: parent, injected skills/plugins and event bindings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/AgentId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          }
+        }
+      }
+    },
+    {
+      "name": "put_agents_by_id_manifest",
+      "description": "PUT /v1/agents/{id}/manifest: Replace a bot's manifest. A parent must be in the same workspace and cannot form a cycle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/AgentId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "parent": {
+                "$ref": "#/$defs/AgentId"
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SkillId"
+                }
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PluginRef"
+                }
+              },
+              "subscriptions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentSubscription"
+                }
+              }
+            },
+            "required": [
+              "skills",
+              "plugins",
+              "subscriptions"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "AgentSubscription": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SubscriptionId"
+              },
+              "when": {
+                "$ref": "#/$defs/Cel",
+                "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "queue",
+                  "observe"
+                ],
+                "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+              },
+              "handler": {
+                "type": "string",
+                "enum": [
+                  "self",
+                  "orchestrator"
+                ],
+                "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
+              },
+              "source": {
+                "$ref": "#/$defs/SourceId",
+                "description": "Restrict to one source. Omit to accept every source the agent can see."
+              },
+              "role": {
+                "$ref": "#/$defs/RoleId",
+                "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+              },
+              "goal": {
+                "type": "string",
+                "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Advisory labels such as `github.pull_request`; `when` decides."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "when",
+              "mode",
+              "handler",
+              "enabled"
+            ],
+            "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
+          },
+          "Cel": {
+            "type": "string",
+            "description": "CEL expression over a typed variable (see the operation or field that takes it)."
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_plg": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_skill": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_src": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_sub": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "PluginId": {
+            "$ref": "#/$defs/Id_plg"
+          },
+          "PluginRef": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/PluginId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "mcp",
+                  "tool"
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
+              },
+              "url": {
+                "type": "string",
+                "description": "HTTP MCP endpoint."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables passed to the server; secret values are references, never literals."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "enabled"
+            ],
+            "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
+          },
+          "RoleId": {
+            "$ref": "#/$defs/Id_role"
+          },
+          "SkillId": {
+            "$ref": "#/$defs/Id_skill"
+          },
+          "SourceId": {
+            "$ref": "#/$defs/Id_src"
+          },
+          "SubscriptionId": {
+            "$ref": "#/$defs/Id_sub"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_agents_by_id_child",
+      "description": "POST /v1/agents/{id}:child: Create a child bot under a sibling; the child inherits the workspace, not the parent's soul.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/AgentId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "soul": {
+                "type": "string"
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SkillId"
+                }
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PluginRef"
+                }
+              },
+              "subscriptions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentSubscription"
+                }
+              },
+              "chat": {
+                "type": "object",
+                "properties": {
+                  "handles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
+                  },
+                  "autoJoin": {
+                    "type": "boolean",
+                    "description": "Speak without being mentioned when another agent has just spoken."
+                  },
+                  "capacity": {
+                    "type": "number",
+                    "description": "Concurrent chat turns before the agent is at capacity."
+                  },
+                  "spawnOnCapacity": {
+                    "type": "boolean",
+                    "description": "Clone this agent for a turn that exceeds capacity."
+                  }
+                }
+              }
+            },
+            "required": [
+              "name",
+              "soul"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "AgentSubscription": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SubscriptionId"
+              },
+              "when": {
+                "$ref": "#/$defs/Cel",
+                "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "queue",
+                  "observe"
+                ],
+                "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+              },
+              "handler": {
+                "type": "string",
+                "enum": [
+                  "self",
+                  "orchestrator"
+                ],
+                "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
+              },
+              "source": {
+                "$ref": "#/$defs/SourceId",
+                "description": "Restrict to one source. Omit to accept every source the agent can see."
+              },
+              "role": {
+                "$ref": "#/$defs/RoleId",
+                "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+              },
+              "goal": {
+                "type": "string",
+                "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Advisory labels such as `github.pull_request`; `when` decides."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "when",
+              "mode",
+              "handler",
+              "enabled"
+            ],
+            "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
+          },
+          "Cel": {
+            "type": "string",
+            "description": "CEL expression over a typed variable (see the operation or field that takes it)."
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_plg": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_role": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_skill": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_src": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_sub": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "PluginId": {
+            "$ref": "#/$defs/Id_plg"
+          },
+          "PluginRef": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/PluginId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "mcp",
+                  "tool"
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
+              },
+              "url": {
+                "type": "string",
+                "description": "HTTP MCP endpoint."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables passed to the server; secret values are references, never literals."
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "enabled"
+            ],
+            "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
+          },
+          "RoleId": {
+            "$ref": "#/$defs/Id_role"
+          },
+          "SkillId": {
+            "$ref": "#/$defs/Id_skill"
+          },
+          "SourceId": {
+            "$ref": "#/$defs/Id_src"
+          },
+          "SubscriptionId": {
+            "$ref": "#/$defs/Id_sub"
           }
         }
       }

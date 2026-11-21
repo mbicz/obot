@@ -338,6 +338,18 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE agents ADD COLUMN chat TEXT NOT NULL DEFAULT '{}';
     `,
   },
+  {
+    version: 8,
+    name: "agent-manifest-and-hierarchy",
+    sql: `
+      -- One primary agent owns a workspace; siblings have no parent; children point at
+      -- the sibling that owns them. The tree is derived, never stored twice.
+      ALTER TABLE agents ADD COLUMN parent TEXT;
+      -- Skill bundles and MCP/tool plugins injected into every session of the agent.
+      ALTER TABLE agents ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE agents ADD COLUMN plugins TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

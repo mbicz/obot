@@ -7,6 +7,7 @@ import type {
   Duration,
   Instant,
   KnowledgeId,
+  PluginId,
   PolicyId,
   RevisionId,
   RoleId,
@@ -63,6 +64,15 @@ export interface Agent {
   memory: { read: Scope[]; pinnedBudgetBytes: number };
   /** Own identities per external system; never shared with another agent. @req AUT-6 */
   identities: Array<{ system: "github" | "slack" | "linear" | "email"; handle: string; credential: string }>;
+  /**
+   * The agent that owns this one. Omitted for the primary agent and for top-level
+   * siblings; set for a child. The tree is derived from this field. @req IDN-1
+   */
+  parent?: AgentId;
+  /** Skill bundles injected into every session of this agent. @req CTX-10 */
+  skills: SkillId[];
+  /** MCP servers and tools injected into every session of this agent. @req EXE-1 */
+  plugins: PluginRef[];
   /** Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing. @req TRG-2 TRG-3 AUT-8 */
   subscriptions: AgentSubscription[];
   /** Participation in the workspace chat room. @req IDN-1 HUM-2 */
@@ -70,6 +80,38 @@ export interface Agent {
   activeHours?: ActiveHours;
   budget?: Budget;
   state: "active" | "paused" | "archived";
+}
+
+/**
+ * A capability injected into an agent's sessions. `mcp` is a server the runtime
+ * starts or connects to; `tool` is a named tool already present in the runtime.
+ * The manifest API is the protocol; the runtime adapter consumes it. @req EXE-1
+ */
+export interface PluginRef {
+  id: PluginId;
+  name: string;
+  kind: "mcp" | "tool";
+  /** stdio command for an MCP server, e.g. `["npx", "-y", "@modelcontextprotocol/server-github"]`. */
+  command?: string[];
+  /** HTTP MCP endpoint. */
+  url?: string;
+  /** Environment variables passed to the server; secret values are references, never literals. */
+  env?: Record<string, string>;
+  enabled: boolean;
+}
+
+/**
+ * The protocol object for one bot's injected capabilities and event bindings.
+ * `subscriptions` is the source of truth; `handler` on each subscription says
+ * whether the subscribed agent or the workspace coordinator handles the event.
+ * @req IDN-1 TRG-2 AUT-8
+ */
+export interface AgentManifest {
+  agent: AgentId;
+  parent?: AgentId;
+  skills: SkillId[];
+  plugins: PluginRef[];
+  subscriptions: AgentSubscription[];
 }
 
 /**
@@ -87,6 +129,8 @@ export interface AgentSubscription {
   when: Cel;
   /** `start` runs a task now; `queue` creates a durable queued task; `observe` records context only. */
   mode: "start" | "queue" | "observe";
+  /** Who handles a match: the subscribed agent (`self`) or the workspace coordinator. @req TRG-2 */
+  handler: "self" | "orchestrator";
   /** Restrict to one source. Omit to accept every source the agent can see. */
   source?: SourceId;
   /** Role to execute as. Defaults to the agent's first role or `role_worker`. */

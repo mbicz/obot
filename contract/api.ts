@@ -1,5 +1,5 @@
 import type { Action, Credential, Grant } from "./authority";
-import type { ConfigRevision, Knowledge, NotificationPrefs, Policy, Role, Skill, Template, View, Workspace, Agent, Budget } from "./config";
+import type { AgentChatConfig, AgentManifest, AgentSubscription, ConfigRevision, Knowledge, NotificationPrefs, PluginRef, Policy, Role, Skill, Template, View, Workspace, Agent, Budget } from "./config";
 import type { Brief, Consolidation, Entry, EntryKind, Note, RecallHit } from "./context";
 import type { ServerEvent, ServerEventType } from "./events";
 import type { Envelope, EventDisposition, Firing, Source, Trigger } from "./intake";
@@ -84,6 +84,12 @@ export interface ControlApi {
   "POST /v1/agents/{id}:archive": { path: { id: AgentId }; res: Agent };
   /** Clone an agent's soul, subscriptions and room config into a sibling with a fresh handle. @req IDN-1 HUM-2 @scope write @limit write */
   "POST /v1/agents/{id}:spawn": { path: { id: AgentId }; res: Agent };
+  /** Read one bot's manifest: parent, injected skills/plugins and event bindings. @req IDN-1 TRG-2 AUT-8 @scope read @limit read */
+  "GET /v1/agents/{id}/manifest": { path: { id: AgentId }; res: AgentManifest };
+  /** Replace a bot's manifest. A parent must be in the same workspace and cannot form a cycle. @req IDN-1 TRG-2 AUT-8 @scope write @limit write */
+  "PUT /v1/agents/{id}/manifest": { path: { id: AgentId }; body: Omit<AgentManifest, "agent">; res: AgentManifest };
+  /** Create a child bot under a sibling; the child inherits the workspace, not the parent's soul. @req IDN-1 @scope write @limit write */
+  "POST /v1/agents/{id}:child": { path: { id: AgentId }; body: { name: string; soul: string; skills?: SkillId[]; plugins?: PluginRef[]; subscriptions?: AgentSubscription[]; chat?: Partial<AgentChatConfig> }; res: Agent };
   /** Portable agent file (no secrets). @req IDN-5 @scope read @limit read */
   "GET /v1/agents/{id}:export": { path: { id: AgentId }; res: AgentFile };
   /** Import an agent file into a workspace; notes arrive as owner-written versions. @req IDN-5 @scope admin @limit write */
