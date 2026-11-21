@@ -28,6 +28,14 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
 
 export class CommandConflict extends Error {}
 
+/** A user-generated A2UI profile surface pinned to one bot. */
+export interface AgentSurface {
+  agent: AgentId;
+  workspace: WorkspaceId;
+  messages: unknown[];
+  updatedAt: string;
+}
+
 /** Lowercase room handle derived from a display name. */
 export const agentSlug = (name: string): string =>
   name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "agent";
@@ -562,6 +570,35 @@ export class Ledger {
   childrenOf(agentId: AgentId): Agent[] {
     const rows = this.db.query("SELECT id FROM agents WHERE parent = ? ORDER BY created_at").all(agentId) as Array<{ id: string }>;
     return rows.map((row) => this.getAgent(row.id as AgentId)!).filter(Boolean);
+  }
+
+  /** The pinned profile surface, if the user generated one after deployment. */
+  agentSurface(agentId: AgentId): AgentSurface | undefined {
+    const row = this.db.query("SELECT agent, workspace, messages, updated_at FROM agent_surfaces WHERE agent = ?").get(agentId) as
+      | { agent: string; workspace: string; messages: string; updated_at: string }
+      | null;
+    if (!row) return undefined;
+    return {
+      agent: row.agent as AgentId,
+      workspace: row.workspace as WorkspaceId,
+      messages: parse<unknown[]>(row.messages, []),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  putAgentSurface(agentId: AgentId, messages: unknown[]): AgentSurface | undefined {
+    const agent = this.getAgent(agentId);
+    if (!agent) return undefined;
+    this.db.query(
+      "INSERT INTO agent_surfaces (agent, workspace, messages, updated_at) VALUES (?,?,?,?) " +
+      "ON CONFLICT(agent) DO UPDATE SET messages = excluded.messages, updated_at = excluded.updated_at",
+    ).run(agent.id, agent.workspace, JSON.stringify(messages), now());
+    return this.agentSurface(agent.id);
+  }
+
+  deleteAgentSurface(agentId: AgentId): boolean {
+    const result = this.db.query("DELETE FROM agent_surfaces WHERE agent = ?").run(agentId);
+    return result.changes > 0;
   }
 
   /** Reject a parent from another workspace, a self-parent, or a cycle. */

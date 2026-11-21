@@ -27,6 +27,13 @@ export interface ApiErrorBody {
   detail?: unknown;
 }
 
+export interface AgentSurface {
+  agent: string;
+  workspace: string;
+  messages: unknown[];
+  updatedAt: string;
+}
+
 export class ApiFailure extends Error {
   constructor(
     readonly status: number,
@@ -232,6 +239,24 @@ export class ApiClient {
     chat?: Partial<AgentChatConfig>;
   }): Promise<Agent> {
     return this.post<Agent>(`/v1/agents/${encodeURIComponent(parent)}:child`, body);
+  }
+
+  /** A user-generated A2UI profile surface, or undefined when the default applies. */
+  async agentSurface(agent: Agent["id"]): Promise<AgentSurface | undefined> {
+    try {
+      return await this.get<AgentSurface>(`/v1/agents/${encodeURIComponent(agent)}/surface`);
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  putAgentSurface(agent: Agent["id"], messages: unknown[]): Promise<AgentSurface> {
+    return this.put<AgentSurface>(`/v1/agents/${encodeURIComponent(agent)}/surface`, { messages });
+  }
+
+  deleteAgentSurface(agent: Agent["id"]): Promise<{ removed: boolean }> {
+    return this.delete<{ removed: boolean }>(`/v1/agents/${encodeURIComponent(agent)}/surface`);
   }
 
   roles(): Promise<Page<Role>> {

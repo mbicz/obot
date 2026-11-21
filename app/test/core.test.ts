@@ -107,13 +107,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces"]) {
       expect(names).toContain(name);
     }
   });

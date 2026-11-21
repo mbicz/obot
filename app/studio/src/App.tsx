@@ -15,9 +15,9 @@ import { SettingsPage } from "./pages/Settings.tsx";
 type Page = "home" | "room" | "agents" | "attention" | "tasks" | "schedules" | "settings";
 
 const NAV: Array<{ id: Page; label: string; hint: string; icon: Parameters<typeof Icon>[0]["name"]; group: string }> = [
-  { id: "home", label: "Home", hint: "Your ambient team", icon: "home", group: "Ambient" },
-  { id: "room", label: "Room", hint: "One conversation, every agent", icon: "room", group: "Ambient" },
-  { id: "agents", label: "Bots", hint: "Identity, room handles and event subscriptions", icon: "bot", group: "Ambient" },
+  { id: "home", label: "Home", hint: "Your team at a glance", icon: "home", group: "Workspace" },
+  { id: "room", label: "Room", hint: "One conversation, every bot", icon: "room", group: "Workspace" },
+  { id: "agents", label: "Team", hint: "People, profiles and how they work", icon: "bot", group: "Workspace" },
   { id: "attention", label: "Needs you", hint: "Owner decisions", icon: "attention", group: "Work" },
   { id: "tasks", label: "Tasks", hint: "Durable work", icon: "task", group: "Work" },
   { id: "schedules", label: "Schedules", hint: "Triggers and checks", icon: "clock", group: "Work" },
@@ -38,6 +38,8 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const [page, setPage] = useState<Page>("home");
   const [taskFocus, setTaskFocus] = useState<Task["id"]>();
   const [agentFocus, setAgentFocus] = useState<string>();
+  const [roomPrompt, setRoomPrompt] = useState("");
+  const [roomKey, setRoomKey] = useState(0);
   const [epoch, setEpoch] = useState(0);
   const [bootError, setBootError] = useState<string>();
   const [health, setHealth] = useState<Health>();
@@ -47,7 +49,6 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const [, setSession] = useState<SessionState>();
   const [chat, setChat] = useState<ChatState>();
   const [ahp, setAhp] = useState<AhpConnection>();
-  const [serverSeq, setServerSeq] = useState(0);
   const workspaceRef = useRef(workspaceId);
   workspaceRef.current = workspaceId;
 
@@ -73,7 +74,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
       onSession: (next) => { if (!disposed) setSession(next); },
       onChat: (next) => { if (!disposed) setChat(next); },
       onChatUpdated: () => { if (!disposed) setEpoch((value) => value + 1); },
-      onServerSeq: (seq) => { if (!disposed) setServerSeq(seq); },
+      onServerSeq: () => {},
     });
     setAhp(connection);
     void connection.start().catch((cause: unknown) => {
@@ -85,6 +86,17 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const refresh = () => setEpoch((value) => value + 1);
   const openTask = (task: string) => { setTaskFocus(task as Task["id"]); setPage("tasks"); };
   const openBot = (agent: string) => { setAgentFocus(agent); setPage("agents"); };
+  const openRoomWith = (handle: string) => {
+    setRoomPrompt(`@${handle} `);
+    setRoomKey((value) => value + 1);
+    setPage("room");
+  };
+  const customizeBot = (agent: { chat: { handles: string[] }; id: string }) => {
+    const handle = agent.chat.handles[0] ?? agent.id;
+    setRoomPrompt(`@${handle} design your profile surface: a short header, an About section and a Team section. Use A2UI 1.0.`);
+    setRoomKey((value) => value + 1);
+    setPage("room");
+  };
   const answerAttention = async (attention: Attention["id"], option: string) => {
     await api.answerAttention(attention, { text: option, option });
     refresh();
@@ -140,12 +152,8 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
         <div className="sidebar-foot">
           <div className="connection-row">
             <span className={`status-dot status-${ahpStatus}`} />
-            <div>
-              <strong data-testid="ahp-status">AHP {ahpStatus}</strong>
-              <span data-testid="ahp-detail">{ahpDetail || "no session"} · seq {serverSeq || "—"}</span>
-            </div>
+            <strong data-testid="ahp-status">{ahpStatus === "connected" ? "Live" : ahpStatus}</strong>
           </div>
-          <code>{api.base}</code>
         </div>
       </aside>
       <main className="main-pane">
@@ -168,13 +176,13 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
             </div>
           )}
           {workspace && page === "home" && (
-            <HomePage api={api} workspace={workspace} epoch={epoch} onOpenRoom={() => setPage("room")} onOpenBots={() => setPage("agents")} onOpenBot={openBot} onOpenTask={openTask} onAnswerAttention={answerAttention} />
+            <HomePage api={api} workspace={workspace} epoch={epoch} onOpenBots={() => setPage("agents")} onOpenBot={openBot} onTalkTo={openRoomWith} onOpenTask={openTask} onAnswerAttention={answerAttention} />
           )}
           {workspace && page === "room" && (
-            <ChatPage api={api} workspace={workspace} ahp={ahp} ahpStatus={ahpStatus} ahpDetail={ahpDetail} root={root} chat={chat} />
+            <ChatPage api={api} workspace={workspace} ahp={ahp} ahpStatus={ahpStatus} ahpDetail={ahpDetail} root={root} chat={chat} initialDraft={roomPrompt} draftKey={roomKey} onSeedConsumed={() => setRoomPrompt("")} />
           )}
           {workspace && page === "agents" && (
-            <AgentsPage api={api} workspace={workspace} epoch={epoch} focusAgent={agentFocus} onChanged={refresh} onOpenRoom={() => setPage("room")} />
+            <AgentsPage api={api} workspace={workspace} epoch={epoch} focusAgent={agentFocus} onChanged={refresh} onTalkTo={openRoomWith} onCustomize={customizeBot} />
           )}
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}

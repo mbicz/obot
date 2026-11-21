@@ -77,6 +77,11 @@ Session boundary:
   sibling. The workspace coordinator is the primary agent; siblings have no
   parent; children point at the sibling that owns them. The tree is derived, not
   stored twice.
+- **`AgentSurface`** (`GET/PUT/DELETE /v1/agents/{id}/surface`) is the generated
+  A2UI profile surface pinned to one bot. The body is the raw A2UI message array
+  (capped at 200 KB); the Studio replays it through the same reducer as a chat
+  surface. The default profile is rendered by the Studio, so deleting the row
+  restores it.
 
 A room round is bounded. Every reply is a durable `chat.agent` entry; a turn may
 collect several markdown parts, each identified by its speaker. `chat.round`

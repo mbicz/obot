@@ -350,6 +350,20 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE agents ADD COLUMN plugins TEXT NOT NULL DEFAULT '[]';
     `,
   },
+  {
+    version: 9,
+    name: "agent-profile-surfaces",
+    sql: `
+      -- A user-generated A2UI surface pinned to one bot's profile. The default profile
+      -- is rendered by the Studio; this row overrides it after deployment.
+      CREATE TABLE IF NOT EXISTS agent_surfaces (
+        agent TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        messages TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

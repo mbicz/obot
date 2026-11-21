@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Agent, Attention, Card } from "../../../contract/index.ts";
 
 type IconName = "home" | "room" | "bot" | "attention" | "task" | "clock" | "settings";
@@ -44,6 +44,30 @@ export function formatTime(value?: string): string {
 
 export function shortId(value: string): string {
   return value.length > 18 ? `${value.slice(0, 10)}…${value.slice(-4)}` : value;
+}
+
+/** A person-shaped avatar: initials, a stable hue, and a presence dot. */
+export function Avatar({ name, id, size = "md", state }: {
+  name: string;
+  id: string;
+  size?: "sm" | "md" | "lg";
+  state?: string;
+}): ReactNode {
+  const initials = name.split(/\s+/).filter(Boolean).map((word) => word[0]!.toUpperCase()).slice(0, 2).join("") || "?";
+  let hue = 0;
+  for (const char of id) hue = (hue * 31 + char.charCodeAt(0)) % 360;
+  return (
+    <span className={`avatar avatar-${size}`} style={{ "--hue": hue } as CSSProperties} data-state={state ?? "active"} aria-hidden="true">
+      {initials}
+      <i className={`avatar-presence presence-${state ?? "active"}`} />
+    </span>
+  );
+}
+
+export function presenceLabel(state?: string): string {
+  if (state === "paused") return "away";
+  if (state === "archived") return "archived";
+  return "available";
 }
 
 /** Minimal safe markdown: paragraphs, lists, fenced code, inline code and bold. */

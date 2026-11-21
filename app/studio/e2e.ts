@@ -235,13 +235,13 @@ try {
   root.render(React.createElement(App, { initialWorkspaceId: workspace.id }));
 
   await waitFor(() => document.querySelector('[data-testid="workspace-select"]'), 15_000, "workspace select");
-  await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected"), 15_000, "AHP connected");
+  await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live"), 15_000, "AHP connected");
   check("studio lands on the ambient home", Boolean(document.querySelector('[data-testid="page-home"]')));
-  check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected") ?? false);
-  await waitFor(() => document.querySelector('[data-testid="workspace-surface"] .a2ui-surface'), 10_000, "workspace surface");
-  check("home renders the A2UI workspace surface",
-    document.querySelector('[data-testid="workspace-surface"]')?.textContent?.includes("Team") ?? false,
-    document.querySelector('[data-testid="workspace-surface"]')?.textContent?.slice(0, 120));
+  check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live") ?? false);
+  await waitFor(() => document.querySelector('[data-testid="people-roster"]'), 10_000, "people roster");
+  check("home shows the bot roster",
+    document.querySelector('[data-testid="people-roster"]')?.textContent?.includes("Coder") ?? false,
+    document.querySelector('[data-testid="people-roster"]')?.textContent?.slice(0, 120));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
@@ -261,10 +261,28 @@ try {
       document.querySelector('[data-testid="chat-transcript"]')?.textContent?.includes("Surface from the agent.") ?? false);
     check("studio strips the A2UI fence from the prose",
       !(document.querySelector('[data-testid="chat-transcript"]')?.textContent ?? "").includes('"createSurface"'));
+    const pinButton = document.querySelector<HTMLButtonElement>('[data-testid="chat-transcript"] .surface-pin');
+    check("studio offers to pin an agent surface to a profile", Boolean(pinButton));
+    pinButton?.click();
+    await waitFor(() => document.body.textContent?.includes("Pinned to that profile."), 10_000, "surface pinned");
+    const pinned = await json<{ agent: string; messages: unknown[] }>(`${api}/v1/agents/${workspace.coordinator}/surface`);
+    check("studio pins a generated surface to the bot", pinned.messages.length > 0, `${pinned.messages.length} messages`);
   }
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
-  await waitFor(() => document.querySelector('[data-testid="agent-form"]'), 5_000, "agents page");
+  await waitFor(() => document.querySelector('[data-testid="add-teammate"]'), 5_000, "team page");
+  await waitFor(() => document.querySelector('[data-testid="custom-profile"]'), 10_000, "custom profile");
+  check("team shows the generated profile surface",
+    document.querySelector('[data-testid="custom-profile"]')?.textContent?.includes("Surface from the agent.") ?? false,
+    document.querySelector('[data-testid="custom-profile"]')?.textContent?.slice(0, 80));
+  const resetSurface = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="custom-profile"] button'))
+    .find((button) => button.textContent?.trim() === "Reset");
+  resetSurface?.click();
+  await waitFor(() => document.querySelector('[data-testid="agent-profile"]'), 10_000, "profile reset");
+  check("studio restores the default profile", Boolean(document.querySelector('[data-testid="agent-profile"]')));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="add-teammate"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="agent-form"]'), 5_000, "agent form");
   const agentName = document.querySelector<HTMLInputElement>('[data-testid="agent-name"]');
   const agentSoul = document.querySelector<HTMLTextAreaElement>('[data-testid="agent-soul"]');
   const nativeSet = (element: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
@@ -279,16 +297,12 @@ try {
   await waitFor(() => document.body.textContent?.includes("Studio Worker"), 10_000, "agent created");
   check("studio creates an agent through the management API", document.body.textContent?.includes("Studio Worker") ?? false);
 
-  // Event subscriptions are bot configuration, edited in the bot detail panel.
+  // Event subscriptions are bot configuration, edited in the advanced profile section.
   await waitFor(() => document.querySelector('[data-testid="subscriptions"]'), 5_000, "subscription editor");
-  const addSubscription = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-    .find((button) => button.textContent?.trim() === "Add subscription");
-  addSubscription?.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="add-wake"]')?.click();
   await waitFor(() => document.querySelector(".sub-card-fields input.mono"), 3_000, "subscription fields");
   nativeSet(document.querySelector<HTMLInputElement>(".sub-card-fields input.mono"), "e.kind == 'push'");
-  const saveBot = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-    .find((button) => button.textContent?.trim() === "Save bot");
-  saveBot?.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="save-bot"]')?.click();
   await waitFor(() => document.body.textContent?.includes("Saved."), 10_000, "bot save");
   const agentPage = await json<{ data: Array<{ id: string; name: string; parent?: string; skills: string[]; subscriptions: Array<{ when: string }> }> }>(
     `${api}/v1/agents?workspace=${workspace.id}`,
@@ -296,11 +310,9 @@ try {
   const worker = agentPage.data.find((agent) => agent.name === "Studio Worker");
   check("studio saves an explicit event subscription", worker?.subscriptions[0]?.when === "e.kind == 'push'", worker?.subscriptions[0]?.when ?? "missing");
 
-  await waitFor(() => document.querySelector('[data-testid="manifest-panel"]'), 5_000, "manifest panel");
+  await waitFor(() => document.querySelector("#bot-skills"), 5_000, "manifest editor");
   nativeSet(document.querySelector<HTMLInputElement>("#bot-skills"), "skill_review");
-  const saveManifest = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-    .find((button) => button.textContent?.trim() === "Save bot");
-  saveManifest?.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="save-bot"]')?.click();
   await waitFor(async () => {
     const manifest = await json<{ skills: string[] }>(`${api}/v1/agents/${worker?.id}/manifest`);
     return manifest.skills[0] === "skill_review";
@@ -308,12 +320,10 @@ try {
   const manifest = await json<{ skills: string[] }>(`${api}/v1/agents/${worker?.id}/manifest`);
   check("studio saves injected skills in the manifest", manifest.skills[0] === "skill_review", manifest.skills.join(","));
 
-  nativeSet(document.querySelector<HTMLInputElement>('input[placeholder="Child name"]'), "Studio Reviewer");
-  nativeSet(document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Child soul"]'), "Review the change.");
-  const addChild = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-    .find((button) => button.textContent?.trim() === "Add child");
-  await waitFor(() => !addChild?.disabled, 5_000, "child create enabled");
-  addChild?.click();
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="child-name"]'), "Studio Reviewer");
+  nativeSet(document.querySelector<HTMLTextAreaElement>('[data-testid="child-soul"]'), "Review the change.");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="child-add"]')?.disabled, 5_000, "child create enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="child-add"]')?.click();
   await waitFor(() => document.body.textContent?.includes("Studio Reviewer"), 10_000, "child created");
   const withChild = await json<{ data: Array<{ id: string; name: string; parent?: string }> }>(
     `${api}/v1/agents?workspace=${workspace.id}`,

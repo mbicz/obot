@@ -5,8 +5,8 @@ import {
   atPath,
   resolve,
   splitA2ui,
+  surfaceToMessages,
   surfacesFrom,
-  workspaceSurface,
   type A2uiEnvelope,
 } from "../studio/src/a2ui.ts";
 
@@ -73,23 +73,20 @@ describe("A2UI 1.0 surfaces", () => {
     expect(resolve({ "@call": "required", args: { value: "" } }, model)).toBe(false);
   });
 
-  test("the workspace surface is a Basic Catalog tree bound to ledger data", () => {
-    const [surface] = workspaceSurface({
-      workspace: { id: "ws_demo", name: "Demo" },
-      coordinator: "agt_coord",
-      agents: [
-        { id: "agt_coord", name: "Coordinator", handle: "coordinator", state: "active", skills: [], plugins: [], subscriptions: 0 },
-        { id: "agt_coder", name: "Coder", handle: "coder", state: "active", parent: "agt_coord", skills: ["skill_review"], plugins: ["github"], subscriptions: 2 },
-      ],
-      running: 1,
-      attention: [{ id: "att_1", question: "Ship it?", kind: "approval", options: ["yes", "no"] }],
-    })!;
-    expect(surface.catalogId).toBe(BASIC_CATALOG);
-    expect(surface.components.root?.component).toBe("Card");
-    expect(atPath(surface.dataModel, "/workspace/name")).toBe("Demo");
-    expect(atPath(surface.dataModel, "/agents/1/skills")).toBe(1);
-    expect(atPath(surface.dataModel, "/stats/needs")).toBe(1);
-    expect(surface.components.team?.component).toBe("List");
+  test("a rendered surface serializes back to A2UI messages", () => {
+    const surfaces = applyEnvelopes({}, [{
+      version: "1.0",
+      createSurface: {
+        surfaceId: "profile",
+        components: [{ id: "root", component: "Text", text: "About Coder" }],
+        dataModel: { name: "Coder" },
+      },
+    }]);
+    const messages = surfaceToMessages(surfaces.profile!);
+    expect(messages).toHaveLength(1);
+    const roundTrip = applyEnvelopes({}, messages);
+    expect(roundTrip.profile?.components.root?.text).toBe("About Coder");
+    expect(atPath(roundTrip.profile?.dataModel, "/name")).toBe("Coder");
   });
 
   test("a malformed block is dropped without losing the prose", () => {

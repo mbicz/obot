@@ -531,6 +531,29 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
+  const surfaceMatch = /^\/v1\/agents\/([^/]+)\/surface$/.exec(path);
+  if (surfaceMatch) {
+    const id = decodeURIComponent(surfaceMatch[1]!) as Agent["id"];
+    if (method === "GET") {
+      const surface = ledger.agentSurface(id);
+      return surface ? json(surface) : apiError("not_found", "No pinned surface for this agent", 404);
+    }
+    if (method === "PUT") {
+      const body = await readBody(req);
+      if (!body || !Array.isArray(body.messages)) return apiError("bad_request", "messages must be an array", 400);
+      if (JSON.stringify(body.messages).length > 200_000) return apiError("payload_too_large", "surface exceeds 200 KB", 413);
+      const surface = ledger.putAgentSurface(id, body.messages);
+      if (!surface) return apiError("not_found", "Agent not found", 404);
+      flush();
+      return json(surface);
+    }
+    if (method === "DELETE") {
+      const removed = ledger.deleteAgentSurface(id);
+      flush();
+      return json({ removed });
+    }
+  }
+
   const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn|child))?$/.exec(path);
   if (agentMatch) {
     const id = decodeURIComponent(agentMatch[1]!) as Agent["id"];

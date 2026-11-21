@@ -359,7 +359,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 40 tests pass, 234 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 40 tests pass, 232 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -372,7 +372,7 @@ Measured results on 2026-11-20:
   the room (`@mention` routing, coordinator auto-join, typed spawn and configure control
   blocks), the manifest (hierarchy/cycle rejection, skills/plugins round-trip, orchestrator
   handler creating a coordinator task), and the A2UI renderer (fence parsing, surface
-  updates, bindings, workspace surface).
+  updates, bindings, surface serialization round-trip).
 - `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
   a task through the task form, answers its Needs-you question, and requires the task to reach
   `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
@@ -383,15 +383,16 @@ Measured results on 2026-11-20:
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 32 checks. It
+- `app/studio` gate: VERIFIED, 36 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
   turn produces two speaker-named parts and one completion, and renders the shipped React
-  app through `happy-dom` to land on Home, render the A2UI workspace surface, send a room
-  turn, render the A2UI reply surface without the raw fence, create a bot, save an explicit
-  event subscription, save injected skills in the manifest, create a child, and create a
-  schedule and task through the Management API.
+  app through `happy-dom` to land on the people-first Home and roster, send a room turn,
+  render the A2UI reply surface without the raw fence, pin that surface to the bot profile,
+  reset it to the default profile, create a bot, save an explicit event subscription, save
+  injected skills in the manifest, create a child, and create a schedule and task through
+  the Management API.
 - Contract: typecheck, check (80 requirements / 134 operations), generated-file check, and
   Redocly lint pass.
 

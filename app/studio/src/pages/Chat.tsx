@@ -3,14 +3,14 @@ import { ResponsePartKind, type ActiveTurn, type ChatState, type RootState, type
 import type { Agent, ChatMessage, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
 import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
-import { surfacesFrom, type A2uiAction } from "../a2ui.ts";
+import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
 import { A2uiSurfaces } from "../A2ui.tsx";
 import { hasSubtleCrypto, randomId } from "../ids.ts";
-import { ErrorLine, Markdown, agentHandle, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
+import { Avatar, ErrorLine, Markdown, agentHandle, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
-export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat }: {
+export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat, initialDraft, draftKey, onSeedConsumed }: {
   api: ApiClient;
   workspace: Workspace;
   ahp?: AhpConnection;
@@ -18,6 +18,9 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
   ahpDetail: string;
   root?: RootState;
   chat?: ChatState;
+  initialDraft?: string;
+  draftKey?: number;
+  onSeedConsumed?: () => void;
 }) {
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -153,18 +156,41 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
   const busy = !preferRest && ahpStatus === "connected" && Boolean(pending) && !activeStuck;
   const empty = showRest ? history.length === 0 && !sending : chat!.turns.length === 0 && !active && !pending;
 
+  const pinSurface = async (agent: string, messages: A2uiEnvelope[]) => {
+    setError(undefined);
+    try {
+      await api.putAgentSurface(agent as Agent["id"], messages);
+      setRestNote("Pinned to that profile.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  useEffect(() => {
+    if (!initialDraft) return;
+    setDraft(initialDraft);
+    onSeedConsumed?.();
+    // The seed is consumed once per key; the parent clears it afterwards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDraft, draftKey]);
+
   return (
     <div className="chat-page">
       <div className="chat-meta" data-testid="chat-meta">
         <div>
-          <span className="meta-label">Room</span>
+          <span className="meta-label">The room</span>
           <span className="meta-value">{workspace.name}</span>
-          <span className="meta-faint">{agents.length} bots · coordinator {coordinator}</span>
         </div>
-        <div>
-          <span className={`pill pill-${ahpStatus}`} data-testid="ahp-status">AHP {ahpStatus}</span>
-          <span className="pill" data-testid="transport">{showRest ? "HTTP" : "AHP"}</span>
-          <span className="meta-faint" data-testid="ahp-detail">{ahpDetail || "no session"}</span>
+        <div className="room-people">
+          <div className="avatar-stack">
+            {agents.filter((agent) => agent.state === "active").slice(0, 6).map((agent) => (
+              <Avatar key={agent.id} name={agent.name} id={agent.id} size="sm" state={agent.state} />
+            ))}
+          </div>
+          <span className="meta-faint">{agents.length} people · {coordinator} leads</span>
+          <span className={`pill pill-${ahpStatus}`} title={ahpDetail || "session channel"} data-testid="ahp-status">
+            {ahpStatus === "connected" ? "Live" : ahpStatus}
+          </span>
         </div>
       </div>
 
@@ -172,35 +198,35 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
         {empty && (
           <div className="chat-empty">
             <div className="chat-empty-mark">⬡</div>
-            <h2>One room for the whole team</h2>
+            <h2>Say something to the team</h2>
             <p>
-              Mention a bot to route the turn to it: <code>@coder are you done?</code>. With no mention the
-              coordinator answers. A reply may pull in a teammate, and a bot set to auto-join picks up an
-              agent-to-agent thread without being named.
+              Mention someone with <code>@</code>, or just talk to {coordinator}. Replies stay in this room so
+              everyone can follow the thread.
             </p>
           </div>
         )}
         {showRest && history.map((message) => (
-          <RestMessage key={message.id} message={message} agents={agents} onAction={surfaceAction} />
+          <RestMessage key={message.id} message={message} agents={agents} onAction={surfaceAction} onPin={pinSurface} />
         ))}
         {!showRest && chat?.turns.map((turn) => (
-          <CompletedTurn key={turn.id} turn={turn} agents={agents} onAction={surfaceAction} />
+          <CompletedTurn key={turn.id} turn={turn} agents={agents} onAction={surfaceAction} onPin={pinSurface} />
         ))}
         {!showRest && pending && !active && <OwnerBubble text={pending.text} at={pending.startedAt} pending />}
-        {!showRest && (active || pending) && <LiveTurn active={active} awaitingAck={!active && Boolean(pending)} agents={agents} coordinator={coordinator} onAction={surfaceAction} />}
+        {!showRest && (active || pending) && <LiveTurn active={active} awaitingAck={!active && Boolean(pending)} agents={agents} coordinator={coordinator} onAction={surfaceAction} onPin={pinSurface} />}
         {sending && (
           <article className="message message-owner message-live" data-testid="message-sending">
-            <div className="message-head"><span className="message-who">You</span><span className="message-time">sending over HTTP</span></div>
+            <div className="message-head"><span className="message-who">You</span><span className="message-time">sending</span></div>
             <div className="bubble"><span className="typing"><i /><i /><i /></span></div>
           </article>
         )}
       </div>
 
       <ErrorLine>{error ?? polling.error}</ErrorLine>
-      <div className="mention-bar" aria-label="Mention a bot">
+      <div className="mention-bar" aria-label="Mention someone">
         {agents.filter((agent) => agent.state === "active").map((agent) => (
           <button key={agent.id} type="button" className="mention-chip" onClick={() => insertMention(agent.chat.handles[0] ?? agent.id)}>
-            @{agent.chat.handles[0] ?? agent.name}
+            <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
+            <span>{agent.name}</span>
           </button>
         ))}
       </div>
@@ -210,7 +236,7 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
           data-testid="chat-input"
           value={draft}
           rows={1}
-          placeholder={`Message the room… mention @${agents[0]?.chat.handles[0] ?? "a-bot"} to route`}
+          placeholder={`Message ${coordinator} or @mention someone`}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
@@ -219,22 +245,30 @@ export function ChatPage({ api, workspace, ahp, ahpStatus, ahpDetail, root, chat
         <button type="submit" className="send" data-testid="chat-send" disabled={sending || busy || !draft.trim()} aria-label="Send message">Send</button>
       </form>
       <div className="composer-hint">
-        {restNote || (showRest
-          ? "AHP unavailable — sends over the Management API · Enter to send"
-          : activeStuck
-            ? "Turn looks stuck — the next send queues over HTTP · Enter to send"
-            : "Enter to send · Shift+Enter for a new line · AHP dispatchAction")}
+        {restNote || (activeStuck
+          ? "The last turn is taking a while; your next message will queue."
+          : "Enter to send · Shift+Enter for a new line")}
       </div>
     </div>
   );
 }
 
-function RestMessage({ message, agents, onAction }: { message: ChatMessage; agents: Agent[]; onAction?: (action: A2uiAction) => void }) {
+function RestMessage({ message, agents, onAction, onPin }: {
+  message: ChatMessage;
+  agents: Agent[];
+  onAction?: (action: A2uiAction) => void;
+  onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
+}) {
   if (message.from === "owner") return <OwnerBubble text={message.text} at={message.at} />;
-  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} onAction={onAction} />;
+  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} onAction={onAction} onPin={onPin} />;
 }
 
-function CompletedTurn({ turn, agents, onAction }: { turn: Turn; agents: Agent[]; onAction?: (action: A2uiAction) => void }) {
+function CompletedTurn({ turn, agents, onAction, onPin }: {
+  turn: Turn;
+  agents: Agent[];
+  onAction?: (action: A2uiAction) => void;
+  onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
+}) {
   const parts = turn.responseParts.filter((part) => part.kind === ResponsePartKind.Markdown);
   return (
     <div className="ahp-turn" data-testid="ahp-turn">
@@ -247,6 +281,7 @@ function CompletedTurn({ turn, agents, onAction }: { turn: Turn; agents: Agent[]
           at={turn.startedAt}
           agents={agents}
           onAction={onAction}
+          onPin={onPin}
         />
       ))}
       {parts.length === 0 && <ErrorLine>{turnError(turn) ?? "Turn ended without a response part."}</ErrorLine>}
@@ -263,43 +298,51 @@ function OwnerBubble({ text, at, pending = false }: { text: string; at?: string;
   );
 }
 
-function AgentBubble({ agent, text, at, agents, onAction }: {
+function AgentBubble({ agent, text, at, agents, onAction, onPin }: {
   agent?: string;
   text: string;
   at?: string;
   agents: Agent[];
   onAction?: (action: A2uiAction) => void;
+  onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
 }) {
+  const person = agent ? agents.find((entry) => entry.id === agent) : undefined;
   const name = agent ? agentName(agents, agent) : "Coordinator";
   const handle = agent ? agentHandle(agents, agent) : "coordinator";
   const { text: prose, surfaces } = surfacesFrom(text);
   return (
     <article className="message message-agent" data-testid="message-agent">
       <div className="message-head">
-        <span className="bot-orb">{name.slice(0, 1).toUpperCase()}</span>
+        <Avatar name={name} id={agent ?? "coordinator"} size="sm" state={person?.state} />
         <span className="message-who">{name}</span>
         <span className="message-time">@{handle}{at ? ` · ${formatTime(at)}` : ""}</span>
       </div>
       <div className="bubble">
         {prose ? <Markdown text={prose} /> : null}
         <A2uiSurfaces surfaces={surfaces} onAction={onAction} />
+        {surfaces.length > 0 && agent && onPin && (
+          <button type="button" className="surface-pin" onClick={() => onPin(agent, surfaces.flatMap(surfaceToMessages))}>
+            Pin to {name}'s profile
+          </button>
+        )}
       </div>
     </article>
   );
 }
 
-function LiveTurn({ active, awaitingAck, agents, coordinator, onAction }: {
+function LiveTurn({ active, awaitingAck, agents, coordinator, onAction, onPin }: {
   active?: ActiveTurn;
   awaitingAck: boolean;
   agents: Agent[];
   coordinator: string;
   onAction?: (action: A2uiAction) => void;
+  onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
 }) {
   const parts = active?.responseParts.filter((part) => part.kind === ResponsePartKind.Markdown) ?? [];
   return (
     <>
       {parts.map((part) => (
-        <AgentBubble key={part.id} agent={partSpeaker(part.id, agents)} text={part.content} agents={agents} onAction={onAction} />
+        <AgentBubble key={part.id} agent={partSpeaker(part.id, agents)} text={part.content} agents={agents} onAction={onAction} onPin={onPin} />
       ))}
       {parts.length === 0 && (
         <article className="message message-agent message-live" data-testid="message-live">

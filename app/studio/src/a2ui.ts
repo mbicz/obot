@@ -324,91 +324,17 @@ export function surfacesFrom(text: string): { text: string; surfaces: A2uiSurfac
   return { text: prose, surfaces: Object.values(surfaces) };
 }
 
-export interface WorkspaceSurfaceInput {
-  workspace: { id: string; name: string };
-  coordinator: string;
-  agents: Array<{
-    id: string;
-    name: string;
-    handle: string;
-    state: string;
-    parent?: string;
-    skills: string[];
-    plugins: string[];
-    subscriptions: number;
-  }>;
-  running: number;
-  attention: Array<{ id: string; task: string; question: string; kind: string; options?: string[] }>;
-}
-
-/**
- * The primary agent's live view, expressed in the same A2UI catalog the model
- * writes. Data lives in the surface data model; the components bind to it, so an
- * update is one `updateDataModel` message, not a rebuilt tree.
- */
-export function workspaceSurface(input: WorkspaceSurfaceInput): A2uiSurface[] {
-  const primary = input.agents.find((agent) => agent.id === input.coordinator);
-  const envelopes: A2uiEnvelope[] = [{
+/** Serialize a rendered surface back into the A2UI messages that recreate it. */
+export function surfaceToMessages(surface: A2uiSurface): A2uiEnvelope[] {
+  return [{
     version: "1.0",
     createSurface: {
-      surfaceId: `workspace_${input.workspace.id}`,
-      catalogId: BASIC_CATALOG,
-      components: [
-        { id: "root", component: "Card", child: "layout" },
-        {
-          id: "layout",
-          component: "Column",
-          children: ["title", "caption", "statsDivider", "stats", "teamDivider", "teamTitle", "team", "attentionDivider", "attentionTitle", "attention", "actionsDivider", "actions"],
-        },
-        { id: "title", component: "Text", text: { "@call": "formatString", args: { value: "${/workspace/name}" } } },
-        { id: "caption", component: "Text", variant: "caption", text: { "@call": "formatString", args: { value: "Primary agent ${/primary/name} · @${/primary/handle}" } } },
-        { id: "statsDivider", component: "Divider" },
-        { id: "stats", component: "Row", justify: "spaceBetween", children: ["botsStat", "runningStat", "needsStat"] },
-        { id: "botsStat", component: "Text", text: { "@call": "formatString", args: { value: "${/stats/bots} bots" } } },
-        { id: "runningStat", component: "Text", text: { "@call": "formatString", args: { value: "${/stats/running} in flight" } } },
-        { id: "needsStat", component: "Text", text: { "@call": "formatString", args: { value: "${/stats/needs} need you" } } },
-        { id: "teamDivider", component: "Divider" },
-        { id: "teamTitle", component: "Text", variant: "caption", text: "Team" },
-        { id: "team", component: "List", children: { path: "/agents", componentId: "agentRow" } },
-        { id: "agentRow", component: "Button", variant: "borderless", child: "agentLayout", action: { event: { name: "openBot", context: { agent: { "@path": "id" } } } } },
-        {
-          id: "agentLayout",
-          component: "Column",
-          children: ["agentName", "agentMeta"],
-        },
-        { id: "agentName", component: "Text", text: { "@call": "formatString", args: { value: "${name}${primarySuffix}" } } },
-        { id: "agentMeta", component: "Text", variant: "caption", text: { "@call": "formatString", args: { value: "@${handle} · ${state} · ${subscriptions} subs · ${skills} skills · ${plugins} plugins" } } },
-        { id: "attentionDivider", component: "Divider" },
-        { id: "attentionTitle", component: "Text", variant: "caption", text: "Needs you" },
-        { id: "attention", component: "List", children: { path: "/attention", componentId: "attentionRow" } },
-        { id: "attentionRow", component: "Button", variant: "borderless", child: "attentionLayout", action: { event: { name: "openTask", context: { task: { "@path": "task" } } } } },
-        { id: "attentionLayout", component: "Column", children: ["attentionQuestion", "attentionKind"] },
-        { id: "attentionQuestion", component: "Text", text: { "@call": "formatString", args: { value: "${question}" } } },
-        { id: "attentionKind", component: "Text", variant: "caption", text: { "@call": "formatString", args: { value: "${kind}" } } },
-        { id: "actionsDivider", component: "Divider" },
-        { id: "actions", component: "Row", children: ["talkButton", "configureButton"], justify: "start" },
-        { id: "talkLabel", component: "Text", text: "Talk to the room" },
-        { id: "talkButton", component: "Button", variant: "primary", child: "talkLabel", action: { event: { name: "openRoom", context: { workspace: input.workspace.id } } } },
-        { id: "configureLabel", component: "Text", text: "Configure bots" },
-        { id: "configureButton", component: "Button", child: "configureLabel", action: { event: { name: "openBots", context: { workspace: input.workspace.id } } } },
-      ],
-      dataModel: {
-        workspace: { name: input.workspace.name },
-        primary: { name: primary?.name ?? "Coordinator", handle: primary?.handle ?? "coordinator" },
-        stats: { bots: input.agents.length, running: input.running, needs: input.attention.length },
-        agents: input.agents.map((agent) => ({
-          id: agent.id,
-          name: agent.name,
-          handle: agent.handle,
-          state: agent.state,
-          skills: agent.skills.length,
-          plugins: agent.plugins.length,
-          subscriptions: agent.subscriptions,
-          primarySuffix: agent.id === input.coordinator ? " · primary" : agent.parent ? " · child" : "",
-        })),
-        attention: input.attention.map((item) => ({ id: item.id, task: item.task, question: item.question, kind: item.kind })),
-      },
+      surfaceId: surface.id,
+      catalogId: surface.catalogId,
+      sendDataModel: surface.sendDataModel,
+      components: Object.values(surface.components),
+      dataModel: surface.dataModel,
     },
   }];
-  return Object.values(applyEnvelopes({}, envelopes));
 }
+

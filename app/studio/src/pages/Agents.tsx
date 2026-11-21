@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Agent, AgentSubscription, Role, Source, Workspace } from "../../../../contract/index.ts";
-import type { ApiClient } from "../api.ts";
+import type { Agent, AgentSubscription, Role, Source, Task, Workspace } from "../../../../contract/index.ts";
+import type { ApiClient, AgentSurface } from "../api.ts";
+import { applyEnvelopes, type A2uiAction, type A2uiEnvelope, type A2uiSurface } from "../a2ui.ts";
+import { A2uiSurfaceView } from "../A2ui.tsx";
 import { randomId } from "../ids.ts";
-import { ErrorLine, StateBadge, shortId, usePolling } from "../ui.tsx";
+import { Avatar, ErrorLine, presenceLabel, shortId, usePolling } from "../ui.tsx";
 
 interface AgentsPageProps {
   api: ApiClient;
@@ -10,7 +12,8 @@ interface AgentsPageProps {
   epoch: number;
   focusAgent?: string;
   onChanged: () => void;
-  onOpenRoom: () => void;
+  onTalkTo: (handle: string) => void;
+  onCustomize: (agent: Agent) => void;
 }
 
 const blankSubscription = (): AgentSubscription => ({
@@ -30,29 +33,28 @@ const blankPlugin = (): Agent["plugins"][number] => ({
   enabled: true,
 });
 
-export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onOpenRoom }: AgentsPageProps) {
+export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTalkTo, onCustomize }: AgentsPageProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [selected, setSelected] = useState<string>();
+  const [custom, setCustom] = useState<A2uiSurface>();
+  const [surfaceError, setSurfaceError] = useState<string>();
+  const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [soul, setSoul] = useState("");
-  const [draft, setDraft] = useState<Agent>();
-  const [handles, setHandles] = useState("");
-  const [skillsText, setSkillsText] = useState("");
-  const [childName, setChildName] = useState("");
-  const [childSoul, setChildSoul] = useState("");
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const [agentPage, rolePage, sourcePage] = await Promise.all([
-      api.agents(workspace.id), api.roles(), api.sources(workspace.id),
+    const [agentPage, rolePage, sourcePage, taskPage] = await Promise.all([
+      api.agents(workspace.id), api.roles(), api.sources(workspace.id), api.tasks(workspace.id),
     ]);
     setAgents(agentPage.data);
     setRoles(rolePage.data);
     setSources(sourcePage.data);
+    setTasks(taskPage.data);
     setSelected((current) => agentPage.data.some((agent) => agent.id === current) ? current : agentPage.data[0]?.id);
   };
   const polling = usePolling(load, 4000, [workspace.id, epoch]);
@@ -61,39 +63,301 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onOpe
     if (focusAgent) setSelected(focusAgent);
   }, [focusAgent]);
 
-  const current = agents.find((agent) => agent.id === selected);
+  const agent = agents.find((entry) => entry.id === selected);
+  const visible = agents.filter((entry) => entry.state !== "archived");
+  const primary = visible.find((entry) => entry.id === workspace.coordinator);
+  const siblings = visible.filter((entry) => entry.id !== primary?.id && !entry.parent);
+  const orphans = visible.filter((entry) => entry.parent && !visible.some((parent) => parent.id === entry.parent));
+
   useEffect(() => {
-    if (!current) { setDraft(undefined); setHandles(""); setSkillsText(""); return; }
-    setDraft(current);
-    setHandles(current.chat.handles.join(", "));
-    setSkillsText(current.skills.join(", "));
-  }, [current?.id]);
+    if (!agent) { setCustom(undefined); return; }
+    let cancelled = false;
+    setSurfaceError(undefined);
+    void api.agentSurface(agent.id).then((surface: AgentSurface | undefined) => {
+      if (cancelled) return;
+      const surfaces = surface ? applyEnvelopes({}, surface.messages as A2uiEnvelope[]) : {};
+      setCustom(Object.values(surfaces)[0]);
+    }).catch((cause: unknown) => {
+      if (!cancelled) setSurfaceError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { cancelled = true; };
+  }, [agent?.id, epoch]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !name.trim() || !soul.trim()) return;
-    setBusy(true);
+    if (!name.trim() || !soul.trim()) return;
     setError(undefined);
     try {
       const created = await api.createAgent(workspace.id, name.trim(), soul.trim());
-      setName(""); setSoul("");
+      setName(""); setSoul(""); setShowCreate(false);
       setSelected(created.id);
       await load(); onChanged();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
   };
 
+  const resetSurface = async () => {
+    if (!agent) return;
+    setError(undefined);
+    try {
+      await api.deleteAgentSurface(agent.id);
+      setCustom(undefined);
+      setNotice("Default profile restored.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const surfaceAction = (action: A2uiAction) => {
+    if (!agent) return;
+    const context = action.context ?? {};
+    if (action.name === "talk") onTalkTo(agent.chat.handles[0] ?? agent.id);
+    else if (action.name === "customize") onCustomize(agent);
+    else if (action.name === "reset") void resetSurface();
+    else if (action.name === "openBot") {
+      const target = String(context.agent ?? "");
+      if (target) setSelected(target);
+    }
+  };
+
+  return (
+    <div className="content-page team-page">
+      <div className="page-intro">
+        <div>
+          <h2>Team</h2>
+          <p>People you work with. Open a profile to talk, see what they are doing, or change how they work.</p>
+        </div>
+        <button type="button" className="btn btn-small" data-testid="add-teammate" onClick={() => setShowCreate((value) => !value)}>
+          {showCreate ? "Close" : "Add a teammate"}
+        </button>
+      </div>
+
+      {showCreate && (
+        <form className="creation-panel" onSubmit={create} data-testid="agent-form">
+          <div className="form-row">
+            <input data-testid="agent-name" value={name} placeholder="Name" onChange={(event) => setName(event.target.value)} />
+            <button className="btn btn-primary" data-testid="agent-create" disabled={!name.trim() || !soul.trim()}>Add</button>
+          </div>
+          <textarea data-testid="agent-soul" rows={2} value={soul} placeholder="What do they do?" onChange={(event) => setSoul(event.target.value)} />
+        </form>
+      )}
+
+      <ErrorLine>{error ?? surfaceError ?? polling.error}</ErrorLine>
+
+      <div className="team-layout">
+        <div className="team-roster" data-testid="agents-list">
+          {primary && <RosterRow agent={primary} role="Lead" selected={primary.id === selected} onClick={() => setSelected(primary.id)} />}
+          {siblings.map((entry) => (
+            <div className="roster-branch" key={entry.id}>
+              <RosterRow agent={entry} role="Teammate" selected={entry.id === selected} onClick={() => setSelected(entry.id)} />
+              {visible.filter((child) => child.parent === entry.id).map((child) => (
+                <RosterRow key={child.id} agent={child} role="Report" child selected={child.id === selected} onClick={() => setSelected(child.id)} />
+              ))}
+            </div>
+          ))}
+          {orphans.map((entry) => (
+            <RosterRow key={entry.id} agent={entry} role="Teammate" selected={entry.id === selected} onClick={() => setSelected(entry.id)} />
+          ))}
+          {visible.length === 0 && <div className="empty-line">No teammates yet.</div>}
+        </div>
+
+        <div className="team-detail">
+          {!agent ? <div className="empty-line">Select someone to see their profile.</div> : custom ? (
+            <div className="custom-profile" data-testid="custom-profile">
+              <div className="custom-profile-bar">
+                <span className="mono">Generated profile</span>
+                <div className="item-actions">
+                  <button type="button" className="btn btn-small" onClick={() => onCustomize(agent)}>Customize</button>
+                  <button type="button" className="btn btn-small" onClick={() => void resetSurface()}>Reset</button>
+                </div>
+              </div>
+              <A2uiSurfaceView surface={custom} onAction={surfaceAction} />
+              {notice && <span className="pill pill-ok">{notice}</span>}
+            </div>
+          ) : (
+            <Profile
+              api={api}
+              workspace={workspace}
+              agent={agent}
+              agents={agents}
+              roles={roles}
+              sources={sources}
+              tasks={tasks}
+              onChanged={onChanged}
+              onTalkTo={onTalkTo}
+              onCustomize={onCustomize}
+              onSelect={setSelected}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RosterRow({ agent, role, child = false, selected, onClick }: {
+  agent: Agent;
+  role: string;
+  child?: boolean;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className={`roster-row${selected ? " selected" : ""}${child ? " roster-child" : ""}`} data-testid="agent-row" onClick={onClick}>
+      <Avatar name={agent.name} id={agent.id} size={child ? "sm" : "md"} state={agent.state} />
+      <span className="roster-main">
+        <strong>{agent.name}</strong>
+        <span>{presenceLabel(agent.state)} · {role}</span>
+      </span>
+      <span className="roster-handle">@{agent.chat.handles[0] ?? agent.id}</span>
+    </button>
+  );
+}
+
+function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChanged, onTalkTo, onCustomize, onSelect }: {
+  api: ApiClient;
+  workspace: Workspace;
+  agent: Agent;
+  agents: Agent[];
+  roles: Role[];
+  sources: Source[];
+  tasks: Task[];
+  onChanged: () => void;
+  onTalkTo: (handle: string) => void;
+  onCustomize: (agent: Agent) => void;
+  onSelect: (id: string) => void;
+}) {
+  const parent = agent.parent ? agents.find((entry) => entry.id === agent.parent) : undefined;
+  const children = agents.filter((entry) => entry.parent === agent.id);
+  const working = tasks.filter((task) => task.agent === agent.id && (task.state === "running" || task.state === "queued"));
+  const recent = tasks.filter((task) => task.agent === agent.id && task.state !== "running" && task.state !== "queued").slice(-2).reverse();
+  const role = agent.id === workspace.coordinator ? "Lead" : agent.parent ? "Report" : "Teammate";
+  const enabled = agent.subscriptions.filter((subscription) => subscription.enabled);
+
+  return (
+    <div className="profile" data-testid="agent-profile">
+      <div className="profile-hero">
+        <Avatar name={agent.name} id={agent.id} size="lg" state={agent.state} />
+        <div className="profile-copy">
+          <h2>{agent.name}</h2>
+          <p className="profile-status">{presenceLabel(agent.state)} · {role} · @{agent.chat.handles[0] ?? agent.id}</p>
+          <div className="profile-actions">
+            <button type="button" className="btn btn-primary" onClick={() => onTalkTo(agent.chat.handles[0] ?? agent.id)}>Talk to {agent.name}</button>
+            <button type="button" className="btn" onClick={() => onCustomize(agent)}>Customize profile</button>
+          </div>
+        </div>
+      </div>
+
+      <section className="profile-section">
+        <h3>About</h3>
+        <p className="profile-about">{agent.soul.text}</p>
+      </section>
+
+      <section className="profile-section">
+        <h3>Working on</h3>
+        {working.length === 0 && recent.length === 0 ? <p className="profile-muted">Nothing right now.</p> : (
+          <div className="profile-tasks">
+            {working.map((task) => (
+              <div className="profile-task" key={task.id}>
+                <span className="pill pill-active">{task.state}</span>
+                <span>{task.goal}</span>
+              </div>
+            ))}
+            {recent.map((task) => (
+              <div className="profile-task" key={task.id}>
+                <span className="pill">{task.state}</span>
+                <span>{task.goal}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {(parent || children.length > 0) && (
+        <section className="profile-section">
+          <h3>Team</h3>
+          <div className="profile-team">
+            {parent && (
+              <button type="button" className="profile-person" onClick={() => onSelect(parent.id)}>
+                <Avatar name={parent.name} id={parent.id} size="sm" state={parent.state} />
+                <span>{parent.name}<small>leads</small></span>
+              </button>
+            )}
+            {children.map((child) => (
+              <button type="button" className="profile-person" key={child.id} onClick={() => onSelect(child.id)}>
+                <Avatar name={child.name} id={child.id} size="sm" state={child.state} />
+                <span>{child.name}<small>reports to {agent.name}</small></span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <details className="profile-section">
+        <summary>Capabilities</summary>
+        <div className="profile-detail-grid">
+          <div>
+            <h4>Skills</h4>
+            {agent.skills.length === 0 ? <p className="profile-muted">None injected.</p> : <div className="profile-chips">{agent.skills.map((skill) => <span className="pill" key={skill}>{skill}</span>)}</div>}
+          </div>
+          <div>
+            <h4>Tools</h4>
+            {agent.plugins.length === 0 ? <p className="profile-muted">None injected.</p> : <div className="profile-chips">{agent.plugins.map((plugin) => <span className="pill" key={plugin.id}>{plugin.name} · {plugin.kind}</span>)}</div>}
+          </div>
+        </div>
+      </details>
+
+      <details className="profile-section">
+        <summary>When {agent.name} wakes</summary>
+        {enabled.length === 0 ? <p className="profile-muted">Schedules and direct work only.</p> : (
+          <div className="profile-subs">
+            {enabled.map((subscription) => (
+              <div className="profile-sub" key={subscription.id}>
+                <code>{subscription.when || "any event"}</code>
+                <span>{subscription.mode} · {subscription.handler === "orchestrator" ? "coordinator routes" : "handles it"}</span>
+                {subscription.goal && <span className="profile-muted">{subscription.goal}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </details>
+
+      <details className="profile-section" data-testid="advanced">
+        <summary>Advanced</summary>
+        <ManifestEditor api={api} agent={agent} agents={agents} roles={roles} sources={sources} onChanged={onChanged} />
+      </details>
+    </div>
+  );
+}
+
+function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
+  api: ApiClient;
+  agent: Agent;
+  agents: Agent[];
+  roles: Role[];
+  sources: Source[];
+  onChanged: () => void;
+}) {
+  const [draft, setDraft] = useState<Agent>(agent);
+  const [handles, setHandles] = useState(agent.chat.handles.join(", "));
+  const [skillsText, setSkillsText] = useState(agent.skills.join(", "));
+  const [childName, setChildName] = useState("");
+  const [childSoul, setChildSoul] = useState("");
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDraft(agent);
+    setHandles(agent.chat.handles.join(", "));
+    setSkillsText(agent.skills.join(", "));
+  }, [agent.id, agent.soul.version, agent.name]);
+
   const save = async () => {
-    if (!draft || busy) return;
+    if (busy) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const updated = await api.updateAgent(draft.id, {
         name: draft.name,
         soul: draft.soul.text,
-        chat: {
-          ...draft.chat,
-          handles: handles.split(",").map((handle) => handle.trim().replace(/^@/, "")).filter(Boolean),
-        },
+        chat: { ...draft.chat, handles: handles.split(",").map((handle) => handle.trim().replace(/^@/, "")).filter(Boolean) },
       });
       const manifest = await api.putManifest(draft.id, {
         parent: draft.parent ?? null,
@@ -101,318 +365,145 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onOpe
         plugins: draft.plugins,
         subscriptions: draft.subscriptions,
       });
-      const next: Agent = {
-        ...updated,
-        parent: manifest.parent,
-        skills: manifest.skills,
-        plugins: manifest.plugins,
-        subscriptions: manifest.subscriptions,
-      };
-      setDraft(next);
-      setHandles(next.chat.handles.join(", "));
-      setSkillsText(next.skills.join(", "));
+      setDraft({ ...updated, parent: manifest.parent, skills: manifest.skills, plugins: manifest.plugins, subscriptions: manifest.subscriptions });
       setNotice("Saved.");
-      await load(); onChanged();
+      onChanged();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
 
-  const action = async (agent: Agent, verb: "pause" | "resume" | "archive" | "spawn") => {
+  const action = async (verb: "pause" | "resume" | "archive" | "spawn") => {
     setError(undefined);
     try {
-      const next = await api.agentAction(agent.id, verb);
-      if (verb === "spawn") { setSelected(next.id); setNotice(`Spawned ${next.name}.`); }
-      await load(); onChanged();
+      await api.agentAction(agent.id, verb);
+      onChanged();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
   const addChild = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || busy || !childName.trim() || !childSoul.trim()) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
+    if (!childName.trim() || !childSoul.trim()) return;
+    setError(undefined);
     try {
-      const child = await api.createChild(draft.id, { name: childName.trim(), soul: childSoul.trim() });
+      await api.createChild(agent.id, { name: childName.trim(), soul: childSoul.trim() });
       setChildName(""); setChildSoul("");
-      setNotice(`Created ${child.name}.`);
-      await load(); onChanged();
+      setNotice("Report added.");
+      onChanged();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
   };
 
   const updateSubscription = (id: AgentSubscription["id"], patch: Partial<AgentSubscription>) => {
-    setDraft((value) => value ? {
-      ...value,
-      subscriptions: value.subscriptions.map((sub) => sub.id === id ? { ...sub, ...patch } : sub),
-    } : value);
+    setDraft((value) => ({ ...value, subscriptions: value.subscriptions.map((sub) => sub.id === id ? { ...sub, ...patch } : sub) }));
   };
-
   const removeSubscription = (id: AgentSubscription["id"]) => {
-    setDraft((value) => value ? { ...value, subscriptions: value.subscriptions.filter((sub) => sub.id !== id) } : value);
+    setDraft((value) => ({ ...value, subscriptions: value.subscriptions.filter((sub) => sub.id !== id) }));
   };
-
   const updatePlugin = (id: Agent["plugins"][number]["id"], patch: Partial<Agent["plugins"][number]>) => {
-    setDraft((value) => value ? {
-      ...value,
-      plugins: value.plugins.map((plugin) => plugin.id === id ? { ...plugin, ...patch } : plugin),
-    } : value);
+    setDraft((value) => ({ ...value, plugins: value.plugins.map((plugin) => plugin.id === id ? { ...plugin, ...patch } : plugin) }));
   };
-
   const removePlugin = (id: Agent["plugins"][number]["id"]) => {
-    setDraft((value) => value ? { ...value, plugins: value.plugins.filter((plugin) => plugin.id !== id) } : value);
+    setDraft((value) => ({ ...value, plugins: value.plugins.filter((plugin) => plugin.id !== id) }));
   };
-
-  const children = draft ? agents.filter((agent) => agent.parent === draft.id) : [];
 
   return (
-    <div className="content-page">
-      <div className="page-intro">
-        <div>
-          <h2>Bots</h2>
-          <p>Identity, hierarchy, injected skills/plugins and the event sources that wake each bot. Subscriptions are configuration the intake loop evaluates before any model routing.</p>
+    <div className="advanced-editor">
+      <ErrorLine>{error}</ErrorLine>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="bot-name">Name</label>
+          <input id="bot-name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
         </div>
-        <span className="count-pill">{agents.length}</span>
+        <div className="field">
+          <label htmlFor="bot-handles">Room handles</label>
+          <input id="bot-handles" value={handles} onChange={(event) => setHandles(event.target.value)} />
+        </div>
+      </div>
+      <div className="field" style={{ marginTop: 10 }}>
+        <label htmlFor="bot-soul">Soul</label>
+        <textarea id="bot-soul" rows={3} value={draft.soul.text} onChange={(event) => setDraft({ ...draft, soul: { ...draft.soul, text: event.target.value } })} />
       </div>
 
-      <form className="creation-panel" onSubmit={create} data-testid="agent-form">
-        <div className="form-row">
-          <input data-testid="agent-name" value={name} placeholder="Bot name" onChange={(event) => setName(event.target.value)} />
-          <button className="btn btn-primary" data-testid="agent-create" disabled={busy || !name.trim() || !soul.trim()}>Create bot</button>
+      <div className="field-row" style={{ marginTop: 10 }}>
+        <div className="field">
+          <label htmlFor="bot-parent">Reports to</label>
+          <select id="bot-parent" value={draft.parent ?? ""} onChange={(event) => setDraft({ ...draft, parent: (event.target.value || undefined) as Agent["id"] | undefined })}>
+            <option value="">No one (teammate)</option>
+            {agents.filter((entry) => entry.id !== draft.id).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
         </div>
-        <textarea data-testid="agent-soul" value={soul} placeholder="Soul: durable identity and operating instructions" onChange={(event) => setSoul(event.target.value)} />
-      </form>
-
-      <ErrorLine>{error ?? polling.error}</ErrorLine>
-
-      <div className="bots-layout">
-        <div className="bot-list" data-testid="agents-list">
-          {agents.length === 0 ? <div className="empty-line">No bots yet.</div> : agents.map((agent) => (
-            <button
-              key={agent.id}
-              type="button"
-              className={`bot-row ${agent.id === selected ? "selected" : ""}`}
-              data-testid="agent-row"
-              onClick={() => { setSelected(agent.id); setNotice(undefined); }}
-            >
-              <span className="bot-orb">{agent.name.slice(0, 1).toUpperCase()}</span>
-              <span className="bot-row-main">
-                <strong>{agent.name}</strong>
-                <span>@{agent.chat.handles[0]} · {agent.subscriptions.filter((sub) => sub.enabled).length} subs · {agent.skills.length} skills</span>
-              </span>
-              <StateBadge state={agent.state} />
-              {agent.id === workspace.coordinator && <span className="pill">primary</span>}
-              {agent.parent && <span className="pill">child</span>}
-            </button>
-          ))}
-        </div>
-
-        <div className="bot-detail">
-          {!draft ? <div className="empty-line">Select a bot to configure it.</div> : (
-            <>
-              <div className="bot-detail-head">
-                <span className="bot-orb">{draft.name.slice(0, 1).toUpperCase()}</span>
-                <div className="bot-detail-name">
-                  <h2>{draft.name}</h2>
-                  <span>{shortId(draft.id)} · soul v{draft.soul.version}{draft.parent ? ` · child of ${shortId(draft.parent)}` : ""}</span>
-                </div>
-                <div className="item-actions">
-                  <button type="button" className="btn btn-small" onClick={onOpenRoom}>Talk in room</button>
-                  {draft.state === "active" && <button className="btn btn-small" onClick={() => void action(draft, "pause")}>Pause</button>}
-                  {draft.state === "paused" && <button className="btn btn-small" onClick={() => void action(draft, "resume")}>Resume</button>}
-                  {draft.state !== "archived" && <button className="btn btn-small btn-danger" onClick={() => void action(draft, "archive")}>Archive</button>}
-                  <button className="btn btn-small" onClick={() => void action(draft, "spawn")}>Spawn sibling</button>
-                </div>
-              </div>
-
-              <div className="panel">
-                <div className="panel-title">Identity</div>
-                <div className="field">
-                  <label htmlFor="bot-name">Name</label>
-                  <input id="bot-name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-                </div>
-                <div className="field" style={{ marginTop: 10 }}>
-                  <label htmlFor="bot-soul">Soul</label>
-                  <textarea id="bot-soul" rows={4} value={draft.soul.text} onChange={(event) => setDraft({ ...draft, soul: { ...draft.soul, text: event.target.value } })} />
-                </div>
-              </div>
-
-              <div className="panel">
-                <div className="panel-title">Room</div>
-                <div className="field-row">
-                  <div className="field">
-                    <label htmlFor="bot-handles">Handles</label>
-                    <input id="bot-handles" value={handles} placeholder="coder, dev" onChange={(event) => setHandles(event.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="bot-capacity">Capacity</label>
-                    <input id="bot-capacity" type="number" min={1} max={8} value={draft.chat.capacity} onChange={(event) => setDraft({ ...draft, chat: { ...draft.chat, capacity: Number(event.target.value) || 1 } })} />
-                  </div>
-                  <div className="field">
-                    <label>Behaviour</label>
-                    <label className="check"><input type="checkbox" checked={draft.chat.autoJoin} onChange={(event) => setDraft({ ...draft, chat: { ...draft.chat, autoJoin: event.target.checked } })} /> Auto-join agent threads</label>
-                    <label className="check"><input type="checkbox" checked={draft.chat.spawnOnCapacity} onChange={(event) => setDraft({ ...draft, chat: { ...draft.chat, spawnOnCapacity: event.target.checked } })} /> Spawn at capacity</label>
-                  </div>
-                </div>
-                <div className="sub-hint" style={{ marginTop: 8 }}>Handles are how the owner reaches this bot in the room: <code>@{draft.chat.handles[0]}</code>.</div>
-              </div>
-
-              <div className="panel" data-testid="manifest-panel">
-                <div className="panel-title">Manifest</div>
-                <div className="field-row">
-                  <div className="field">
-                    <label htmlFor="bot-parent">Parent</label>
-                    <select id="bot-parent" value={draft.parent ?? ""} onChange={(event) => setDraft({ ...draft, parent: (event.target.value || undefined) as Agent["id"] | undefined })}>
-                      <option value="">none (primary or sibling)</option>
-                      {agents.filter((agent) => agent.id !== draft.id).map((agent) => (
-                        <option key={agent.id} value={agent.id}>{agent.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="bot-skills">Skills</label>
-                    <input id="bot-skills" value={skillsText} placeholder="skill_review, skill_release" onChange={(event) => setSkillsText(event.target.value)} />
-                  </div>
-                </div>
-
-                <div className="subs" style={{ marginTop: 12 }}>
-                  <div className="field-label">Plugins injected into sessions</div>
-                  {draft.plugins.length === 0 ? <div className="sub-empty">No plugins. Add an MCP server or a runtime tool.</div> : draft.plugins.map((plugin) => (
-                    <div className="sub-card" key={plugin.id}>
-                      <div className="sub-card-head">
-                        <label className="check"><input type="checkbox" checked={plugin.enabled} onChange={(event) => updatePlugin(plugin.id, { enabled: event.target.checked })} /> enabled</label>
-                        <span className="sub-hint">{plugin.id}</span>
-                        <button type="button" className="btn btn-small btn-danger" onClick={() => removePlugin(plugin.id)}>Remove</button>
-                      </div>
-                      <div className="sub-card-fields">
-                        <div className="field">
-                          <label>Name</label>
-                          <input value={plugin.name} onChange={(event) => updatePlugin(plugin.id, { name: event.target.value })} />
-                        </div>
-                        <div className="field">
-                          <label>Kind</label>
-                          <select value={plugin.kind} onChange={(event) => updatePlugin(plugin.id, { kind: event.target.value as "mcp" | "tool" })}>
-                            <option value="mcp">mcp server</option>
-                            <option value="tool">runtime tool</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label>Command or URL</label>
-                          <input
-                            className="mono"
-                            value={plugin.url ?? plugin.command?.join(" ") ?? ""}
-                            placeholder="npx -y @modelcontextprotocol/server-github"
-                            onChange={(event) => {
-                              const value = event.target.value;
-                              if (value.startsWith("http")) updatePlugin(plugin.id, { url: value, command: undefined });
-                              else updatePlugin(plugin.id, { command: value.split(/\s+/).filter(Boolean), url: undefined });
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  <button type="button" className="btn btn-small" onClick={() => setDraft({ ...draft, plugins: [...draft.plugins, blankPlugin()] })}>Add plugin</button>
-                </div>
-              </div>
-
-              <div className="panel">
-                <div className="panel-title">Children</div>
-                {children.length === 0 ? <div className="sub-empty">No children.</div> : children.map((child) => (
-                  <div className="next-row" key={child.id}>
-                    <div>
-                      <strong>{child.name}</strong>
-                      <div><span>@{child.chat.handles[0]} · {child.state}</span></div>
-                    </div>
-                    <button type="button" className="btn btn-small" onClick={() => setSelected(child.id)}>Configure</button>
-                  </div>
-                ))}
-                <form className="stack-form" style={{ marginTop: 10 }} onSubmit={addChild}>
-                  <div className="form-row">
-                    <input value={childName} placeholder="Child name" onChange={(event) => setChildName(event.target.value)} />
-                    <button className="btn btn-small" disabled={busy || !childName.trim() || !childSoul.trim()}>Add child</button>
-                  </div>
-                  <textarea rows={2} value={childSoul} placeholder="Child soul" onChange={(event) => setChildSoul(event.target.value)} />
-                </form>
-              </div>
-
-              <div className="panel">
-                <div className="panel-title">Event subscriptions</div>
-                <div className="subs" data-testid="subscriptions">
-                  {draft.subscriptions.length === 0 ? (
-                    <div className="sub-empty">No subscriptions. This bot only wakes from schedules and direct work.</div>
-                  ) : draft.subscriptions.map((sub) => (
-                    <div className="sub-card" key={sub.id}>
-                      <div className="sub-card-head">
-                        <label className="check"><input type="checkbox" checked={sub.enabled} onChange={(event) => updateSubscription(sub.id, { enabled: event.target.checked })} /> enabled</label>
-                        <span className="sub-hint">{sub.id}</span>
-                        <button type="button" className="btn btn-small btn-danger" onClick={() => removeSubscription(sub.id)}>Remove</button>
-                      </div>
-                      <div className="sub-card-fields">
-                        <div className="field">
-                          <label>When (CEL over <code>e</code>)</label>
-                          <input className="mono" value={sub.when} placeholder="e.kind == 'push' && e.text.contains('deploy')" onChange={(event) => updateSubscription(sub.id, { when: event.target.value })} />
-                        </div>
-                        <div className="field">
-                          <label>Mode</label>
-                          <select value={sub.mode} onChange={(event) => updateSubscription(sub.id, { mode: event.target.value as AgentSubscription["mode"] })}>
-                            <option value="start">start: run now</option>
-                            <option value="queue">queue: durable task</option>
-                            <option value="observe">observe: context only</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label>Handler</label>
-                          <select value={sub.handler} onChange={(event) => updateSubscription(sub.id, { handler: event.target.value as AgentSubscription["handler"] })}>
-                            <option value="self">self: this bot runs</option>
-                            <option value="orchestrator">orchestrator: coordinator routes</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label>Goal template</label>
-                          <input value={sub.goal ?? ""} placeholder="Handle ${kind} in ${where}" onChange={(event) => updateSubscription(sub.id, { goal: event.target.value })} />
-                        </div>
-                        <div className="field">
-                          <label>Source</label>
-                          <select value={sub.source ?? ""} onChange={(event) => updateSubscription(sub.id, { source: (event.target.value || undefined) as Source["id"] | undefined })}>
-                            <option value="">any source</option>
-                            {sources.map((source) => <option key={source.id} value={source.id}>{source.kind} · {source.id}</option>)}
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label>Role</label>
-                          <select value={sub.role ?? ""} onChange={(event) => updateSubscription(sub.id, { role: (event.target.value || undefined) as Role["id"] | undefined })}>
-                            <option value="">default role</option>
-                            {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-                          </select>
-                        </div>
-                      </div>
-                      <div className="sub-hint">Empty CEL matches every event. <code>${"{text}"}</code>, <code>${"{kind}"}</code> and <code>${"{where}"}</code> expand from the envelope.</div>
-                    </div>
-                  ))}
-                </div>
-                <div className="form-row" style={{ marginTop: 10 }}>
-                  <button type="button" className="btn btn-small" onClick={() => setDraft({ ...draft, subscriptions: [...draft.subscriptions, blankSubscription()] })}>Add subscription</button>
-                </div>
-              </div>
-
-              <div className="form-row">
-                <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy}>Save bot</button>
-                {notice && <span className="pill pill-ok">{notice}</span>}
-              </div>
-            </>
-          )}
+        <div className="field">
+          <label htmlFor="bot-skills">Skills</label>
+          <input id="bot-skills" value={skillsText} placeholder="skill_review" onChange={(event) => setSkillsText(event.target.value)} />
         </div>
       </div>
 
-      <h3 className="section-heading">Roles</h3>
-      <div className="role-grid">
-        {roles.map((role) => (
-          <div className="role-card" key={role.id}>
-            <strong>{role.name}</strong>
-            <span className="mono">{role.id}</span>
-            <span>{role.executes ? "execution" : "routing only"}</span>
-            <span>{role.runtime.prefer.map((runtime) => runtime.kind).join(" → ") || "default runtime"}</span>
+      <div className="subs" style={{ marginTop: 12 }}>
+        <div className="field-label">Tools</div>
+        {draft.plugins.length === 0 ? <div className="sub-empty">No tools.</div> : draft.plugins.map((plugin) => (
+          <div className="sub-card" key={plugin.id}>
+            <div className="sub-card-head">
+              <label className="check"><input type="checkbox" checked={plugin.enabled} onChange={(event) => updatePlugin(plugin.id, { enabled: event.target.checked })} /> enabled</label>
+              <span className="sub-hint">{plugin.id}</span>
+              <button type="button" className="btn btn-small btn-danger" onClick={() => removePlugin(plugin.id)}>Remove</button>
+            </div>
+            <div className="sub-card-fields">
+              <div className="field"><label>Name</label><input value={plugin.name} onChange={(event) => updatePlugin(plugin.id, { name: event.target.value })} /></div>
+              <div className="field"><label>Kind</label><select value={plugin.kind} onChange={(event) => updatePlugin(plugin.id, { kind: event.target.value as "mcp" | "tool" })}><option value="mcp">mcp</option><option value="tool">tool</option></select></div>
+              <div className="field">
+                <label>Command or URL</label>
+                <input className="mono" value={plugin.url ?? plugin.command?.join(" ") ?? ""} placeholder="npx -y @modelcontextprotocol/server-github" onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith("http")) updatePlugin(plugin.id, { url: value, command: undefined });
+                  else updatePlugin(plugin.id, { command: value.split(/\s+/).filter(Boolean), url: undefined });
+                }} />
+              </div>
+            </div>
           </div>
         ))}
+        <button type="button" className="btn btn-small" onClick={() => setDraft({ ...draft, plugins: [...draft.plugins, blankPlugin()] })}>Add tool</button>
+      </div>
+
+      <div className="subs" style={{ marginTop: 12 }} data-testid="subscriptions">
+        <div className="field-label">Wakes on</div>
+        {draft.subscriptions.length === 0 ? <div className="sub-empty">Schedules and direct work only.</div> : draft.subscriptions.map((sub) => (
+          <div className="sub-card" key={sub.id}>
+            <div className="sub-card-head">
+              <label className="check"><input type="checkbox" checked={sub.enabled} onChange={(event) => updateSubscription(sub.id, { enabled: event.target.checked })} /> enabled</label>
+              <span className="sub-hint">{sub.id}</span>
+              <button type="button" className="btn btn-small btn-danger" onClick={() => removeSubscription(sub.id)}>Remove</button>
+            </div>
+            <div className="sub-card-fields">
+              <div className="field"><label>When (CEL over e)</label><input className="mono" value={sub.when} placeholder="e.kind == 'push'" onChange={(event) => updateSubscription(sub.id, { when: event.target.value })} /></div>
+              <div className="field"><label>Mode</label><select value={sub.mode} onChange={(event) => updateSubscription(sub.id, { mode: event.target.value as AgentSubscription["mode"] })}><option value="start">start</option><option value="queue">queue</option><option value="observe">observe</option></select></div>
+              <div className="field"><label>Handler</label><select value={sub.handler} onChange={(event) => updateSubscription(sub.id, { handler: event.target.value as AgentSubscription["handler"] })}><option value="self">self</option><option value="orchestrator">orchestrator</option></select></div>
+              <div className="field"><label>Goal</label><input value={sub.goal ?? ""} placeholder="${text}" onChange={(event) => updateSubscription(sub.id, { goal: event.target.value })} /></div>
+              <div className="field"><label>Source</label><select value={sub.source ?? ""} onChange={(event) => updateSubscription(sub.id, { source: (event.target.value || undefined) as Source["id"] | undefined })}><option value="">any</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.kind}</option>)}</select></div>
+              <div className="field"><label>Role</label><select value={sub.role ?? ""} onChange={(event) => updateSubscription(sub.id, { role: (event.target.value || undefined) as Role["id"] | undefined })}><option value="">default</option>{roles.map((roleEntry) => <option key={roleEntry.id} value={roleEntry.id}>{roleEntry.name}</option>)}</select></div>
+            </div>
+          </div>
+        ))}
+        <button type="button" className="btn btn-small" onClick={() => setDraft({ ...draft, subscriptions: [...draft.subscriptions, blankSubscription()] })} data-testid="add-wake">Add wake rule</button>
+      </div>
+
+      <div className="form-row" style={{ marginTop: 12 }}>
+        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy} data-testid="save-bot">Save changes</button>
+        {agent.state === "active" && <button type="button" className="btn btn-small" onClick={() => void action("pause")}>Pause</button>}
+        {agent.state === "paused" && <button type="button" className="btn btn-small" onClick={() => void action("resume")}>Resume</button>}
+        {agent.state !== "archived" && <button type="button" className="btn btn-small btn-danger" onClick={() => void action("archive")}>Archive</button>}
+        <button type="button" className="btn btn-small" onClick={() => void action("spawn")}>Add teammate like this</button>
+        {notice && <span className="pill pill-ok">{notice}</span>}
+      </div>
+
+      <form className="stack-form" style={{ marginTop: 12 }} onSubmit={addChild}>
+        <div className="form-row">
+          <input value={childName} placeholder="Report name" data-testid="child-name" onChange={(event) => setChildName(event.target.value)} />
+          <button className="btn btn-small" disabled={!childName.trim() || !childSoul.trim()} data-testid="child-add">Add report</button>
+        </div>
+        <textarea rows={2} value={childSoul} placeholder="What do they do?" data-testid="child-soul" onChange={(event) => setChildSoul(event.target.value)} />
+      </form>
+
+      <div className="profile-muted" style={{ marginTop: 10 }}>
+        {shortId(agent.id)} · soul v{agent.soul.version} · roles {agent.roles.join(", ") || "default"}
       </div>
     </div>
   );

@@ -1,10 +1,11 @@
 /*
  * Studio surface.
  *
- * The shell is ambient-first. The material follows the Grok / OpenBot reference:
- * a near-black canvas, hairline borders instead of shadows, one compact sidebar,
- * and a chat-first room. Agent output is rendered from A2UI messages (see
- * `a2ui.ts`), so the same catalog drives the home surface and room replies.
+ * The shell is bots-first: a roster of people, each with a profile and a direct
+ * Talk action. The material follows the Grok / OpenBot reference: a near-black
+ * canvas, hairline borders instead of shadows, one compact sidebar, and a shared
+ * room. Agent output and pinned profiles are rendered from A2UI messages (see
+ * `a2ui.ts`), so the same catalog drives replies and generated surfaces.
  */
 :root {
   color-scheme: dark;
@@ -1088,3 +1089,178 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
 @media (max-width: 1080px) {
   .primary-surface { max-width: 520px; }
 }
+
+/* ───────── people-first home and team ───────── */
+
+.avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 50%;
+  background: hsl(var(--hue, 210) 35% 38%);
+  color: #fff;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.avatar-sm { width: 26px; height: 26px; font-size: 9px; }
+.avatar-md { width: 36px; height: 36px; font-size: 12px; }
+.avatar-lg { width: 56px; height: 56px; font-size: 18px; }
+.avatar-presence {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--muted);
+}
+.presence-active { background: var(--signal); }
+.presence-paused { background: var(--warm); }
+.presence-archived { background: var(--faint); }
+
+.people-page { display: flex; flex-direction: column; gap: 22px; }
+.people-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 22px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.person-hero { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
+.person-hero-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.person-hero-copy h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); letter-spacing: -0.03em; line-height: 1.05; }
+.person-status { font-family: var(--mono); font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.person-bio { max-width: 60ch; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.person-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.people-summary { display: flex; gap: 26px; flex: none; }
+.people-summary div { display: flex; flex-direction: column; align-items: flex-end; }
+.people-summary b { font-size: 1.55rem; font-weight: 500; line-height: 1; }
+.people-summary span { font-family: var(--mono); font-size: 8px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+
+.people-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.people-section-head h3 { font-size: 15px; }
+.people-section-head p { font-size: 11px; color: var(--muted); }
+.people-groups { display: flex; flex-direction: column; gap: 10px; }
+.people-branch { display: flex; flex-direction: column; gap: 8px; }
+.people-children { margin-left: 28px; padding-left: 14px; border-left: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }
+.person-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.person-card:hover { border-color: var(--line-strong); }
+.person-child { background: transparent; }
+.person-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.person-name-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.person-name-row strong { font-size: 13px; font-weight: 600; }
+.person-handle { font-family: var(--mono); font-size: 8.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-status { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-role { font-family: var(--mono); font-size: 8px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); }
+.person-actions { display: flex; gap: 6px; flex: none; }
+.people-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.need-head { display: flex; align-items: flex-start; gap: 10px; }
+.need-head > div { display: flex; flex-direction: column; gap: 2px; }
+.activity-row .avatar { flex: none; }
+
+/* ───────── team and profile ───────── */
+
+.team-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+.team-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  position: sticky;
+  top: 0;
+}
+.roster-branch { display: flex; flex-direction: column; gap: 4px; }
+.roster-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; text-align: left; }
+.roster-row:hover { background: rgba(255, 255, 255, 0.04); }
+.roster-row.selected { background: rgba(255, 255, 255, 0.07); }
+.roster-child { margin-left: 22px; }
+.roster-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.roster-main strong { font-size: 12px; }
+.roster-main span { font-size: 9px; color: var(--muted); }
+.roster-handle { font-family: var(--mono); font-size: 8px; color: var(--faint); }
+.team-detail { min-width: 0; }
+.profile { display: flex; flex-direction: column; gap: 14px; }
+.profile-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.profile-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.profile-copy h2 { font-size: 1.8rem; letter-spacing: -0.03em; }
+.profile-status { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.profile-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.profile-section { padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.profile-section h3 { font-size: 13px; margin-bottom: 8px; }
+.profile-section summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.profile-about { font-size: 12px; line-height: 1.7; color: var(--muted); white-space: pre-wrap; }
+.profile-muted { font-size: 11px; color: var(--faint); }
+.profile-tasks { display: flex; flex-direction: column; gap: 6px; }
+.profile-task { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.profile-team { display: flex; flex-wrap: wrap; gap: 8px; }
+.profile-person { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.profile-person:hover { border-color: var(--line-strong); }
+.profile-person span { display: flex; flex-direction: column; font-size: 11px; }
+.profile-person small { font-size: 8px; color: var(--muted); }
+.profile-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.profile-detail-grid h4 { font-size: 9px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.profile-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.profile-subs { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.profile-sub { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 10.5px; }
+.profile-sub code { font-size: 10px; }
+.advanced-editor { margin-top: 12px; }
+.custom-profile { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.custom-profile-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.surface-pin {
+  margin-top: 8px;
+  align-self: flex-start;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--focus);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 9px;
+}
+.surface-pin:hover { border-color: var(--line-strong); }
+
+/* ───────── simpler room ───────── */
+
+.room-people { display: flex; align-items: center; gap: 8px; }
+.avatar-stack { display: flex; }
+.avatar-stack .avatar { margin-left: -6px; border: 2px solid var(--surface); }
+.avatar-stack .avatar:first-child { margin-left: 0; }
+.mention-chip { display: inline-flex; align-items: center; gap: 6px; }
+.mention-chip .avatar { width: 20px; height: 20px; font-size: 8px; }
+.mention-chip .avatar-presence { display: none; }
+.sidebar-foot .connection-row { display: flex; align-items: center; gap: 8px; }
+.sidebar-foot strong { font-size: 10px; font-weight: 500; color: var(--muted); }
+
+@media (max-width: 1080px) {
+  .people-hero { flex-direction: column; align-items: flex-start; }
+  .people-summary { align-items: flex-start; }
+  .people-summary div { align-items: flex-start; }
+  .people-columns { grid-template-columns: 1fr; }
+  .team-layout { grid-template-columns: 1fr; }
+  .team-roster { position: static; }
+}
+
