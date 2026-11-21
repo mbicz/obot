@@ -36,8 +36,12 @@ are an adjacency list rooted at `root`; values bind with `{"@path": "/..."}` or
 `Image`, `Icon`, `Tabs`, `Modal`, `Slider`, `DateTimeInput`) in
 `app/studio/src/A2ui.tsx`. An agent emits a fenced ```a2ui block; the fence is
 stripped from the prose and the surface renders below it. A `Button` action
-returns to the room as an addressed turn. Home's primary-agent surface is built
-from ledger state with the same catalog (`workspaceSurface` in `a2ui.ts`).
+returns to the room as an addressed turn. The renderer accepts the Basic
+Catalog's `child` + `{ event: { name } }` shape and the common model shorthand
+(`label`, `action.name`), so a surface button is not an empty dead end. Home's
+primary-agent surface is built from ledger state with the same catalog
+(`workspaceSurface` in `a2ui.ts`); agent rows open Bots with that agent selected,
+and attention rows open their task.
 
 A2UI was chosen over Open-JSON-UI: A2UI has streaming updates, a data model and
 actions; Open-JSON-UI is a static tree with no update or action semantics, so it

@@ -151,22 +151,43 @@ function ComponentView({ id, context, position }: { id: string; context: RenderC
     case "Divider":
       return shell("a2ui-divider-node", <div className={`a2ui-divider a2ui-divider-${String(component.axis ?? "horizontal")}`} />);
     case "Button": {
-      const action = component.action as { event?: { name?: unknown; context?: unknown } } | undefined;
-      const event = action?.event;
+      const rawAction = component.action;
+      const action = rawAction && typeof rawAction === "object" && !Array.isArray(rawAction)
+        ? rawAction as Record<string, unknown>
+        : undefined;
+      const event = action?.event && typeof action.event === "object" && !Array.isArray(action.event)
+        ? action.event as Record<string, unknown>
+        : undefined;
+      // Models often emit the shorthand `{ name }` or a `label` instead of the
+      // Basic Catalog's `child` + `{ event: { name } }`. Accept both shapes; a
+      // button with no name is inert, not a silent dead end.
+      const name = typeof event?.name === "string" ? event.name : typeof action?.name === "string" ? action.name : undefined;
+      const rawContext = event?.context ?? action?.context;
+      const label = typeof component.label === "string"
+        ? component.label
+        : typeof component.text === "string"
+          ? component.text
+          : typeof component.title === "string"
+            ? component.title
+            : undefined;
       return shell("a2ui-button-wrap", (
         <button
           type="button"
           className={`a2ui-button a2ui-button-${String(component.variant ?? "default")}`}
           onClick={() => {
-            if (!event || typeof event.name !== "string") return;
-            const payload = resolve(event.context ?? {}, context.model, scope, index);
+            if (!name) return;
+            const payload = resolve(rawContext ?? {}, context.model, scope, index);
             context.onAction?.({
-              name: event.name,
+              name,
               context: payload && typeof payload === "object" ? payload as Record<string, unknown> : undefined,
             });
           }}
         >
-          {typeof component.child === "string" ? ComponentView({ id: component.child, context, position: { ...position, depth: position.depth + 1 } }) : null}
+          {typeof component.child === "string"
+            ? ComponentView({ id: component.child, context, position: { ...position, depth: position.depth + 1 } })
+            : label
+              ? <span className="a2ui-button-label">{label}</span>
+              : null}
         </button>
       ));
     }
