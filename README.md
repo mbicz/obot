@@ -4,11 +4,15 @@ A self-hosted control plane for a team of ambient, proactive agents. Events, sch
 
 **The ledger is the truth; an agent's context window is a disposable cache compiled from it.** Agents (who) play Roles (how) on Tasks (what), which execute as leased Runs in replaceable Sessions on any ACP runtime: omp, opencode, Claude Code, Codex, or Paseo as a broker.
 
-Status: **contract v1 + spikes + a runnable ambient core vertical**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, schedules/triggers/intake, and an ambient Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md).
+Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + an OpenBot-like Studio console**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, schedules/triggers/intake, a Management REST API, an AHP 1.1 session API, and an ambient Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
+
+The two wire APIs share one ledger: **Management** `/v1` (REST/OpenAPI) creates and controls workspaces, agents, schedules, triggers and tasks; **Session** `/ahp` (AHP 1.1 over WebSocket) synchronizes root, session and chat state. ACP stays downstream between obot and a runtime.
 
 | Start here | |
 |---|---|
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | the implemented core vertical: ports/adapters, durable invariants, inference paths, configuration, running, verification, gaps |
+| [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, AHP channel projection, OpenBot borrowings, one-way doors |
+| [`docs/FRONTEND.md`](docs/FRONTEND.md) | the Studio console: pages, AHP-first chat, run commands and end-to-end verification |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | what we're building: 80 requirements distilled from Muse, Grok Bot, DeepSeek dsh, OpenBot, dots, Conductor, Paperclip, OpenClaw, Hermes, Devin, AgentConnect … |
 | [`contract/`](contract) | typed API contract v1: Control API, agent MCP tools, runner wire protocol, events |
 | [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | generated reference (130 operations, 17 tools, 14 events) |
@@ -24,6 +28,16 @@ bun run typecheck      # tsc over the contract
 bun run check          # traceability: requirements ↔ contract ↔ walkthroughs
 bun run gen -- --check # OpenAPI 3.1, MCP schemas and reference are up to date
 bun run lint           # Redocly lint of generated/openapi.json
+```
+
+Studio console (OpenBot-like, AHP-first chat):
+
+```sh
+cd app/studio
+bun install
+bun run build
+bun run serve        # http://127.0.0.1:5174
+bun run e2e          # real backend + AHP + happy-dom, 19 checks
 ```
 
 Spikes: [`context-engine`](spikes/context-engine) (S3, ledger + briefs + rollover) · [`outer-loop`](spikes/outer-loop) (S2, supervisor + recovery) · [`event-core`](spikes/event-core) (S0, CEL fast path) · [`paseo-hands`](spikes/paseo-hands) (S1, Paseo as runner).

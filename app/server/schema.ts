@@ -293,6 +293,41 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS feed_items_workspace ON feed_items(workspace, seq);
     `,
   },
+  {
+    version: 5,
+    name: "ahp-turn-ids",
+    sql: `
+      -- AHP clients choose turn ids. Persist the mapping so snapshots and replay
+      -- return the same turn id the client dispatched.
+      CREATE TABLE IF NOT EXISTS ahp_turns (
+        input_id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS ahp_turns_workspace ON ahp_turns(workspace);
+    `,
+  },
+  {
+    version: 6,
+    name: "ahp-action-sequence",
+    sql: `
+      -- AHP actions need their own durable, unique server sequence. One ledger
+      -- event can project to several actions (e.g. a reply part + turn complete);
+      -- sharing the ledger seq would let lastSeenServerSeq skip the second action.
+      CREATE TABLE IF NOT EXISTS ahp_actions (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        ledger_seq INTEGER NOT NULL,
+        ordinal INTEGER NOT NULL,
+        channel TEXT NOT NULL,
+        action TEXT NOT NULL,
+        origin TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ahp_actions_event ON ahp_actions(ledger_seq, ordinal);
+      CREATE INDEX IF NOT EXISTS ahp_actions_channel ON ahp_actions(channel, seq);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

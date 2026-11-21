@@ -6,7 +6,9 @@ import { Supervisor } from "./supervisor.ts";
 import { RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
+import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
+import type { Server } from "bun";
 import type {
   Action, ActionClass, Agent, ApiError, Attention, ChatMessage, Envelope, ErrorCode, FeedItem, Health,
   Input, Page, Role, Run, ServerEvent, Session, Source, Task, Trigger, Workspace, WorkspaceId,
@@ -20,6 +22,7 @@ const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
 const ambient = new AmbientLoop(ledger, supervisor, provider);
 const broker = new AuthorityBroker(ledger, cfg, cfg.actionCommand ? new LocalCommandExecutor(cfg.actionCommand) : undefined);
+const ahp = new Ahp(ledger, { model: cfg.litellm.model, chat: chatService });
 const bootAt = new Date().toISOString();
 
 // Ensure the durable defaults exist for a fresh or upgraded database.
@@ -48,7 +51,13 @@ function publish(events: ServerEvent[]): void {
       subscribers.delete(fn);
     }
   }
+  ahp.publish(events);
 }
+
+// ChatService commits the owner entry before inference; flushing there makes the
+// owner turn visible to SSE and AHP clients while the reply is still running.
+chatService.onEvents = () => flush();
+chatService.onFailed = (failure) => ahp.turnFailed(failure);
 
 /** Push every durable event committed since the last flush to live SSE clients. */
 function flush(): void {
@@ -203,13 +212,20 @@ async function chat(ws: WorkspaceId, req: Request): Promise<Response> {
   }
 }
 
-async function route(req: Request): Promise<Response> {
+async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
 
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (!authorized(req, url)) return apiError("unauthorized", "Bearer token required", 401);
+
+  // ───────── AHP session API ─────────
+  // Management stays on /v1; AHP owns shared session state over WebSocket.
+  if (path === "/ahp" && method === "GET") {
+    if (ahp.upgrade(req, server)) return undefined;
+    return apiError("bad_request", "Expected a WebSocket upgrade", 426);
+  }
 
   if (path === "/" && method === "GET") {
     return json({
@@ -219,6 +235,7 @@ async function route(req: Request): Promise<Response> {
       model: cfg.litellm.model,
       runtime: cfg.runtimeDefault,
       api: "/v1",
+      sessionApi: "/ahp",
       web: "run `bun app/web/serve.ts` for the separate web client process",
     });
   }
@@ -764,8 +781,13 @@ async function route(req: Request): Promise<Response> {
   return apiError("not_found", `No route for ${method} ${path}`, 404);
 }
 
-const server = Bun.serve({ port: cfg.port, hostname: cfg.host, fetch: route });
-console.log(`[obot] api http://${cfg.host}:${server.port} provider=${provider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
+const server = Bun.serve({
+  port: cfg.port,
+  hostname: cfg.host,
+  fetch: route,
+  websocket: ahp.websocket,
+});
+console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
 
 const loopTimer = setInterval(() => {
   void (async () => {

@@ -21,21 +21,26 @@ The web client is now an ambient workspace, not only a chat box:
 ## Architecture
 
 ```
-app/web (SPA) ─┐
-CLI client    ─┼─ HTTP /v1 + SSE ─> app/server/index.ts (composition root)
-other clients ─┘                         │
-                                         ├─ Ledger (SQLite, migrations v1..v4)
-                                         ├─ ChatService (durable command claims)
-                                         ├─ Supervisor (leases, runs, recovery, watchdog)
-                                         ├─ AmbientLoop (schedules, triggers, intake, routing)
-                                         ├─ ContextCompiler (deterministic briefs)
-                                         ├─ AuthorityBroker (grants, actions, Attention)
-                                         └─ RuntimeRegistry
-                                              ├─ DirectAcpRuntime   (opencode acp / any ACP agent)
-                                              ├─ CliRuntime         (argv-only shell-out + resume)
-                                              ├─ CompletionRuntime  (LiteLLM chat completion)
-                                              └─ FakeRuntime        (deterministic tests/proof)
+app/web (SPA) ─┐  management: HTTP /v1 + SSE
+CLI client    ─┼─────────────────────────────> app/server/index.ts (composition root)
+other clients ─┘  session:    AHP 1.1 /ahp (WS)      │
+                                                      ├─ Ledger (SQLite, migrations v1..v5)
+                                                      ├─ ChatService (durable command claims)
+                                                      ├─ Supervisor (leases, runs, recovery, watchdog)
+                                                      ├─ AmbientLoop (schedules, triggers, intake, routing)
+                                                      ├─ ContextCompiler (deterministic briefs)
+                                                      ├─ AuthorityBroker (grants, actions, Attention)
+                                                      ├─ Ahp (read-only session projection)
+                                                      └─ RuntimeRegistry
+                                                           ├─ DirectAcpRuntime   (opencode acp / any ACP agent)
+                                                           ├─ CliRuntime         (argv-only shell-out + resume)
+                                                           ├─ CompletionRuntime  (LiteLLM chat completion)
+                                                           └─ FakeRuntime        (deterministic tests/proof)
 ```
+
+Two wire APIs share one ledger. REST `/v1` is the management API. AHP at `/ahp`
+is the session/sync API for clients that need shared session state; ACP stays
+downstream between obot and a runtime. See `docs/API-BOUNDARIES.md`.
 
 The domain has no I/O. `ledger.ts` owns durable state and transactions; services depend on
 the Ledger and small ports; every adapter is replaceable.
@@ -60,7 +65,7 @@ open failure (`EXE-3`).
 
 `workspaces`, `agents`, `roles`, `tasks`, `runs`, `sessions`, `inputs`, `commands`,
 `triggers`, `firings`, `attention`, `notes`, `grants`, `actions`, `sources`,
-`event_dispositions`, `entries`, `events`, `feed_items`, `transcripts`.
+`event_dispositions`, `entries`, `events`, `feed_items`, `transcripts`, `ahp_turns`.
 
 Invariants enforced in SQLite or transactions:
 
@@ -195,6 +200,12 @@ inputs; recent dispositions are in the brief. Recovery notes are separate from t
 
 ## API
 
+Two wire APIs share the ledger. REST `/v1` is the management API; AHP at `/ahp`
+is the session/sync API. The boundary and standards map are in
+`docs/API-BOUNDARIES.md`.
+
+### Management API (`/v1`)
+
 The shipped routes are in `app/server/index.ts`. The main groups:
 
 - `GET /v1/health`, `/v1/metrics`, `/v1/me`
@@ -217,6 +228,40 @@ The shipped routes are in `app/server/index.ts`. The main groups:
 - `GET /v1/runners`, `POST /v1/runners/{id}:probe`
 - `GET/POST /v1/sources`
 - `GET /v1/feed`, `GET /v1/stream` (SSE, `Last-Event-ID`/`after`)
+
+### Session API (AHP)
+
+`app/server/ahp.ts` serves AHP 1.1.0 at `GET /ahp` after a WebSocket upgrade.
+JSON-RPC 2.0 methods: `initialize` (version negotiation, initial subscriptions),
+`ping`, `subscribe`, `unsubscribe`, `reconnect` (replay from
+`lastSeenServerSeq`), `listSessions`, and the `dispatchAction` notification for
+`chat/turnStarted`.
+
+Channels are projections of durable state:
+
+- `ahp-root://` — agents from the ledger and host metadata.
+- `ahp-session:/<workspace>` — workspace session: title, status, activity, one
+  coordinator chat, `defaultChat`.
+- `ahp-chat:/<workspace>` — coordinator chat: completed turns, an `activeTurn`
+  while a reply is running, and live turn actions.
+
+`serverSeq` is the durable AHP action sequence (`ahp_actions`), projected from
+ledger events; reconnect replays from that action outbox. SSE keeps the ledger
+event seq. Live actions are:
+
+- `chat/turnStarted` from the owner entry event, with `origin` for an AHP
+  `dispatchAction`.
+- `chat/responsePart` with the full markdown reply, then `chat/turnComplete`.
+- `chat/error` with an error part when inference or commit fails; never a fake
+  `chat/turnComplete`.
+- `session/chatUpdated` and `session/activityChanged` for session projections.
+
+A client `turnId` maps to `in_ahp_<hash(turnId)>` and is stored in `ahp_turns`,
+so snapshots and replay return the same id. Re-dispatching a completed turn id
+creates no second turn. Each projected action gets its own `serverSeq`, so a
+disconnect between `chat/responsePart` and `chat/turnComplete` cannot skip the
+completion. Failures are ephemeral and not replayed. `createSession`, `createChat`, `completions`,
+`dispose*`, resources, terminals, automations and OAuth remain later slices.
 
 ## Configuration
 
@@ -243,6 +288,7 @@ The shipped routes are in `app/server/index.ts`. The main groups:
 
 ```sh
 cd app
+bun install        # AHP wire types (@microsoft/agent-host-protocol)
 bun run typecheck
 bun test
 
@@ -278,12 +324,15 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 25 tests pass, 106 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 29 tests pass, 184 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
   shell-out resume/timeout/allowlist/cwd boundary including supervisor locator persistence,
-  direct ACP open/resume, authority, API, and the shipped UI.
+  direct ACP open/resume, authority, API, the shipped UI, and the AHP slice (version
+  negotiation, ping, root/session/chat snapshots, `listSessions`, live action, reconnect
+  replay, unsupported-version error, `dispatchAction` turn stream, active turn snapshot,
+  idempotent re-dispatch, rejection envelope, and `chat/error` on failure).
 - `prove.ts`: VERIFIED, 19 checks. Drives the real `app/web/app.js` through chat, then creates
   a task through the task form, answers its Needs-you question, and requires the task to reach
   `done`; independent HTTP reads confirm durable state, two typed run dispositions, cleared
@@ -292,6 +341,11 @@ Measured results on 2026-11-20:
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
 - `app` full gate with real inference: VERIFIED, 34 checks, including SSE live delivery and
   resume, CLI client, and the ACP provider.
+- `app/studio` gate: build passes; `bun run --cwd app/studio e2e` VERIFIED, 19 checks. It
+  builds the console, starts the real backend with a stub LiteLLM, checks the served index
+  and JS, drives the official AHP client through `dispatchAction` → `chat/responsePart` →
+  `chat/turnComplete`, and renders the shipped React app through `happy-dom` to send a chat
+  turn and create an agent, schedule and task through the Management API.
 - Contract: typecheck, check (80 requirements / 130 operations), generated-file check, and
   Redocly lint pass.
 
@@ -326,3 +380,21 @@ Real external checks:
 - The formal model is bounded to one workspace, one InputId and one backend event loop. It
   does not cover multi-process deployments, database failures other than uniqueness, or
   SSE delivery.
+- **AHP writes are narrow.** Only `dispatchAction` with `chat/turnStarted` on
+  `ahp-chat:/<workspace>` is accepted. `createSession`, `createChat`, `completions`,
+  `dispose*`, resource and terminal commands are absent and return `-32601`.
+- **One coordinator chat per workspace.** AHP sessions map to workspaces, not to a task's
+  ACP session; task sessions and transcripts stay on `/v1` until their projection is
+  specified. Multi-chat is not implemented.
+- **AHP actions have their own sequence.** `ahp_actions` gives every projected action a
+  unique `serverSeq`; `lastSeenServerSeq` replay cannot skip one action from a multi-action
+  ledger event. A failure has no new ledger event; `chat/error` is ephemeral and not
+  replayed.
+- **Active turns are in memory.** A fresh connection after a backend restart mid-turn
+  does not show `activeTurn` until the reply event or replay arrives. The owner entry is
+  durable, but snapshots only list completed turns.
+- AHP `listSessions` pagination uses an offset cursor over workspaces ordered by latest
+  chat activity. Chat snapshots take the last 200 messages; `fetchTurns`/`turnsNextCursor`
+  are not implemented.
+- The automation channels are not implemented and will be feature-flagged. Auth is the
+  optional bearer seam only; OAuth/OIDC is later.

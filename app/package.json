@@ -9,5 +9,8 @@
     "e2e": "bun test/e2e.ts",
     "test": "bun test",
     "typecheck": "../contract/node_modules/.bin/tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@microsoft/agent-host-protocol": "1.1.0"
   }
 }

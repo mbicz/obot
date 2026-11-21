@@ -331,6 +331,12 @@ export class Ledger {
     return row ? this.toWorkspace(row) : undefined;
   }
 
+  /** Durable creation time; AHP session summaries need a stable `createdAt`. */
+  workspaceCreatedAt(id: WorkspaceId): Instant | undefined {
+    const row = this.db.query("SELECT created_at FROM workspaces WHERE id = ?").get(id) as { created_at: string } | null;
+    return row?.created_at;
+  }
+
   coordinatorFor(ws: WorkspaceId): AgentId {
     return this.getWorkspace(ws)?.coordinator ?? COORDINATOR_ID;
   }
@@ -1259,7 +1265,7 @@ export class Ledger {
       seq, workspace: input.workspace, agent: input.agent, task: input.task, kind: input.kind,
       text: input.text, cards: input.cards, urgency: input.urgency, entry: input.entry, at,
     };
-    this.insertEvent("feed.item", input.workspace, item as unknown as Record<string, unknown>, at);
+    this.insertEvent("feed.item", input.workspace, { item } as unknown as Record<string, unknown>, at);
     return item;
   }
 
@@ -1275,7 +1281,7 @@ export class Ledger {
         seq, id: "", workspace: input.workspace, kind: input.kind, actor: input.actor,
         text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api", at,
       });
-      this.insertEvent("entry.appended", input.workspace, entry as unknown as Record<string, unknown>, at);
+      this.insertEvent("entry.appended", input.workspace, { entry } as unknown as Record<string, unknown>, at);
       return entry;
     })();
   }
@@ -1297,6 +1303,84 @@ export class Ledger {
        ORDER BY seq ASC LIMIT ?`,
     ).all(ws, after, limit) as EntryRow[];
     return { data: rows.map((r) => this.toChat(r)) };
+  }
+
+  /** Real entry id at an entry seq. The event projection carries `ent_<seq>`. */
+  entryIdAt(seq: number): string | undefined {
+    const row = this.db.query("SELECT id FROM entries WHERE seq = ?").get(seq) as { id: string } | null;
+    return row?.id;
+  }
+
+  /** The owner chat entry immediately before an agent reply, used to close an AHP turn. */
+  ownerBefore(ws: WorkspaceId, seq: number): ChatMessage | undefined {
+    const row = this.db.query(
+      "SELECT * FROM entries WHERE workspace = ? AND kind = 'chat.owner' AND seq < ? ORDER BY seq DESC LIMIT 1",
+    ).get(ws, seq) as EntryRow | null;
+    return row ? this.toChat(row) : undefined;
+  }
+
+  /** Persist the AHP turn id chosen by a client for a durable input. */
+  putAhpTurn(inputId: string, workspace: WorkspaceId, turnId: string): void {
+    this.db.query(
+      "INSERT INTO ahp_turns (input_id,workspace,turn_id,created_at) VALUES (?,?,?,?) ON CONFLICT(input_id) DO NOTHING",
+    ).run(inputId, workspace, turnId, now());
+  }
+
+  ahpTurnId(inputId: string): string | undefined {
+    const row = this.db.query("SELECT turn_id FROM ahp_turns WHERE input_id = ?").get(inputId) as
+      | { turn_id: string }
+      | null;
+    return row?.turn_id;
+  }
+
+  /** Persist one projected AHP action. `ledger_seq + ordinal` makes replay idempotent. */
+  ahpActionAppend(input: {
+    ledgerSeq: number;
+    ordinal: number;
+    channel: string;
+    action: unknown;
+    origin?: unknown;
+  }): { seq: number; inserted: boolean } {
+    const result = this.db.query(
+      "INSERT OR IGNORE INTO ahp_actions (ledger_seq,ordinal,channel,action,origin,created_at) VALUES (?,?,?,?,?,?)",
+    ).run(
+      input.ledgerSeq,
+      input.ordinal,
+      input.channel,
+      JSON.stringify(input.action),
+      input.origin === undefined ? null : JSON.stringify(input.origin),
+      now(),
+    );
+    if (result.changes === 0) {
+      const row = this.db.query(
+        "SELECT seq FROM ahp_actions WHERE ledger_seq = ? AND ordinal = ?",
+      ).get(input.ledgerSeq, input.ordinal) as { seq: number };
+      return { seq: row.seq, inserted: false };
+    }
+    return { seq: Number(result.lastInsertRowid), inserted: true };
+  }
+
+  /** Durable AHP action stream. `serverSeq` is this sequence, not the ledger event seq. */
+  ahpActionsAfter(after: number, limit = 500): Array<{
+    seq: number;
+    channel: string;
+    action: unknown;
+    origin?: unknown;
+  }> {
+    const rows = this.db.query(
+      "SELECT seq, channel, action, origin FROM ahp_actions WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+    ).all(after, limit) as Array<{ seq: number; channel: string; action: string; origin: string | null }>;
+    return rows.map((row) => ({
+      seq: row.seq,
+      channel: row.channel,
+      action: JSON.parse(row.action) as unknown,
+      ...(row.origin ? { origin: JSON.parse(row.origin) as unknown } : {}),
+    }));
+  }
+
+  latestAhpSeq(): number {
+    const row = this.db.query("SELECT COALESCE(MAX(seq),0) AS s FROM ahp_actions").get() as { s: number };
+    return row.s;
   }
 
   messageById(id: string): ChatMessage | undefined {

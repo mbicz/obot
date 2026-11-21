@@ -5,6 +5,16 @@ import { COORDINATOR_SOUL, type InferenceProvider, type Turn } from "./providers
 
 export class IdempotencyMismatch extends Error {}
 
+/** Deterministic reply entry id for a durable input id. Shared with the AHP turn projection. */
+export const replyIdFor = (inputId: string): string =>
+  `ent_${inputId.slice(3).replace(/[^A-Za-z0-9_-]/g, "")}_reply`;
+
+export interface ChatFailure {
+  inputId: string;
+  workspace: WorkspaceId;
+  message: string;
+}
+
 export interface ChatCommand {
   id: string;
   workspace: WorkspaceId;
@@ -31,6 +41,8 @@ export class ChatService {
   readonly #turns = new Map<string, LiveTurn>();
   readonly #queues = new Map<WorkspaceId, Promise<unknown>>();
   onEvents?: (events: ServerEvent[]) => void;
+  /** Fired after the owner entry exists and inference or commit failed. */
+  onFailed?: (failure: ChatFailure) => void;
 
   constructor(private readonly ledger: Ledger, private readonly provider: InferenceProvider) {}
 
@@ -96,20 +108,25 @@ export class ChatService {
         text: m.text,
       })),
     ];
-    const reply = await this.provider.reply(turns);
-    const replyId = `ent_${id.slice(3).replace(/[^A-Za-z0-9_-]/g, "")}_reply`;
-    const completed = this.ledger.completeChat(key, requestHash, {
-      id: replyId,
-      workspace,
-      kind: "chat.agent",
-      actor: this.ledger.coordinatorFor(workspace),
-      text: reply.text,
-      cards: [{ kind: "markdown", text: reply.text }],
-      via,
-    });
-    this.onEvents?.([completed.event]);
-    console.log(`[chat] ${workspace} ${id} provider=${this.provider.id} ${reply.ms}ms chars=${reply.text.length}`);
-    return this.ledger.messageById(replyId)!;
+    try {
+      const reply = await this.provider.reply(turns);
+      const replyId = replyIdFor(id);
+      const completed = this.ledger.completeChat(key, requestHash, {
+        id: replyId,
+        workspace,
+        kind: "chat.agent",
+        actor: this.ledger.coordinatorFor(workspace),
+        text: reply.text,
+        cards: [{ kind: "markdown", text: reply.text }],
+        via,
+      });
+      this.onEvents?.([completed.event]);
+      console.log(`[chat] ${workspace} ${id} provider=${this.provider.id} ${reply.ms}ms chars=${reply.text.length}`);
+      return this.ledger.messageById(replyId)!;
+    } catch (error) {
+      this.onFailed?.({ inputId: id, workspace, message: String(error).slice(0, 500) });
+      throw error;
+    }
   }
 }
 

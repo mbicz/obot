@@ -4,7 +4,8 @@ The first complete vertical of the ambient agent framework. A human talks to a
 coordinator, but the primary surface is an ambient workspace: durable tasks run as
 leased runs in replaceable sessions, results and questions reach a typed feed, and
 only what needs the owner reaches **Needs you**. The backend is a separate process;
-the web client, CLI and any HTTP/SSE client attach to the same `/v1` API.
+the web client, CLI and any HTTP/SSE client attach to the management API `/v1`, and
+AHP clients attach to the session API `/ahp`.
 
 See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md) for architecture, configuration,
 CLI presets, verification evidence and remaining gaps.
@@ -14,8 +15,10 @@ CLI presets, verification evidence and remaining gaps.
 ```sh
 cd app
 
+bun install                          # AHP wire types for the session API
+
 # terminal 1 — the brain (separate process)
-bun run server                       # http://127.0.0.1:8787
+bun run server                       # http://127.0.0.1:8787, ws://127.0.0.1:8787/ahp
 
 # terminal 2 — the web client (separate process)
 bun run web                          # http://127.0.0.1:5173/?api=http://127.0.0.1:8787
@@ -39,26 +42,29 @@ type; connecting never manufactures a "hi".
 ## Architecture
 
 ```
-  web SPA (port 5173) ─┐
-  CLI client          ─┼─ HTTP /v1 + SSE ─> backend (port 8787)
-  future mobile/Slack ─┘                     │
-                                            ├─ Ledger (bun:sqlite, versioned migrations)
-                                            ├─ ChatService (durable claims, coalescing)
-                                            ├─ Supervisor (leases, recovery, watchdog)
-                                            ├─ AmbientLoop (schedules, triggers, intake)
-                                            ├─ ContextCompiler (deterministic briefs)
-                                            ├─ AuthorityBroker (grants, actions, Attention)
-                                            ├─ RuntimeRegistry
-                                            │    ├─ acp         (direct ACP process)
-                                            │    ├─ cli         (argv-only shell-out + resume)
-                                            │    ├─ completion  (LiteLLM chat completion)
-                                            │    └─ fake        (deterministic tests)
-                                            └─ projections: chat / feed / tasks / stream
+  web SPA (port 5173) ─┐  management: HTTP /v1 + SSE
+  CLI client          ─┼────────────────────────────> backend (port 8787)
+  future mobile/Slack ─┘  session:    AHP /ahp (WS)      │
+                                                         ├─ Ledger (bun:sqlite, migrations)
+                                                         ├─ ChatService (durable claims, coalescing)
+                                                         ├─ Supervisor (leases, recovery, watchdog)
+                                                         ├─ AmbientLoop (schedules, triggers, intake)
+                                                         ├─ ContextCompiler (deterministic briefs)
+                                                         ├─ AuthorityBroker (grants, actions, Attention)
+                                                         ├─ Ahp (read-only session projection)
+                                                         ├─ RuntimeRegistry
+                                                         │    ├─ acp         (direct ACP process)
+                                                         │    ├─ cli         (argv-only shell-out + resume)
+                                                         │    ├─ completion  (LiteLLM chat completion)
+                                                         │    └─ fake        (deterministic tests)
+                                                         └─ projections: chat / feed / tasks / stream / AHP
 ```
 
-The backend is a **separate process** from every client. The contract between them
-is HTTP + SSE only, so a mobile app, a Slack DM mirror, or an AG-UI/AHP surface
-attaches without changing the server (DECISIONS #18, API-5, HUM-8).
+The backend is a **separate process** from every client. Two wire APIs share one
+ledger: REST `/v1` is the management API and AHP 1.1.0 over WebSocket at `/ahp`
+is the session/sync API. ACP remains downstream between obot and a runtime, never
+a client-facing protocol. The boundary and standards map are in
+[`../docs/API-BOUNDARIES.md`](../docs/API-BOUNDARIES.md).
 
 The **append-only ledger is the truth** (DECISIONS #24). Chat history, the ambient
 feed, task rows, and stream events are projections of durable state; the SSE `id` is
@@ -105,6 +111,52 @@ workspace creation accepts `{name, kind}` and fills the rest; bearer auth is opt
 templates, policies, skills, knowledge, consolidation, views, exports, budgets, tokens,
 outbound deliveries, and the remaining contract operations are not in this vertical.
 
+## Session API (`/ahp`)
+
+`GET /ahp` upgrades to a WebSocket and speaks AHP 1.1.0 JSON-RPC 2.0 using
+`@microsoft/agent-host-protocol` types. Snapshots are ledger projections; the only
+accepted write is `dispatchAction` with `chat/turnStarted`, which goes through the
+durable `ChatService` claim.
+
+| Piece | Status |
+|---|---|
+| `initialize` with version negotiation (`1.1.0` against released baselines) | implemented |
+| `ping`, `subscribe`, `unsubscribe`, `reconnect` (durable replay), `listSessions` | implemented |
+| `ahp-root://` agents + host metadata | implemented |
+| `ahp-session:/<workspace>` session state and chat catalog | implemented |
+| `ahp-chat:/<workspace>` completed turns, `activeTurn`, and turn stream | implemented |
+| `dispatchAction` for `chat/turnStarted` (`in_ahp_<hash(turnId)>`, durable turn id) | implemented |
+| `chat/turnStarted`, `chat/responsePart` (full markdown), `chat/turnComplete`, `chat/error` | implemented |
+| Idempotent re-dispatch of a completed `turnId`; invalid actions get `rejectionReason` | implemented |
+| `session/chatUpdated`, `session/activityChanged` live projections | implemented |
+| `createSession`, `createChat`, `completions`, `fetchTurns`, `dispose*`, resources, terminals | next slice (`-32601` or rejected) |
+| `ahp-automations://`, `ahp-automation-run:/<id>` | later, feature-flagged |
+| OAuth/OIDC | later; optional bearer seam only |
+
+`serverSeq` is the durable AHP action sequence (`ahp_actions`), projected from
+ledger events. Each action gets its own seq, so reconnect replay cannot skip the
+second action from one ledger event; SSE keeps the ledger event seq. Failures end
+in `chat/error` and are ephemeral. `ahp-session` maps to a workspace, not to a
+task's ACP session; task sessions and transcripts stay on `/v1` for now.
+
+## Studio console (`app/studio`)
+
+`app/studio` is the OpenBot-like React console: workspace roster, Chat, Feed,
+Needs you, Tasks, Schedules, Agents and Settings. It uses the Management REST API
+for resources and the official AHP client for session/chat. Chat is AHP-first:
+the composer dispatches `chat/turnStarted`; the server owns every response action;
+there is no REST chat fallback and no fabricated stream.
+
+```sh
+cd app/studio
+bun install
+bun run build
+bun run serve        # http://127.0.0.1:5174
+bun run e2e          # real backend + AHP + happy-dom, 19 checks
+```
+
+See [`../docs/FRONTEND.md`](../docs/FRONTEND.md) for the page map, verification and gaps.
+
 ## Verification
 
 `bun run e2e` starts four child processes — the LiteLLM backend, the web server, a
@@ -117,8 +169,8 @@ to `app/test/last-run.log`, and exits non-zero on failure.
 
 `bun test` covers domain rules, migrations and SQLite invariants, supervisor recovery,
 ambient triggers and overlap, direct ACP and CLI shell-out resume, authority, the API,
-and the shipped UI. `bun .cursor/skills/verify-obot/scripts/prove.ts` runs a deterministic
-ambient proof without external inference.
+the AHP slice, and the shipped UI. `bun .cursor/skills/verify-obot/scripts/prove.ts` runs
+a deterministic ambient proof without external inference.
 
 The four `contract/` gates (`typecheck`, `check`, `gen -- --check`, `lint`) stay green
 after the intentional `RuntimeChoice.cli` and webhook-secret additions. Pixel-level
@@ -129,7 +181,8 @@ environment; the UI is verified structurally and behaviorally only.
 
 The core vertical is not the full 80-requirement product. Templates, policies, skills,
 knowledge, consolidation, views, exports, budgets, tokens, signed outbound webhooks,
-channel deliveries, remote runners, and the 5-day D1–D9 predicate remain in
-`docs/PLAYBOOK.md`. Authority has one argv executor; GitHub/Slack/Linear/email
-executors are not implemented. See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md)
-for the exact coverage and gaps.
+channel deliveries, remote runners, `createSession`/`createChat`/`completions`/
+`fetchTurns`, and feature-flagged AHP automation channels remain in `docs/PLAYBOOK.md`.
+Authority has one argv executor; GitHub/Slack/Linear/email executors are not
+implemented. See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md) for the exact
+coverage and gaps.

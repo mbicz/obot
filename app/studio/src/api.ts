@@ -1,0 +1,323 @@
+import type {
+  Agent,
+  Attention,
+  ChatMessage,
+  FeedItem,
+  Health,
+  Input,
+  Page,
+  Role,
+  Run,
+  Session,
+  Task,
+  Trigger,
+  TriggerAction,
+  Workspace,
+  WorkspaceId,
+} from "../../../contract/index.ts";
+
+export interface ApiErrorBody {
+  code: string;
+  userMessage: string;
+  detail?: unknown;
+}
+
+export class ApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly detail?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiFailure";
+  }
+}
+
+export interface TaskDetail extends Task {
+  runs: Run[];
+  children: Task[];
+  session?: Session;
+}
+
+export interface TranscriptEntry {
+  seq: number;
+  session: Session["ref"];
+  kind: string;
+  text: string;
+  at: string;
+}
+
+export type TriggerWithNext = Trigger & { nextFireAt?: string; url?: string };
+
+export interface CreateTaskBody {
+  workspace: WorkspaceId;
+  agent?: Agent["id"];
+  role?: Role["id"];
+  goal: string;
+  priority?: Task["priority"];
+  visibility?: Task["visibility"];
+  input?: string;
+}
+
+export interface AnswerBody {
+  inputId?: Input["id"];
+  text?: string;
+  option?: string;
+}
+
+const DEFAULT_API = "http://127.0.0.1:8787";
+
+export function defaultApiBase(): string {
+  const fromQuery = new URLSearchParams(window.location.search).get("api");
+  return (fromQuery || __OBOT_API__ || DEFAULT_API).replace(/\/+$/, "");
+}
+
+export function defaultAhpUrl(apiBase: string): string {
+  const fromQuery = new URLSearchParams(window.location.search).get("ahp");
+  if (fromQuery) return fromQuery;
+  if (__OBOT_AHP__) return __OBOT_AHP__;
+  const url = new URL(apiBase);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ahp";
+  url.search = "";
+  return url.toString();
+}
+
+export function wsToken(): string | undefined {
+  return new URLSearchParams(window.location.search).get("token") ?? undefined;
+}
+
+export function id(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+export class ApiClient {
+  readonly base: string;
+  readonly token?: string;
+
+  constructor(base: string, token?: string) {
+    this.base = base.replace(/\/+$/, "");
+    this.token = token;
+  }
+
+  private headers(json: boolean): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (json) headers["content-type"] = "application/json";
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+    return headers;
+  }
+
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${this.base}${path}`, {
+      method,
+      headers: this.headers(body !== undefined),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      let payload: ApiErrorBody | undefined;
+      try {
+        payload = (await response.json()) as ApiErrorBody;
+      } catch {
+        // The body was not JSON.
+      }
+      throw new ApiFailure(
+        response.status,
+        payload?.code ?? "http_error",
+        payload?.userMessage ?? `${method} ${path} failed with ${response.status}`,
+        payload?.detail,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+
+  get<T>(path: string): Promise<T> {
+    return this.request<T>("GET", path);
+  }
+
+  post<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>("POST", path, body ?? {});
+  }
+
+  put<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>("PUT", path, body ?? {});
+  }
+
+  delete<T>(path: string): Promise<T> {
+    return this.request<T>("DELETE", path);
+  }
+
+  health(): Promise<Health> {
+    return this.get<Health>("/v1/health");
+  }
+
+  metrics(): Promise<string> {
+    return fetch(`${this.base}/v1/metrics`, { headers: this.headers(false) }).then((response) => {
+      if (!response.ok) throw new ApiFailure(response.status, "http_error", "metrics failed");
+      return response.text();
+    });
+  }
+
+  workspaces(): Promise<Page<Workspace>> {
+    return this.get<Page<Workspace>>("/v1/workspaces");
+  }
+
+  createWorkspace(name: string, kind: Workspace["kind"] = "app"): Promise<Workspace> {
+    return this.post<Workspace>("/v1/workspaces", { name, kind });
+  }
+
+  agents(workspace: WorkspaceId): Promise<Page<Agent>> {
+    return this.get<Page<Agent>>(`/v1/agents?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  createAgent(workspace: WorkspaceId, name: string, soul: string): Promise<Agent> {
+    return this.post<Agent>("/v1/agents", { workspace, name, soul });
+  }
+
+  agentAction(agent: Agent["id"], verb: "pause" | "resume" | "archive"): Promise<Agent> {
+    return this.post<Agent>(`/v1/agents/${encodeURIComponent(agent)}:${verb}`);
+  }
+
+  roles(): Promise<Page<Role>> {
+    return this.get<Page<Role>>("/v1/roles");
+  }
+
+  tasks(workspace: WorkspaceId): Promise<Page<Task>> {
+    return this.get<Page<Task>>(`/v1/tasks?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  createTask(body: CreateTaskBody): Promise<Task> {
+    return this.post<Task>("/v1/tasks", body);
+  }
+
+  task(task: Task["id"]): Promise<TaskDetail> {
+    return this.get<TaskDetail>(`/v1/tasks/${encodeURIComponent(task)}`);
+  }
+
+  taskAction(
+    task: Task["id"],
+    verb: "cancel" | "pause" | "resume" | "follow" | "rollover",
+    body?: unknown,
+  ): Promise<Task | Run> {
+    return this.post<Task | Run>(`/v1/tasks/${encodeURIComponent(task)}:${verb}`, body);
+  }
+
+  transcript(run: Run["id"]): Promise<Page<TranscriptEntry>> {
+    return this.get<Page<TranscriptEntry>>(`/v1/runs/${encodeURIComponent(run)}/transcript`);
+  }
+
+  triggers(workspace: WorkspaceId): Promise<Page<TriggerWithNext>> {
+    return this.get<Page<TriggerWithNext>>(`/v1/triggers?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  putTrigger(trigger: Trigger): Promise<TriggerWithNext> {
+    return this.put<TriggerWithNext>(`/v1/triggers/${encodeURIComponent(trigger.id)}`, trigger);
+  }
+
+  fireTrigger(trigger: Trigger["id"]): Promise<unknown> {
+    return this.post<unknown>(`/v1/triggers/${encodeURIComponent(trigger)}:fire`);
+  }
+
+  rotateSecret(trigger: Trigger["id"]): Promise<{ url: string }> {
+    return this.post<{ url: string }>(`/v1/triggers/${encodeURIComponent(trigger)}:rotateSecret`);
+  }
+
+  deleteTrigger(trigger: Trigger["id"]): Promise<{ removed: boolean }> {
+    return this.delete<{ removed: boolean }>(`/v1/triggers/${encodeURIComponent(trigger)}`);
+  }
+
+  attention(workspace: WorkspaceId, state: Attention["state"] = "open"): Promise<Page<Attention>> {
+    return this.get<Page<Attention>>(
+      `/v1/attention?workspace=${encodeURIComponent(workspace)}&state=${encodeURIComponent(state)}`,
+    );
+  }
+
+  answerAttention(attention: Attention["id"], body: AnswerBody): Promise<Attention> {
+    return this.post<Attention>(`/v1/attention/${encodeURIComponent(attention)}:answer`, body);
+  }
+
+  feed(workspace: WorkspaceId): Promise<Page<FeedItem>> {
+    return this.get<Page<FeedItem>>(`/v1/feed?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  chat(workspace: WorkspaceId): Promise<Page<ChatMessage>> {
+    return this.get<Page<ChatMessage>>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat`);
+  }
+}
+
+export function scheduleTrigger(
+  workspace: WorkspaceId,
+  agent: Agent["id"],
+  role: Role["id"],
+  goal: string,
+  cron: string,
+  tz: string,
+): Trigger {
+  const action: TriggerAction = { kind: "task", agent, role, goal };
+  return {
+    id: id("trg") as Trigger["id"],
+    workspace,
+    kind: "schedule",
+    enabled: true,
+    cron,
+    tz,
+    misfire: "runOnce",
+    overlap: "skip",
+    action,
+  };
+}
+
+export function eventTrigger(
+  workspace: WorkspaceId,
+  agent: Agent["id"],
+  role: Role["id"],
+  goal: string,
+  when: string,
+): Trigger {
+  const action: TriggerAction = { kind: "task", agent, role, goal };
+  return {
+    id: id("trg") as Trigger["id"],
+    workspace,
+    kind: "event",
+    enabled: true,
+    when,
+    mode: "explicit",
+    action,
+    priority: 0,
+  };
+}
+
+export function checkTrigger(
+  workspace: WorkspaceId,
+  task: Task["id"],
+  reason: string,
+  at: string,
+): Trigger {
+  return {
+    id: id("trg") as Trigger["id"],
+    workspace,
+    kind: "check",
+    enabled: true,
+    task,
+    at,
+    reason,
+  };
+}
+
+export function webhookTrigger(
+  workspace: WorkspaceId,
+  agent: Agent["id"],
+  role: Role["id"],
+  goal: string,
+): Trigger {
+  const action: TriggerAction = { kind: "task", agent, role, goal };
+  return {
+    id: id("trg") as Trigger["id"],
+    workspace,
+    kind: "webhook",
+    enabled: true,
+    verify: [],
+    action,
+  };
+}

@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Attention, Card } from "../../../contract/index.ts";
+
+export function formatTime(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export function shortId(value: string): string {
+  return value.length > 18 ? `${value.slice(0, 10)}…${value.slice(-4)}` : value;
+}
+
+/** Minimal safe markdown: paragraphs, lists, fenced code, inline code and bold. */
+export function Markdown({ text }: { text: string }): ReactNode {
+  const blocks: ReactNode[] = [];
+  const lines = String(text ?? "").split("\n");
+  let paragraph: string[] = [];
+  let code: string[] | null = null;
+  let list: string[] | null = null;
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    blocks.push(<p key={`p-${blocks.length}`}>{inline(paragraph.join(" "))}</p>);
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (!list) return;
+    blocks.push(
+      <ul key={`ul-${blocks.length}`}>
+        {list.map((item, index) => (
+          <li key={index}>{inline(item)}</li>
+        ))}
+      </ul>,
+    );
+    list = null;
+  };
+
+  for (const line of lines) {
+    if (code) {
+      if (line.trim().startsWith("```")) {
+        blocks.push(
+          <pre key={`pre-${blocks.length}`}>
+            <code>{code.join("\n")}</code>
+          </pre>,
+        );
+        code = null;
+      } else {
+        code.push(line);
+      }
+      continue;
+    }
+    if (line.trim().startsWith("```")) {
+      flushParagraph();
+      flushList();
+      code = [];
+      continue;
+    }
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      flushParagraph();
+      list ??= [];
+      list.push(bullet[1] ?? "");
+      continue;
+    }
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    paragraph.push(line.trim());
+  }
+  if (code) {
+    blocks.push(
+      <pre key={`pre-${blocks.length}`}>
+        <code>{code.join("\n")}</code>
+      </pre>,
+    );
+  }
+  flushParagraph();
+  flushList();
+  return <div className="md">{blocks}</div>;
+}
+
+function inline(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) nodes.push(text.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith("`")) {
+      nodes.push(<code key={nodes.length}>{token.slice(1, -1)}</code>);
+    } else {
+      nodes.push(<strong key={nodes.length}>{token.slice(2, -2)}</strong>);
+    }
+    last = pattern.lastIndex;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
+}
+
+export interface CardActions {
+  onOpenTask?: (task: string) => void;
+  onAnswerAttention?: (attention: Attention["id"], option: string) => void;
+}
+
+export function CardView({ card, actions }: { card: Card; actions?: CardActions }): ReactNode {
+  switch (card.kind) {
+    case "markdown":
+      return (
+        <div className="card card-markdown">
+          <Markdown text={card.text} />
+        </div>
+      );
+    case "task":
+      return (
+        <button
+          type="button"
+          className="card card-task card-clickable"
+          onClick={() => actions?.onOpenTask?.(card.task)}
+        >
+          <span className="card-title">{card.title}</span>
+          <span className="card-meta">
+            {card.state} · {shortId(card.agent)}
+          </span>
+        </button>
+      );
+    case "approval":
+      return (
+        <div className="card card-approval">
+          <div className="card-title">{card.question}</div>
+          <div className="card-options">
+            {card.options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className="btn btn-small"
+                onClick={() => actions?.onAnswerAttention?.(card.attention, option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    case "decision":
+      return (
+        <div className="card">
+          <div className="card-title">{card.title}</div>
+          <div className="card-meta">choice={card.choice}</div>
+          <div className="card-table">
+            {Object.entries(card.distribution).map(([key, value]) => (
+              <div className="card-row" key={key}>
+                {key}: {value}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    case "diff":
+      return (
+        <div className="card">
+          {card.files.map((file) => (
+            <div key={file.path}>
+              <div className="card-title">{file.path}</div>
+              <pre className="card-pre">{file.patch}</pre>
+            </div>
+          ))}
+        </div>
+      );
+    case "pr":
+      return (
+        <div className="card">
+          <div className="card-title">
+            {card.repo}#{card.number} {card.title}
+          </div>
+          <div className="card-meta">{card.state}</div>
+        </div>
+      );
+    case "ci":
+      return (
+        <div className="card">
+          <div className="card-title">
+            {card.repo} {card.ref} {card.state}
+          </div>
+          {card.checks.map((check) => (
+            <div className="card-row" key={check.name}>
+              {check.name}: {check.state}
+            </div>
+          ))}
+        </div>
+      );
+    case "table":
+      return (
+        <div className="card">
+          <div className="card-table">
+            <div className="card-row card-head">{card.columns.join(" | ")}</div>
+            {card.rows.map((row, index) => (
+              <div className="card-row" key={index}>
+                {row.join(" | ")}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    case "session-link":
+      return (
+        <div className="card">
+          <div className="card-title">{card.label}</div>
+          <div className="card-meta">{shortId(card.run)}</div>
+        </div>
+      );
+    default:
+      return <div className="card">{JSON.stringify(card)}</div>;
+  }
+}
+
+export function StateBadge({ state }: { state: string }): ReactNode {
+  return <span className={`state state-${state}`}>{state}</span>;
+}
+
+export function usePolling(
+  load: () => Promise<void> | void,
+  intervalMs: number,
+  deps: unknown[],
+): { refresh: () => void; error: string | undefined } {
+  const [error, setError] = useState<string>();
+  const mounted = useRef(true);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  useEffect(() => {
+    mounted.current = true;
+    const run = () => {
+      Promise.resolve(loadRef.current())
+        .then(() => mounted.current && setError(undefined))
+        .catch((cause: unknown) => mounted.current && setError(String(cause)));
+    };
+    run();
+    const timer = setInterval(run, intervalMs);
+    return () => {
+      mounted.current = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
+  return { refresh: () => void loadRef.current(), error };
+}
+
+export function Panel({ title, children }: { title: string; children: ReactNode }): ReactNode {
+  return (
+    <section className="panel">
+      <h2 className="panel-title">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }): ReactNode {
+  return <div className="empty-line">{children}</div>;
+}
+
+export function ErrorLine({ children }: { children?: ReactNode }): ReactNode {
+  if (!children) return null;
+  return <div className="error-line">{children}</div>;
+}

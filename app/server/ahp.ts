@@ -1,0 +1,729 @@
+import type { Server, ServerWebSocket } from "bun";
+import {
+  ActionType,
+  AhpErrorCodes,
+  JsonRpcErrorCodes,
+  MessageKind,
+  PROTOCOL_VERSION,
+  ReconnectResultType,
+  ResponsePartKind,
+  SessionLifecycle,
+  SessionStatus,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  TurnState,
+  negotiateProtocolVersion,
+  type ActionEnvelope,
+  type ActionOrigin,
+  type AgentInfo,
+  type ChatState,
+  type ChatSummary,
+  type InitializeResult,
+  type ListSessionsResult,
+  type ReconnectResult,
+  type RootState,
+  type SessionState,
+  type SessionSummary,
+  type Snapshot,
+  type StateAction,
+  type Turn,
+  type URI,
+} from "@microsoft/agent-host-protocol";
+import type { ServerEvent, Workspace, WorkspaceId } from "../../contract/index.ts";
+import { IdempotencyMismatch, replyIdFor, type ChatService } from "./chat-service.ts";
+import { hash, type Ledger } from "./ledger.ts";
+
+/**
+ * AHP session API over the durable ledger.
+ *
+ * Channels:
+ * - `ahp-root://`                host + agents
+ * - `ahp-session:/<workspace>`   ambient session (workspace)
+ * - `ahp-chat:/<workspace>`      coordinator chat
+ *
+ * `serverSeq` is the durable AHP action sequence (`ahp_actions`), projected from
+ * ledger events. One ledger event can produce several actions, each with its own
+ * seq, so `lastSeenServerSeq` replay cannot skip the second action. SSE keeps the
+ * ledger event seq. The only accepted write is `dispatchAction` with
+ * `chat/turnStarted`, mapped onto ChatService's durable command claim.
+ */
+export interface AhpOptions {
+  /** Model id advertised for every agent. */
+  model: string;
+  /** Host version reported in `serverInfo`. */
+  version?: string;
+  /** Durable chat command path. */
+  chat: ChatService;
+}
+
+export interface AhpSocketData {
+  clientId?: string;
+  initialized: boolean;
+  subscriptions: Set<URI>;
+}
+
+const ROOT_CHANNEL: URI = "ahp-root://";
+const SESSION_PREFIX = "ahp-session:/";
+const CHAT_PREFIX = "ahp-chat:/";
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const EPOCH = new Date(0).toISOString();
+
+type Channel = { kind: "root" } | { kind: "session" | "chat"; workspace: WorkspaceId };
+
+function channelOf(uri: string): Channel | undefined {
+  if (uri === ROOT_CHANNEL) return { kind: "root" };
+  if (uri.startsWith(SESSION_PREFIX) && uri.length > SESSION_PREFIX.length) {
+    return { kind: "session", workspace: uri.slice(SESSION_PREFIX.length) as WorkspaceId };
+  }
+  if (uri.startsWith(CHAT_PREFIX) && uri.length > CHAT_PREFIX.length) {
+    return { kind: "chat", workspace: uri.slice(CHAT_PREFIX.length) as WorkspaceId };
+  }
+  return undefined;
+}
+
+const sessionUri = (workspace: WorkspaceId): URI => `${SESSION_PREFIX}${workspace}`;
+const chatUri = (workspace: WorkspaceId): URI => `${CHAT_PREFIX}${workspace}`;
+
+interface View {
+  status: SessionStatus;
+  activity: string | undefined;
+}
+
+interface MappedAction {
+  channel: URI;
+  action: StateAction;
+  origin?: ActionOrigin;
+}
+
+interface ActiveTurn {
+  turnId: string;
+  partId: string;
+  startedAt: string;
+  inputId: string;
+  text: string;
+  seq: number;
+}
+
+export class Ahp {
+  readonly #sockets = new Set<ServerWebSocket<AhpSocketData>>();
+  /** In-flight turn per workspace (one coordinator chat per workspace). */
+  readonly #active = new Map<WorkspaceId, ActiveTurn>();
+  /** AHP-dispatched input id -> origin, consumed by the owner entry projection. */
+  readonly #pending = new Map<string, ActionOrigin>();
+
+  readonly websocket = {
+    data: {} as AhpSocketData,
+    open: (ws: ServerWebSocket<AhpSocketData>): void => {
+      this.#sockets.add(ws);
+    },
+    message: (ws: ServerWebSocket<AhpSocketData>, message: string | Buffer): void => {
+      this.#onMessage(ws, message);
+    },
+    close: (ws: ServerWebSocket<AhpSocketData>): void => {
+      this.#sockets.delete(ws);
+    },
+  };
+
+  constructor(private readonly ledger: Ledger, private readonly options: AhpOptions) {}
+
+  upgrade(req: Request, server: Server<AhpSocketData>): boolean {
+    return server.upgrade(req, { data: { initialized: false, subscriptions: new Set() } });
+  }
+
+  /** Project ledger events into durable AHP actions and fan them out. */
+  publish(events: ServerEvent[]): void {
+    for (const event of events) {
+      this.#actionsFor(event, true).forEach((mapped, ordinal) => {
+        const stored = this.ledger.ahpActionAppend({
+          ledgerSeq: event.seq,
+          ordinal,
+          channel: mapped.channel,
+          action: mapped.action,
+          origin: mapped.origin,
+        });
+        // A second flush of the same ledger event must not duplicate the action.
+        if (!stored.inserted) return;
+        const frame = JSON.stringify({
+          jsonrpc: "2.0",
+          method: "action",
+          params: {
+            channel: mapped.channel,
+            action: mapped.action,
+            serverSeq: stored.seq,
+            origin: mapped.origin,
+          } satisfies ActionEnvelope,
+        });
+        for (const ws of this.#sockets) {
+          if (ws.data.subscriptions.has(mapped.channel)) ws.send(frame);
+        }
+      });
+    }
+  }
+
+  /** Project an inference or commit failure as `chat/error` for the active turn. */
+  turnFailed(failure: { inputId: string; workspace: WorkspaceId; message: string }): void {
+    const active = this.#active.get(failure.workspace);
+    if (!active || active.inputId !== failure.inputId) return;
+    this.#active.delete(failure.workspace);
+    const duration = Math.max(0, Date.now() - Date.parse(active.startedAt));
+    const frame = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "action",
+      params: {
+        channel: chatUri(failure.workspace),
+        action: {
+          type: ActionType.ChatError,
+          turnId: active.turnId,
+          duration,
+          part: { kind: ResponsePartKind.Error, error: { errorType: "provider", message: failure.message } },
+        },
+        serverSeq: this.ledger.latestAhpSeq(),
+        origin: undefined,
+      } satisfies ActionEnvelope,
+    });
+    for (const ws of this.#sockets) {
+      if (ws.data.subscriptions.has(chatUri(failure.workspace))) ws.send(frame);
+    }
+  }
+
+  #onMessage(ws: ServerWebSocket<AhpSocketData>, raw: string | Buffer): void {
+    if (typeof raw !== "string") return;
+    let message: unknown;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      this.#error(ws, null, JsonRpcErrorCodes.ParseError, "Parse error");
+      return;
+    }
+    if (typeof message !== "object" || message === null) {
+      this.#error(ws, null, JsonRpcErrorCodes.InvalidRequest, "Expected a JSON-RPC message");
+      return;
+    }
+    const frame = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
+    if (frame.jsonrpc !== "2.0" || typeof frame.method !== "string") {
+      this.#error(ws, this.#rpcId(frame.id), JsonRpcErrorCodes.InvalidRequest, "Expected JSON-RPC 2.0");
+      return;
+    }
+    const id = this.#rpcId(frame.id);
+    const params = typeof frame.params === "object" && frame.params !== null
+      ? frame.params as Record<string, unknown>
+      : {};
+    try {
+      this.#dispatch(ws, frame.method, params, id);
+    } catch (error) {
+      if (id !== undefined) this.#error(ws, id, JsonRpcErrorCodes.InternalError, String(error).slice(0, 300));
+      else console.error("[ahp] notification failed", error);
+    }
+  }
+
+  #dispatch(
+    ws: ServerWebSocket<AhpSocketData>,
+    method: string,
+    params: Record<string, unknown>,
+    id: number | string | undefined,
+  ): void {
+    if (method === "initialize") return this.#initialize(ws, params, id);
+    // AHP requires ping to answer even before initialize (transport liveness).
+    if (method === "ping") {
+      if (id !== undefined) this.#result(ws, id, null);
+      return;
+    }
+    if (!ws.data.initialized) {
+      if (id !== undefined) this.#error(ws, id, JsonRpcErrorCodes.InvalidRequest, "initialize must be the first request");
+      return;
+    }
+    switch (method) {
+      case "subscribe":
+        return this.#subscribe(ws, params, id);
+      case "unsubscribe":
+        return this.#unsubscribe(ws, params);
+      case "reconnect":
+        return this.#reconnect(ws, params, id);
+      case "listSessions":
+        return this.#listSessions(ws, params, id);
+      case "dispatchAction":
+        return this.#dispatchAction(ws, params);
+      default:
+        // Unknown requests fail; unknown notifications are ignored (tolerant reader).
+        if (id !== undefined) this.#error(ws, id, JsonRpcErrorCodes.MethodNotFound, `Unknown method ${method}`);
+    }
+  }
+
+  #initialize(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>, id: number | string | undefined): void {
+    if (id === undefined) return;
+    const offered = Array.isArray(params.protocolVersions)
+      ? params.protocolVersions.filter((value): value is string => typeof value === "string" && SEMVER.test(value))
+      : [];
+    let selected: string | undefined;
+    try {
+      selected = negotiateProtocolVersion(offered);
+    } catch {
+      selected = undefined;
+    }
+    if (!selected) {
+      this.#error(ws, id, AhpErrorCodes.UnsupportedProtocolVersion, "Unsupported protocol version", {
+        supportedVersions: [...new Set([PROTOCOL_VERSION, ...SUPPORTED_PROTOCOL_VERSIONS])],
+      });
+      return;
+    }
+    if (typeof params.clientId === "string" && params.clientId) ws.data.clientId = params.clientId;
+    ws.data.initialized = true;
+
+    const requested = Array.isArray(params.initialSubscriptions)
+      ? params.initialSubscriptions.filter((value): value is string => typeof value === "string")
+      : [];
+    const snapshots: Snapshot[] = [];
+    for (const uri of new Set(requested)) {
+      const snapshot = this.#snapshot(uri);
+      if (!snapshot) continue;
+      ws.data.subscriptions.add(uri);
+      snapshots.push(snapshot);
+    }
+
+    const result: InitializeResult = {
+      protocolVersion: selected,
+      serverSeq: this.ledger.latestAhpSeq(),
+      serverInfo: { name: "obot", version: this.options.version ?? "0.2.0" },
+      snapshots,
+      _meta: {
+        host: "obot",
+        ledger: "sqlite",
+        managementApi: "/v1",
+        sessionApi: "/ahp",
+        channels: [ROOT_CHANNEL, `${SESSION_PREFIX}<id>`, `${CHAT_PREFIX}<id>`],
+      },
+    };
+    this.#result(ws, id, result);
+  }
+
+  #subscribe(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>, id: number | string | undefined): void {
+    if (id === undefined) return;
+    const channel = params.channel;
+    if (typeof channel !== "string") {
+      this.#error(ws, id, JsonRpcErrorCodes.InvalidParams, "channel is required");
+      return;
+    }
+    const snapshot = this.#snapshot(channel);
+    if (!snapshot) {
+      this.#error(ws, id, AhpErrorCodes.NotFound, `Unknown or missing channel ${channel}`);
+      return;
+    }
+    ws.data.subscriptions.add(channel);
+    this.#result(ws, id, { snapshot });
+  }
+
+  #unsubscribe(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>): void {
+    const channel = params.channel;
+    if (typeof channel === "string") ws.data.subscriptions.delete(channel);
+  }
+
+  #reconnect(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>, id: number | string | undefined): void {
+    if (id === undefined) return;
+    const lastSeen = Number(params.lastSeenServerSeq);
+    if (!Number.isFinite(lastSeen) || lastSeen < 0) {
+      this.#error(ws, id, JsonRpcErrorCodes.InvalidParams, "lastSeenServerSeq must be a non-negative number");
+      return;
+    }
+    const requested = Array.isArray(params.subscriptions)
+      ? params.subscriptions.filter((value): value is string => typeof value === "string")
+      : [];
+
+    ws.data.subscriptions.clear();
+    const missing: URI[] = [];
+    for (const uri of requested) {
+      if (this.#snapshot(uri)) ws.data.subscriptions.add(uri);
+      else missing.push(uri);
+    }
+
+    const result: ReconnectResult = {
+      type: ReconnectResultType.Replay,
+      actions: this.#replay(lastSeen, ws.data.subscriptions),
+      missing,
+    };
+    this.#result(ws, id, result);
+  }
+
+  #listSessions(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>, id: number | string | undefined): void {
+    if (id === undefined) return;
+    const rawLimit = Number(params.limit ?? 50);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
+    const cursor = typeof params.cursor === "string" ? params.cursor : undefined;
+    const offset = cursor === undefined ? 0 : Number(cursor);
+    if (!Number.isInteger(offset) || offset < 0) {
+      this.#error(ws, id, JsonRpcErrorCodes.InvalidParams, "Invalid cursor");
+      return;
+    }
+
+    const items = this.ledger.listWorkspaces().data
+      .map((workspace) => this.#sessionSummary(workspace))
+      .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    const page = items.slice(offset, offset + limit);
+    const result: ListSessionsResult = { items: page };
+    if (offset + limit < items.length) result.nextCursor = String(offset + limit);
+    this.#result(ws, id, result);
+  }
+
+  #dispatchAction(ws: ServerWebSocket<AhpSocketData>, params: Record<string, unknown>): void {
+    const channel = params.channel;
+    const clientSeq = params.clientSeq;
+    const action = params.action;
+
+    const chat = typeof channel === "string" ? channelOf(channel) : undefined;
+    if (!chat || chat.kind !== "chat") {
+      this.#reject(ws, channel, clientSeq, action, "dispatchAction requires ahp-chat:/<workspace>");
+      return;
+    }
+    const workspace = this.ledger.getWorkspace(chat.workspace);
+    if (!workspace) {
+      this.#reject(ws, channel, clientSeq, action, "Unknown workspace");
+      return;
+    }
+    if (typeof clientSeq !== "number" || !Number.isFinite(clientSeq)) {
+      this.#reject(ws, channel, clientSeq, action, "clientSeq must be a number");
+      return;
+    }
+    if (!action || typeof action !== "object" || Array.isArray(action)) {
+      this.#reject(ws, channel, clientSeq, action, "action must be an object");
+      return;
+    }
+    const candidate = action as Record<string, unknown>;
+    if (candidate.type !== ActionType.ChatTurnStarted) {
+      this.#reject(ws, channel, clientSeq, action, "Only chat/turnStarted is supported");
+      return;
+    }
+    const turnId = candidate.turnId;
+    if (typeof turnId !== "string" || !turnId.trim() || turnId.length > 200) {
+      this.#reject(ws, channel, clientSeq, action, "turnId must be a non-empty string of at most 200 chars");
+      return;
+    }
+    const message = candidate.message;
+    const text = message && typeof message === "object" && !Array.isArray(message)
+      ? (message as Record<string, unknown>).text
+      : undefined;
+    if (typeof text !== "string" || !text.trim()) {
+      this.#reject(ws, channel, clientSeq, action, "message.text must be a non-empty string");
+      return;
+    }
+    if (text.length > 65_536) {
+      this.#reject(ws, channel, clientSeq, action, "message.text exceeds 65536 bytes");
+      return;
+    }
+
+    const inputId = `in_ahp_${hash(turnId).slice(0, 20)}`;
+    this.ledger.putAhpTurn(inputId, workspace.id, turnId);
+    if (!this.#pending.has(inputId)) {
+      this.#pending.set(inputId, { clientId: ws.data.clientId ?? "anonymous", clientSeq });
+    }
+    void this.options.chat.submit({ id: inputId, workspace: workspace.id, text: text.trim(), via: "api" })
+      .catch((error) => {
+        // A failure after the owner entry is already projected as chat/error.
+        if (this.ledger.messageById(inputId)) return;
+        this.#reject(
+          ws, channel, clientSeq, action,
+          error instanceof IdempotencyMismatch ? "Same turnId used with different text" : String(error).slice(0, 300),
+        );
+      })
+      .finally(() => {
+        this.#pending.delete(inputId);
+      });
+  }
+
+  #reject(
+    ws: ServerWebSocket<AhpSocketData>,
+    channel: unknown,
+    clientSeq: unknown,
+    action: unknown,
+    reason: string,
+  ): void {
+    const envelope = {
+      channel: typeof channel === "string" && channel ? channel : ROOT_CHANNEL,
+      action: (action ?? { type: ActionType.ChatTurnStarted }) as StateAction,
+      serverSeq: this.ledger.latestAhpSeq(),
+      origin: typeof clientSeq === "number" && Number.isFinite(clientSeq)
+        ? { clientId: ws.data.clientId ?? "anonymous", clientSeq }
+        : undefined,
+      rejectionReason: reason,
+    } satisfies ActionEnvelope;
+    ws.send(JSON.stringify({ jsonrpc: "2.0", method: "action", params: envelope }));
+  }
+
+  #snapshot(uri: URI): Snapshot | undefined {
+    const channel = channelOf(uri);
+    if (!channel) return undefined;
+    const fromSeq = this.ledger.latestAhpSeq();
+    if (channel.kind === "root") {
+      return { resource: uri, state: this.#rootState(), fromSeq };
+    }
+    const workspace = this.ledger.getWorkspace(channel.workspace);
+    if (!workspace) return undefined;
+    const state = channel.kind === "session" ? this.#sessionState(workspace) : this.#chatState(workspace);
+    return { resource: uri, state, fromSeq };
+  }
+
+  #rootState(): RootState {
+    const agents = this.ledger.listAgents().data.map((agent): AgentInfo => ({
+      provider: agent.id,
+      displayName: agent.name,
+      description: agent.soul.text,
+      models: [{ id: this.options.model, provider: agent.id, name: this.options.model }],
+    }));
+    return {
+      agents,
+      activeSessions: this.ledger.listWorkspaces().data.length,
+      _meta: {
+        host: "obot",
+        version: this.options.version ?? "0.2.0",
+        ledgerSeq: this.ledger.latestSeq(),
+        managementApi: "/v1",
+        sessionApi: "/ahp",
+      },
+    };
+  }
+
+  #sessionState(workspace: Workspace): SessionState {
+    const view = this.#view(workspace.id);
+    const chat = this.#chatSummary(workspace, view);
+    return {
+      provider: workspace.coordinator,
+      title: workspace.name,
+      status: view.status,
+      activity: view.activity,
+      lifecycle: SessionLifecycle.Ready,
+      activeClients: [],
+      chats: [chat],
+      defaultChat: chat.resource,
+      _meta: { workspace: workspace.id, kind: workspace.kind },
+    };
+  }
+
+  #chatState(workspace: Workspace): ChatState {
+    const summary = this.#chatSummary(workspace, this.#view(workspace.id));
+    const active = this.#active.get(workspace.id);
+    return {
+      ...summary,
+      turns: this.#turns(workspace.id),
+      ...(active
+        ? {
+            activeTurn: {
+              id: active.turnId,
+              startedAt: active.startedAt,
+              message: { text: active.text, origin: { kind: MessageKind.User } },
+              responseParts: [],
+              usage: undefined,
+            },
+          }
+        : {}),
+    };
+  }
+
+  #chatSummary(workspace: Workspace, view: View): ChatSummary {
+    return {
+      resource: chatUri(workspace.id),
+      title: "Coordinator",
+      status: view.status,
+      activity: view.activity,
+      modifiedAt: this.#modifiedAt(workspace.id),
+      provider: workspace.coordinator,
+    };
+  }
+
+  #sessionSummary(workspace: Workspace): SessionSummary {
+    const view = this.#view(workspace.id);
+    const chat = this.#chatSummary(workspace, view);
+    return {
+      resource: sessionUri(workspace.id),
+      provider: workspace.coordinator,
+      title: workspace.name,
+      status: view.status,
+      activity: view.activity,
+      createdAt: this.ledger.workspaceCreatedAt(workspace.id) ?? chat.modifiedAt,
+      modifiedAt: chat.modifiedAt,
+      chats: [chat],
+      defaultChat: chat.resource,
+      _meta: { workspace: workspace.id, kind: workspace.kind },
+    };
+  }
+
+  #view(workspace: WorkspaceId): View {
+    const attention = this.ledger.listAttention({ workspace, state: "open" }).data;
+    if (attention.length) {
+      return { status: SessionStatus.InputNeeded, activity: `Needs you: ${attention[0]!.question}` };
+    }
+    const runs = this.ledger.liveRuns(workspace);
+    if (runs.length) {
+      return { status: SessionStatus.InProgress, activity: `${runs.length} run${runs.length === 1 ? "" : "s"} active` };
+    }
+    return { status: SessionStatus.Idle, activity: undefined };
+  }
+
+  #modifiedAt(workspace: WorkspaceId): string {
+    const last = this.ledger.chat(workspace, 0, 1000).data.at(-1);
+    return last?.at ?? this.ledger.workspaceCreatedAt(workspace) ?? EPOCH;
+  }
+
+  /** Completed owner/coordinator exchanges, oldest first. A turn is complete only once its reply exists. */
+  #turns(workspace: WorkspaceId): Turn[] {
+    const messages = this.ledger.chat(workspace, 0, 1000).data.slice(-200);
+    const turns: Turn[] = [];
+    for (let index = 0; index < messages.length - 1; index++) {
+      const message = messages[index]!;
+      if (message.from !== "owner") continue;
+      const reply = messages[index + 1]!;
+      if (reply.from === "owner") continue;
+      turns.push({
+        id: this.ledger.ahpTurnId(String(message.id)) ?? `turn_${message.id}`,
+        startedAt: message.at,
+        message: { text: message.text, origin: { kind: MessageKind.User } },
+        responseParts: [{ kind: ResponsePartKind.Markdown, id: `part_${reply.id}`, content: reply.text }],
+        usage: undefined,
+        state: TurnState.Complete,
+      });
+      index++;
+    }
+    return turns;
+  }
+
+  #replay(lastSeen: number, subscriptions: Set<URI>): ActionEnvelope[] {
+    const actions: ActionEnvelope[] = [];
+    let cursor = lastSeen;
+    for (;;) {
+      const batch = this.ledger.ahpActionsAfter(cursor, 500);
+      for (const row of batch) {
+        if (!subscriptions.has(row.channel)) continue;
+        actions.push({
+          channel: row.channel,
+          action: row.action as StateAction,
+          serverSeq: row.seq,
+          origin: row.origin as ActionOrigin | undefined,
+        });
+      }
+      if (batch.length < 500) break;
+      cursor = batch[batch.length - 1]!.seq;
+    }
+    return actions;
+  }
+
+  /**
+   * Project ledger events into AHP actions. Owner and reply entries are durable,
+   * so turns replay from the outbox. `track` updates the in-memory active turn and
+   * consumes a dispatch origin; replay passes false.
+   */
+  #actionsFor(event: ServerEvent, track: boolean): MappedAction[] {
+    switch (event.type) {
+      case "entry.appended": {
+        if (event.entry.kind !== "input") return [];
+        const inputId = this.ledger.entryIdAt(event.entry.seq);
+        if (!inputId) return [];
+        const message = this.ledger.messageById(inputId);
+        const turnId = this.ledger.ahpTurnId(inputId) ?? `turn_${inputId}`;
+        const origin = track ? this.#pending.get(inputId) : undefined;
+        if (track) {
+          if (origin) this.#pending.delete(inputId);
+          this.#active.set(event.entry.workspace, {
+            turnId,
+            partId: `part_${replyIdFor(inputId)}`,
+            startedAt: message?.at ?? event.entry.at,
+            inputId,
+            text: message?.text ?? "",
+            seq: event.seq,
+          });
+        }
+        return [
+          {
+            channel: chatUri(event.entry.workspace),
+            action: {
+              type: ActionType.ChatTurnStarted,
+              turnId,
+              startedAt: message?.at ?? event.entry.at,
+              message: { text: message?.text ?? "", origin: { kind: MessageKind.User } },
+            },
+            origin,
+          },
+          this.#chatUpdated(event.entry.workspace),
+        ];
+      }
+      case "feed.item": {
+        const workspace = event.item.workspace;
+        if (event.item.kind !== "said") return [];
+        const chatUpdated = this.#chatUpdated(workspace);
+        // Task dispositions can also be `said`; only the coordinator chat has no task.
+        if (event.item.task) return [chatUpdated];
+        const replySeq = Number(String(event.item.entry).replace(/^ent_/, ""));
+        const replyId = Number.isFinite(replySeq) ? this.ledger.entryIdAt(replySeq) : undefined;
+        const owner = Number.isFinite(replySeq) ? this.ledger.ownerBefore(workspace, replySeq) : undefined;
+        if (!replyId || !owner) return [chatUpdated];
+        if (track) this.#active.delete(workspace);
+        const turnId = this.ledger.ahpTurnId(String(owner.id)) ?? `turn_${owner.id}`;
+        return [
+          {
+            channel: chatUri(workspace),
+            action: {
+              type: ActionType.ChatResponsePart,
+              turnId,
+              part: { kind: ResponsePartKind.Markdown, id: `part_${replyId}`, content: event.item.text },
+            },
+          },
+          {
+            channel: chatUri(workspace),
+            action: {
+              type: ActionType.ChatTurnComplete,
+              turnId,
+              duration: Math.max(0, Date.parse(event.item.at) - Date.parse(owner.at)),
+            },
+          },
+          chatUpdated,
+        ];
+      }
+      case "run.updated": {
+        const task = this.ledger.getTask(event.run.task);
+        return task ? [this.#activityChanged(task.workspace)] : [];
+      }
+      case "task.updated":
+        return [this.#activityChanged(event.task.workspace)];
+      case "attention.updated":
+        return [this.#activityChanged(event.attention.workspace)];
+      default:
+        return [];
+    }
+  }
+
+  #chatUpdated(workspace: WorkspaceId): MappedAction {
+    const view = this.#view(workspace);
+    return {
+      channel: sessionUri(workspace),
+      action: {
+        type: ActionType.SessionChatUpdated,
+        chat: chatUri(workspace),
+        changes: { status: view.status, activity: view.activity, modifiedAt: this.#modifiedAt(workspace) },
+      },
+    };
+  }
+
+  #activityChanged(workspace: WorkspaceId): MappedAction {
+    return {
+      channel: sessionUri(workspace),
+      action: { type: ActionType.SessionActivityChanged, activity: this.#view(workspace).activity },
+    };
+  }
+
+  #rpcId(value: unknown): number | string | undefined {
+    return typeof value === "number" || typeof value === "string" ? value : undefined;
+  }
+
+  #result(ws: ServerWebSocket<AhpSocketData>, id: number | string, result: unknown): void {
+    ws.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  }
+
+  #error(
+    ws: ServerWebSocket<AhpSocketData>,
+    id: number | string | null | undefined,
+    code: number,
+    message: string,
+    data?: unknown,
+  ): void {
+    ws.send(JSON.stringify({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: { code, message, ...(data === undefined ? {} : { data }) },
+    }));
+  }
+}

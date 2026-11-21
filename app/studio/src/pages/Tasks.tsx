@@ -1,0 +1,152 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { Run, Task, Workspace } from "../../../../contract/index.ts";
+import type { ApiClient, TaskDetail, TranscriptEntry } from "../api.ts";
+import { Empty, ErrorLine, StateBadge, formatTime, shortId, usePolling } from "../ui.tsx";
+
+interface TasksPageProps {
+  api: ApiClient;
+  workspace: Workspace;
+  selectedTask?: Task["id"];
+  onSelectTask: (task?: Task["id"]) => void;
+  epoch: number;
+  onChanged: () => void;
+}
+
+export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, onChanged }: TasksPageProps) {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [goal, setGoal] = useState("");
+  const [input, setInput] = useState("");
+  const [priority, setPriority] = useState<Task["priority"]>("normal");
+  const [detail, setDetail] = useState<TaskDetail>();
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const load = async () => {
+    const page = await api.tasks(workspace.id);
+    setTasks([...page.data].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+  };
+  const polling = usePolling(load, 1500, [workspace.id, epoch]);
+
+  useEffect(() => {
+    if (!selectedTask) {
+      setDetail(undefined);
+      setTranscript([]);
+      return;
+    }
+    let cancelled = false;
+    void api.task(selectedTask).then(async (next) => {
+      if (cancelled) return;
+      setDetail(next);
+      const latest = next.runs[0];
+      const entries = latest ? (await api.transcript(latest.id)).data : [];
+      if (!cancelled) setTranscript(entries);
+    }).catch((cause: unknown) => !cancelled && setError(String(cause)));
+    return () => { cancelled = true; };
+  }, [api, selectedTask, epoch]);
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!goal.trim() || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const task = await api.createTask({
+        workspace: workspace.id,
+        role: "role_worker",
+        goal: goal.trim(),
+        priority,
+        input: input.trim() || undefined,
+      });
+      setGoal("");
+      setInput("");
+      onSelectTask(task.id);
+      await load();
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const action = async (task: Task, verb: "cancel" | "pause" | "resume" | "follow" | "rollover") => {
+    setError(undefined);
+    try {
+      await api.taskAction(task.id, verb, verb === "follow" ? { follow: !task.followed } : verb === "cancel" ? { reason: "Cancelled in Studio" } : undefined);
+      await load();
+      if (selectedTask === task.id) {
+        setDetail(await api.task(task.id));
+      }
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  return (
+    <div className="split-page">
+      <section className="list-column">
+        <div className="page-intro">
+          <div><h2>Tasks</h2><p>Durable outcomes with leased runs and typed dispositions.</p></div>
+          <span className="count-pill">{tasks.length}</span>
+        </div>
+        <form className="stack-form" onSubmit={create}>
+          <input data-testid="task-goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
+          <input data-testid="task-input" value={input} placeholder="Optional first input" onChange={(e) => setInput(e.target.value)} />
+          <div className="form-row">
+            <select aria-label="Task priority" value={priority} onChange={(e) => setPriority(e.target.value as Task["priority"])}>
+              {(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value}>{value}</option>)}
+            </select>
+            <button className="btn btn-primary" data-testid="task-create" disabled={busy || !goal.trim()}>Create task</button>
+          </div>
+        </form>
+        <ErrorLine>{error ?? polling.error}</ErrorLine>
+        <div className="item-list" data-testid="tasks-list">
+          {tasks.length === 0 ? <Empty>No tasks yet. Create one above.</Empty> : tasks.map((task) => (
+            <article key={task.id} className={`item-card ${selectedTask === task.id ? "selected" : ""}`} data-testid="task-row">
+              <button type="button" className="item-main" onClick={() => onSelectTask(task.id)}>
+                <span className="item-top"><StateBadge state={task.state} /><span className="item-priority">{task.priority}</span><span className="item-time">{formatTime(task.updatedAt)}</span></span>
+                <span className="item-title">{task.goal}</span>
+                <span className="item-meta">{shortId(task.agent)} · {task.usage.runs} runs · {task.followed ? "following" : "not followed"}</span>
+              </button>
+              <div className="item-actions">
+                {(["queued", "running", "waiting"] as Task["state"][]).includes(task.state) && <button className="btn btn-small" onClick={() => void action(task, "pause")}>Pause</button>}
+                {(["paused", "blocked", "failed"] as Task["state"][]).includes(task.state) && <button className="btn btn-small" onClick={() => void action(task, "resume")}>Resume</button>}
+                <button className="btn btn-small" onClick={() => void action(task, "follow")}>{task.followed ? "Unfollow" : "Follow"}</button>
+                <button className="btn btn-small" onClick={() => void action(task, "rollover")}>Rollover</button>
+                {task.state !== "done" && task.state !== "cancelled" && <button className="btn btn-small btn-danger" onClick={() => void action(task, "cancel")}>Cancel</button>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+      <TaskInspector detail={detail} transcript={transcript} onClose={() => onSelectTask(undefined)} />
+    </div>
+  );
+}
+
+function TaskInspector({ detail, transcript, onClose }: { detail?: TaskDetail; transcript: TranscriptEntry[]; onClose: () => void }) {
+  if (!detail) return <aside className="inspector"><Empty>Select a task for runs, session and transcript.</Empty></aside>;
+  return (
+    <aside className="inspector" data-testid="task-detail">
+      <div className="inspector-head"><div><StateBadge state={detail.state} /><h3>{detail.goal}</h3></div><button className="icon-btn" onClick={onClose} aria-label="Close task">×</button></div>
+      <p className="item-meta">{shortId(detail.id)} · {shortId(detail.agent)} · {detail.role}</p>
+      {detail.session && <div className="key-value"><span>Session</span><span>{shortId(detail.session.ref)} · {detail.session.runtime.kind}</span></div>}
+      <h4>Runs</h4>
+      <div className="run-list">
+        {detail.runs.length === 0 ? <Empty>No runs yet.</Empty> : detail.runs.map((run) => <RunRow key={run.id} run={run} />)}
+      </div>
+      <h4>Latest transcript</h4>
+      <div className="transcript-list">
+        {transcript.length === 0 ? <Empty>No transcript entries.</Empty> : transcript.map((entry) => (
+          <div className="transcript-entry" key={entry.seq}><span>{entry.kind}</span><pre>{entry.text}</pre></div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function RunRow({ run }: { run: Run }) {
+  return <div className="run-row"><span className="mono">{shortId(run.id)}</span><span>{run.reason}</span><StateBadge state={run.disposition?.kind ?? run.state} /><span>attempt {run.attempt}</span><span>{formatTime(run.startedAt)}</span></div>;
+}

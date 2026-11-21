@@ -1,0 +1,260 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { AhpClient } from "@microsoft/agent-host-protocol/client";
+import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
+
+const STUDIO_DIR = import.meta.dir;
+const APP_DIR = join(STUDIO_DIR, "..");
+const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
+
+function check(name: string, ok: boolean, detail?: string): void {
+  checks.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+async function waitFor<T>(read: () => T | undefined | false, timeoutMs = 15_000, label = "condition"): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (value) return value;
+    await Bun.sleep(50);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+function reservePort(): number {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const port = server.port!;
+  server.stop(true);
+  return port;
+}
+
+async function json<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${url} failed: ${response.status} ${await response.text()}`);
+  return (await response.json()) as T;
+}
+
+const tmp = mkdtempSync(join(tmpdir(), "obot-studio-e2e-"));
+const processes: Array<ReturnType<typeof Bun.spawn>> = [];
+let inference: ReturnType<typeof Bun.serve> | undefined;
+let studio: ReturnType<typeof Bun.serve> | undefined;
+let root: import("react-dom/client").Root | undefined;
+
+function stopProcesses(): void {
+  for (const process of processes) {
+    try {
+      process.kill("SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+}
+
+try {
+  // Build the console from the current source so the served artifact is real.
+  const build = Bun.spawn(["bun", "run", "build"], {
+    cwd: STUDIO_DIR,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  processes.push(build);
+  const buildCode = await build.exited;
+  check("studio builds", buildCode === 0, `exit=${buildCode}`);
+  if (buildCode !== 0) throw new Error("studio build failed");
+
+  inference = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname !== "/v1/chat/completions") {
+        return new Response("not found", { status: 404 });
+      }
+      return Response.json({ choices: [{ message: { content: "PONG-STUDIO" } }] });
+    },
+  });
+
+  const apiPort = reservePort();
+  const backend = Bun.spawn(["bun", "server/index.ts"], {
+    cwd: APP_DIR,
+    env: {
+      ...process.env,
+      OBOT_PORT: String(apiPort),
+      OBOT_DB: join(tmp, "studio.db"),
+      OBOT_RUNTIME: "fake",
+      OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
+      OBOT_LITELLM_KEY: "test-key",
+      OBOT_MODEL: "studio-test-model",
+      OBOT_SUPERVISOR_MS: "100",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  processes.push(backend);
+  const api = `http://127.0.0.1:${apiPort}`;
+  await waitFor(async () => {
+    try {
+      return (await fetch(`${api}/v1/health`)).ok;
+    } catch {
+      return false;
+    }
+  }, 15_000, "backend health");
+
+  const studioPort = reservePort();
+  studio = Bun.serve({
+    hostname: "127.0.0.1",
+    port: studioPort,
+    async fetch(req) {
+      const pathname = decodeURIComponent(new URL(req.url).pathname);
+      const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      const file = Bun.file(join(STUDIO_DIR, "dist", relative));
+      if (await file.exists()) return new Response(file);
+      if (!relative.includes(".")) return new Response(Bun.file(join(STUDIO_DIR, "dist", "index.html")));
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+
+  const index = await fetch(`http://127.0.0.1:${studioPort}/`);
+  const html = await index.text();
+  check("studio serves index", index.ok && html.includes('id="root"'), `status=${index.status}`);
+  const asset = /src="([^"]+\.js)"/.exec(html)?.[1];
+  check("studio serves built JS", Boolean(asset), asset ?? "missing asset");
+  if (asset) {
+    const js = await fetch(`http://127.0.0.1:${studioPort}${asset}`);
+    check("studio JS asset is reachable", js.ok, `status=${js.status}`);
+  }
+
+  const workspace = await json<{ id: string; coordinator: string }>(`${api}/v1/workspaces`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Studio E2E", kind: "app" }),
+  });
+  check("management API creates a workspace", Boolean(workspace.id), workspace.id);
+
+  // Protocol-level AHP check: the official client, not a hand-rolled socket.
+  const transport = await WebSocketTransport.connect(`ws://127.0.0.1:${apiPort}/ahp`);
+  const ahp = new AhpClient(transport);
+  ahp.connect();
+  const init = await ahp.initialize({
+    clientId: "studio-e2e",
+    protocolVersions: ["1.1.0"],
+    initialSubscriptions: ["ahp-root://", `ahp-session:/${workspace.id}`, `ahp-chat:/${workspace.id}`],
+  });
+  check("AHP negotiates 1.1.0", init.protocolVersion === "1.1.0", init.protocolVersion);
+  check("AHP returns root and chat snapshots", init.snapshots.length >= 2, `${init.snapshots.length} snapshots`);
+
+  const chatUri = `ahp-chat:/${workspace.id}`;
+  const events: Array<{ action: { type: string; turnId?: string; part?: { content?: string } }; origin?: unknown }> = [];
+  const subscription = ahp.attachSubscription(chatUri);
+  void (async () => {
+    for await (const event of subscription) {
+      if (event.type === "action") events.push(event.params as never);
+    }
+  })();
+
+  const turnId = `turn_studio_${crypto.randomUUID().replace(/-/g, "")}`;
+  ahp.dispatch(chatUri, {
+    type: "chat/turnStarted",
+    turnId,
+    startedAt: new Date().toISOString(),
+    message: { text: "HELLO-STUDIO", origin: { kind: "user" } },
+  } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnComplete"), 15_000, "AHP turn completion");
+  const started = events.find((event) => event.action.type === "chat/turnStarted");
+  const part = events.find((event) => event.action.type === "chat/responsePart");
+  check("AHP echoes the owner turn", started?.action.turnId === turnId, started?.action.turnId ?? "missing");
+  check("AHP streams the reply part", part?.action.part?.content === "PONG-STUDIO", part?.action.part?.content ?? "missing");
+
+  // The same official client can read the completed snapshot.
+  const { result } = await ahp.subscribe(chatUri);
+  const turns = (result.snapshot?.state as { turns?: Array<{ id: string }> } | undefined)?.turns ?? [];
+  check("AHP snapshot contains the durable turn", turns.some((turn) => turn.id === turnId), `${turns.length} turns`);
+
+  await ahp.shutdown();
+
+  // Real DOM harness: render the shipped React app, not a copy.
+  const BunWebSocket = globalThis.WebSocket;
+  GlobalRegistrator.register({ url: `http://127.0.0.1:${studioPort}/` });
+  globalThis.WebSocket = BunWebSocket;
+  window.fetch = fetch;
+  document.body.innerHTML = '<div id="root"></div>';
+
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { App } = await import("./src/App.tsx");
+  root = createRoot(document.getElementById("root")!);
+  root.render(React.createElement(App, {
+    apiBase: api,
+    ahpUrl: `ws://127.0.0.1:${apiPort}/ahp`,
+    initialWorkspaceId: workspace.id,
+  }));
+
+  await waitFor(() => document.querySelector('[data-testid="workspace-select"]'), 15_000, "workspace select");
+  await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected"), 15_000, "AHP connected");
+  check("studio renders the workspace shell", Boolean(document.querySelector('[data-testid="page-chat"]')));
+  check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("connected") ?? false);
+
+  const input = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]');
+  check("studio has the chat composer", Boolean(input));
+  if (input) {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    setter?.call(input, "HELLO-STUDIO-UI");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.disabled, 5_000, "send enabled");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("PONG-STUDIO"), 15_000, "UI reply");
+    check("studio renders the AHP chat reply", document.body.textContent?.includes("PONG-STUDIO") ?? false);
+  }
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="agent-form"]'), 5_000, "agents page");
+  const agentName = document.querySelector<HTMLInputElement>('[data-testid="agent-name"]');
+  const agentSoul = document.querySelector<HTMLTextAreaElement>('[data-testid="agent-soul"]');
+  const nativeSet = (element: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
+    if (!element) return;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  nativeSet(agentName, "Studio Worker");
+  nativeSet(agentSoul, "Own the work. Report one disposition.");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="agent-create"]')?.disabled, 5_000, "agent create enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="agent-create"]')?.click();
+  await waitFor(() => document.body.textContent?.includes("Studio Worker"), 10_000, "agent created");
+  check("studio creates an agent through the management API", document.body.textContent?.includes("Studio Worker") ?? false);
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="schedule-form"]'), 5_000, "schedules page");
+  nativeSet(document.querySelector('[data-testid="schedule-goal"]'), "Studio schedule");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="schedule-create"]')?.disabled, 5_000, "schedule create enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="schedule-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="schedule-row"]'), 10_000, "schedule row");
+  check("studio creates a schedule trigger", Boolean(document.querySelector('[data-testid="schedule-row"]')));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-tasks"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="task-goal"]'), 5_000, "tasks page");
+  nativeSet(document.querySelector('[data-testid="task-goal"]'), "Studio task");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.disabled, 5_000, "task create enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="task-row"]'), 10_000, "task row");
+  check("studio creates a durable task", Boolean(document.querySelector('[data-testid="task-row"]')));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
+  check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === api);
+  check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${apiPort}/ahp`);
+} catch (error) {
+  check("studio e2e completed without exception", false, String(error));
+} finally {
+  // Keep happy-dom registered: React's scheduler may still reference `window`
+  // during teardown. The process exits explicitly below.
+  studio?.stop(true);
+  inference?.stop(true);
+  stopProcesses();
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+const failed = checks.filter((entry) => !entry.ok);
+console.log(`\n${failed.length === 0 ? "VERIFIED" : "NOT VERIFIED"} — ${checks.length - failed.length}/${checks.length} checks passed`);
+process.exit(failed.length ? 1 : 0);
