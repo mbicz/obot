@@ -124,9 +124,12 @@ agents, then `AmbientLoop.intake` applies allowlists, subscriptions, triggers an
 the router. Adding a channel does not add a second policy surface.
 
 **Time** is the first concrete channel. The profile's **Wakes on** section lists
-the bot's schedule triggers in plain language (cron, timezone, next fire, goal)
-and has an inline **Add a time wake** form. It creates a `ScheduleTrigger` whose
-action is a task for that bot; the same trigger appears in Schedules.
+the bot's schedule triggers in plain language (cadence, timezone, next fire,
+goal) and has an inline **Add a time wake** form. The cadence is a preset —
+weekday at 9, daily at 9, hourly, Monday at 9 — with a **Custom…** option that
+reveals raw cron. Presets keep the profile from becoming a cron editor; the same
+trigger appears in Schedules. The form creates a `ScheduleTrigger` whose action is
+a task for that bot.
 
 ## Interrupt and steer
 

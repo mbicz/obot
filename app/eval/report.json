@@ -12,7 +12,7 @@
       {
         "name": "subscribed agent owns the task",
         "ok": true,
-        "detail": "agt_c417be28129d491483b8"
+        "detail": "agt_1a92a03143864e648ec1"
       },
       {
         "name": "goal template expanded",
@@ -56,10 +56,10 @@
         "detail": "coordinator part"
       }
     ],
-    "ms": 5310,
+    "ms": 5306,
     "parts": 2,
     "speakers": [
-      "part_agt_0fd9e519d6b2451a99cf",
+      "part_agt_fcd215d4d3624c60b139",
       "part_agt_coord"
     ],
     "reply": "No — I haven't been given a task yet, so there's nothing I've completed; tell me what you'd like built and I'll start.\n@coder has nothing in flight; give me the task and I'll hand it to him."
@@ -90,7 +90,7 @@
         "detail": "I don't have a recorded purpose for this workspace beyond it being a coordination room where I lead and can spawn or con"
       }
     ],
-    "ms": 3336,
+    "ms": 3483,
     "parts": 1,
     "speakers": [
       "part_agt_coord"
@@ -115,7 +115,7 @@
       {
         "name": "spawned a sibling",
         "ok": true,
-        "detail": "agt_e74e3f15b3fb4ad8865f @coder-2"
+        "detail": "agt_ee5c70678d5844f8af41 @coder-2"
       },
       {
         "name": "sibling spoke",
@@ -128,12 +128,12 @@
         "detail": "transcript"
       }
     ],
-    "ms": 6681,
+    "ms": 5303,
     "parts": 3,
     "speakers": [
-      "part_agt_coord_ff6abd12d8d045418ebe_ent_ahp_ecdce50f8e25d6a14577_reply",
-      "part_agt_coord_ff6abd12d8d045418ebe_ent_22dd05d1d2374048a979",
-      "part_agt_e74e3f15b3fb4ad8865f_ent_e8937c7b08fc45a8a58d"
+      "part_agt_coord_aaf47a6be07a4e52890e_ent_ahp_020ad29dc12890943674_reply",
+      "part_agt_coord_aaf47a6be07a4e52890e_ent_a7d2a1c543b743679884",
+      "part_agt_ee5c70678d5844f8af41_ent_ee7b621d15bd4c258cc7"
     ],
     "reply": "Spawning a second coder and handing it the hello task.\nSpawned @coder-2 (Coder 2).\nHello from Coder 2 — I'm spawned and ready to take on work."
   },
@@ -168,11 +168,11 @@
         "detail": "transcript"
       }
     ],
-    "ms": 17741,
+    "ms": 16533,
     "parts": 2,
     "speakers": [
-      "part_agt_coord_18515129cd63400d9160_ent_ahp_d78fd2158bcdcb68833d_reply",
-      "part_agt_coord_18515129cd63400d9160_ent_edca0b7390674c6095b5"
+      "part_agt_coord_b3a0c59e5b6e40188951_ent_ahp_fd7c153163337523279d_reply",
+      "part_agt_coord_b3a0c59e5b6e40188951_ent_b23edc0790d84d9ab64f"
     ],
     "reply": "@coder is configured with skill_review and the sub_push subscription.\nConfigured @coder: 1 skills, 0 plugins, 1 subscriptions."
   },
@@ -194,20 +194,20 @@
       {
         "name": "child created",
         "ok": true,
-        "detail": "agt_10afb189be3b440eb609"
+        "detail": "agt_92cd2ac6083d4e0ca04e"
       },
       {
         "name": "child points at the sibling",
         "ok": true,
-        "detail": "agt_47aefbb4e44645849fb9"
+        "detail": "agt_f1e87042defd4384ad7b"
       }
     ],
-    "ms": 6831,
+    "ms": 6827,
     "parts": 3,
     "speakers": [
-      "part_agt_coord_acc3a161230c49b29ba9_ent_ahp_a56fd0c5cbddfc367c82_reply",
-      "part_agt_coord_acc3a161230c49b29ba9_ent_c168c175b80a4d8eb121",
-      "part_agt_47aefbb4e44645849fb9_ent_e210326b9c314f78be28"
+      "part_agt_coord_20f284f1f1d7488cb419_ent_ahp_a5fb321b0f441269a41e_reply",
+      "part_agt_coord_20f284f1f1d7488cb419_ent_8320b1db1ea646a38215",
+      "part_agt_f1e87042defd4384ad7b_ent_9f27737068f4481b9159"
     ],
     "reply": "@coder will spawn Reviewer under itself with that soul.\nCreated child Reviewer under @coder.\n```obot-action\n{\"action\":\"create-child\",\"parent\":\"coder\",\"name\":\"Reviewer\",\"soul\":\"Review the change. Report one disposition.\"}\n```\n\nReviewer is spawned under me with that soul."
   }

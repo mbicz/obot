@@ -6,7 +6,7 @@ import type { Config } from "../server/config.ts";
 import type { InferenceProvider } from "../server/providers.ts";
 import { Ledger, cronNext, newId } from "../server/ledger.ts";
 import { Supervisor } from "../server/supervisor.ts";
-import { CliRuntime, DirectAcpRuntime, RuntimeRegistry } from "../server/runtime.ts";
+import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry } from "../server/runtime.ts";
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
@@ -107,7 +107,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -270,6 +270,66 @@ describe("supervisor and fake runtime", () => {
     expect(ledger.listRuns(task.id)).toHaveLength(3);
     const attention = ledger.listAttention({ workspace: ws.id, state: "open" }).data.find((item) => item.task === task.id);
     expect(attention?.question).toContain("Loop budget exhausted");
+  });
+
+  test("a satisfied loop without a contract asks the owner instead of closing", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const fake = new FakeRuntime(() => '{"disposition":{"kind":"done","summary":"green","result":"checks green","satisfied":true}}');
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider, fake), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Loop satisfied", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({
+      workspace: ws.id,
+      agent: ws.coordinator,
+      role: role.id,
+      goal: "loop until green",
+      env: { "obot.loop.until": "the checks are green", "obot.loop.max": "2", "obot.loop.round": "0" },
+    });
+    await supervisor.startTask(task);
+    await supervisor.drain();
+
+    expect(ledger.getTask(task.id)?.state).toBe("in_review");
+    const attention = ledger.listAttention({ workspace: ws.id, state: "open" }).data.find((item) => item.task === task.id);
+    expect(attention?.question).toContain("reports the loop satisfied");
+  });
+
+  test("a completion contract is verified only by a durable observation", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const fake = new FakeRuntime(() => '{"disposition":{"kind":"done","summary":"shipped","result":"checks green"}}');
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider, fake), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Evidence", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({
+      workspace: ws.id,
+      agent: ws.coordinator,
+      role: role.id,
+      goal: "ship the change",
+      contracts: [{ kind: "ci-green" }],
+    });
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    expect(ledger.getTask(task.id)?.state).toBe("in_review");
+    expect(ledger.listAttention({ workspace: ws.id, state: "open" }).data.some((a) => a.task === task.id)).toBe(true);
+
+    ledger.appendLedgerEntry({
+      workspace: ws.id,
+      kind: "observation",
+      actor: "owner",
+      text: "ci-green passed on the branch",
+      scope: { kind: "task", task: task.id },
+    });
+    ledger.updateTask(task.id, { state: "queued" });
+    await supervisor.startTask(task, "input");
+    await supervisor.drain();
+    expect(ledger.getTask(task.id)?.state).toBe("done");
   });
 
   test("recovery fails a crashing task after maxAttempts and creates Attention", async () => {

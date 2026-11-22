@@ -5,8 +5,8 @@ import { dirname } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
   Card, ChatMessage, CompletionContract, Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId,
-  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Room, RoomId, Run, RunId, Seq, ServerEvent, Session, SessionRef,
-  SkillId, SubscriptionId, Task, TaskId, TaskState, Trigger, TriggerId, Workspace, WorkspaceId,
+  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Room, RoomId, Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef,
+  SkillId, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -25,6 +25,12 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
     return fallback;
   }
 };
+
+const ENTRY_KINDS = new Set<string>([
+  "event", "input", "output", "report", "decision", "observation", "checkpoint",
+  "memory_proposal", "agent_compaction", "consolidation", "disposition", "action",
+  "grant", "attention", "config",
+]);
 
 export class CommandConflict extends Error {}
 
@@ -118,6 +124,9 @@ interface EntryRow {
   text: string;
   cards: string;
   via: string;
+  scope: string | null;
+  threads: string | null;
+  refs: string | null;
   at: string;
 }
 
@@ -1611,11 +1620,14 @@ export class Ledger {
 
   private appendRow(row: AppendRow, at: Instant): { seq: Seq; at: Instant; event: ServerEvent } {
     const result = this.db.query(
-      "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(row.id, row.workspace, row.room ?? null, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, at);
+      "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,scope,threads,refs,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(row.id, row.workspace, row.room ?? null, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, null, null, null, at);
     const entrySeq = Number(result.lastInsertRowid);
     if (row.kind === "chat.owner") {
-      const entry = this.toEntry({ seq: entrySeq, ...row, room: row.room ?? null, cards: JSON.stringify(row.cards), at });
+      const entry = this.toEntry({
+        seq: entrySeq, ...row, room: row.room ?? null, cards: JSON.stringify(row.cards),
+        scope: null, threads: null, refs: null, at,
+      });
       const event: ServerEvent = { type: "entry.appended", seq: 0, entry };
       const eventSeq = this.insertEvent("entry.appended", row.workspace, event as unknown as Record<string, unknown>, at);
       const stamped: ServerEvent = { type: "entry.appended", seq: eventSeq, entry };
@@ -1654,17 +1666,34 @@ export class Ledger {
     return item;
   }
 
-  /** A durable ledger entry for non-chat events (intake, dispositions, checkpoints). */
-  appendLedgerEntry(input: { workspace: WorkspaceId; kind: string; actor: string; text: string; cards?: Card[]; via?: string }): Entry {
+  /** A durable ledger entry for non-chat events (intake, dispositions, checkpoints, evidence). */
+  appendLedgerEntry(input: {
+    workspace: WorkspaceId;
+    kind: string;
+    actor: string;
+    text: string;
+    cards?: Card[];
+    via?: string;
+    scope?: Scope;
+    threads?: ThreadKey[];
+    refs?: EntryId[];
+  }): Entry {
     return this.db.transaction(() => {
       const at = now();
       const result = this.db.query(
-        "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?)",
-      ).run(`ent_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`, input.workspace, input.kind, input.actor, input.text, JSON.stringify(input.cards ?? []), input.via ?? "api", at);
+        "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,scope,threads,refs,at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(
+        `ent_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`, input.workspace, input.kind, input.actor,
+        input.text, JSON.stringify(input.cards ?? []), input.via ?? "api",
+        JSON.stringify(input.scope ?? { kind: "workspace" }), JSON.stringify(input.threads ?? []),
+        JSON.stringify(input.refs ?? []), at,
+      );
       const seq = Number(result.lastInsertRowid);
       const entry = this.toEntry({
         seq, id: "", workspace: input.workspace, room: null, kind: input.kind, actor: input.actor,
-        text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api", at,
+        text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api",
+        scope: JSON.stringify(input.scope ?? { kind: "workspace" }), threads: JSON.stringify(input.threads ?? []),
+        refs: JSON.stringify(input.refs ?? []), at,
       });
       this.insertEvent("entry.appended", input.workspace, { entry } as unknown as Record<string, unknown>, at);
       return entry;
@@ -1798,6 +1827,17 @@ export class Ledger {
     return r ? this.toChat(r) : undefined;
   }
 
+  /** Durable observations scoped to a task, newest first. Evidence, not an agent claim. */
+  observationsFor(taskId: TaskId): Entry[] {
+    const task = this.getTask(taskId);
+    if (!task) return [];
+    const rows = this.db.query(
+      "SELECT * FROM entries WHERE workspace = ? AND kind = 'observation' ORDER BY seq DESC LIMIT 200",
+    ).all(task.workspace) as EntryRow[];
+    return rows.map((r) => this.toEntry(r))
+      .filter((entry) => entry.scope.kind === "task" && entry.scope.task === taskId);
+  }
+
   entryById(id: string): Entry | undefined {
     const r = this.db.query("SELECT * FROM entries WHERE id = ?").get(id) as EntryRow | null;
     return r ? this.toEntry(r) : undefined;
@@ -1842,19 +1882,21 @@ export class Ledger {
   private toEntry(r: EntryRow): Entry {
     const isOwner = r.kind === "chat.owner";
     const isAgent = r.kind === "chat.agent";
+    const known = ENTRY_KINDS.has(r.kind) ? (r.kind as Entry["kind"]) : "event";
+    const kind: Entry["kind"] = isOwner ? "input" : isAgent ? "output" : known;
     return {
       id: `ent_${r.seq}` as EntryId,
       seq: r.seq,
       workspace: r.workspace as WorkspaceId,
       room: (r.room ?? undefined) as RoomId | undefined,
-      kind: isOwner ? "input" : isAgent ? "output" : "event",
-      trust: isOwner ? "owner" : isAgent ? "agent" : "observed",
-      scope: { kind: "workspace" },
-      threads: [],
+      kind,
+      trust: isOwner || kind === "decision" ? "owner" : isAgent ? "agent" : "observed",
+      scope: parse<Scope>(r.scope, { kind: "workspace" }),
+      threads: parse<ThreadKey[]>(r.threads, []),
       by: isOwner ? {} : isAgent ? { agent: r.actor as AgentId } : { source: r.actor },
       digest: r.text.slice(0, 160),
       body: { text: r.text, via: r.via },
-      refs: [],
+      refs: parse<EntryId[]>(r.refs, []),
       recalled: false,
       at: r.at,
       sha256: hash(r.text),

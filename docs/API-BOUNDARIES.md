@@ -113,6 +113,22 @@ with `done` plus `satisfied`; the supervisor re-queues the same task with a
 follow-up input until satisfied or the round budget ends, then creates one owner
 Attention. The loop survives restarts because the task is the durable unit.
 
+Satisfaction is a hybrid oracle. A `done` claim is accepted when every declared
+`CompletionContract` is verified by durable evidence:
+
+- `owner-ack` is verified by an answered Attention on the task.
+- `ci-green`, `pr-approved` and `pr-merged` are verified by an `observation`
+  entry scoped to the task whose text names the contract (for example
+  `ci-green passed on the branch`). The check is evidence, not the bot's claim.
+- A satisfied loop with no declared contract asks the owner once instead of
+  closing silently.
+
+Evidence enters through `POST /v1/entries` with
+`{ workspace, kind: "observation" | "decision", scope, text, threads?, refs? }`.
+An observation is a ledger entry with trust `observed` and a typed scope, so it
+can be replayed and audited. CI and PR adapters should write observations through
+the same route; no separate verification store exists.
+
 A subscription's `handler` decides who acts on a match: `self` runs the subscribed
 agent, `orchestrator` creates a coordinator task that names the subscribed agent.
 The coordinator task can report a disposition; it cannot yet spawn work from a

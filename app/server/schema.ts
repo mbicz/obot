@@ -393,6 +393,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS entries_room_seq ON entries(room, seq);
     `,
   },
+  {
+    version: 11,
+    name: "entry-scope-and-evidence",
+    sql: `
+      -- Observations and decisions carry a typed scope so a completion contract can
+      -- be verified against durable evidence instead of an agent's claim.
+      ALTER TABLE entries ADD COLUMN scope TEXT;
+      ALTER TABLE entries ADD COLUMN threads TEXT;
+      ALTER TABLE entries ADD COLUMN refs TEXT;
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

@@ -44,7 +44,7 @@ AHP and the Studio are projections.
 | Runtime | real | direct ACP, CLI shell-out with allowlists, completion provider, deterministic fake |
 | A2UI | real | Basic Catalog renderer, bindings, tolerant buttons, surface serialization, pinned bot profile surface |
 | Studio | real | room-first shell with explicit project rooms and DMs, roster rail, Stop/Steer composer with AHP-first and LAN HTTP fallback, bot profiles with time wakes, Tasks, Schedules, Settings |
-| Verification | real | 43 app tests / 247 assertions, 45 app e2e checks, 48 studio e2e checks, contract gen/check/typecheck, six-scenario eval on DeepSeek |
+| Verification | real | 45 app tests / 252 assertions, 45 app e2e checks, 48 studio e2e checks, contract gen/check/typecheck, six-scenario eval on DeepSeek |
 
 ## 3. What is thin
 
@@ -52,7 +52,7 @@ AHP and the Studio are projections.
 |---|---|---|
 | Streaming | the LiteLLM provider streams internally and keeps the partial; AHP still projects whole parts | no token deltas in AHP; the partial appears when the cancelled turn commits |
 | Interrupt / steer | abort at the provider boundary plus a corrected turn seeded with the persisted partial | the owner can stop or redirect a live turn; there is no mid-stream injection |
-| Autonomy | bounded task loop (`obot.loop.*`) with agent-declared satisfaction | a bot iterates until satisfied or the round budget, but the host has no independent oracle |
+| Autonomy | bounded task loop (`obot.loop.*`); a satisfied claim is accepted when a declared contract is verified by durable evidence, otherwise the owner decides | checks without evidence still need a real CI/PR observation feed |
 | Event channels | generic labels exist (MCP, Kafka, webhook/CloudEvents, GitHub, Slack, Linear), but no Kafka consumer or MCP push adapter | "what wakes this bot" is legible; transport adapters are still bridges |
 | Room presence | presence is a state dot; no typing, join/leave, or per-room membership | the room reads as a place now, but not a live social space |
 | Multi-room | explicit project rooms and one-bot DMs are implemented; the Lobby is the only default | no topic channels or room-level ACLs yet |
@@ -180,7 +180,7 @@ API.
 
 | Gate | Command | Current |
 |---|---|---|
-| App tests | `bun test --cwd app` | 43 pass / 247 assertions |
+| App tests | `bun test --cwd app` | 45 pass / 252 assertions |
 | App e2e | `bun run --cwd app e2e` | 45 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 48 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/143/17/10 |
@@ -195,13 +195,15 @@ cut.
    coordinator-only Lobby.
 2. ~~**Channels**~~ — decided: time first (`ScheduleTrigger`), then MCP push,
    Kafka bridge and signed HTTP through the same envelope intake.
-3. **Satisfaction**: should the agent declare `satisfied`, or should the host
-   verify a deterministic contract (CI green, owner ack, CEL over
-   observations)? **Open — needs a decision.**
+3. ~~**Satisfaction**~~ — decided: hybrid. The agent declares `satisfied`; the
+   host verifies every declared completion contract against durable evidence
+   (`owner-ack` or an observation scoped to the task). A satisfied loop with no
+   contract asks the owner once instead of closing silently.
 4. ~~**Interrupt**~~ — decided: abort and start a corrected turn seeded with the
    persisted partial. Token injection remains a later option.
-5. **Visibility**: how much configuration belongs on the profile before it
-   becomes the dashboard we just removed? **Open — needs a decision.**
+5. ~~**Visibility**~~ — decided: plain-language time presets on the profile
+   (“Every weekday at 9”, “Every hour”, “Custom…”), with raw cron only under
+   Custom. Raw event subscriptions stay in Advanced.
 
 ## 11. Suggested next cut
 
@@ -211,6 +213,6 @@ cut.
    Advanced.~~ Done; time is the first real channel.
 4. ~~Add a bounded task loop with `satisfied`.~~ Done.
 5. ~~Add explicit project rooms and one-bot DMs.~~ Done.
-6. ~~Re-run all gates.~~ Done: 43/247, 45, 48, contract 80/143/17/10.
-7. Next: AHP token deltas, Kafka/MCP push adapters, and a deterministic
-   satisfaction oracle.
+6. ~~Re-run all gates.~~ Done: 45/252, 45, 48, contract 80/143/17/10.
+7. Next: AHP token deltas, Kafka/MCP push adapters, and a CI/PR observation
+   feed that can verify `ci-green` and `pr-*` contracts without the owner.

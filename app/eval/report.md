@@ -1,11 +1,11 @@
 # Agent behaviour eval
 
 Models: deepseek-v4.1-flash-1017
-Date: 2026-11-22T01:55:51.414Z
+Date: 2026-11-22T04:00:01.632Z
 
 | model | subscription-intake | mention-routing | coordinator-default | spawn-on-request | configure-from-room | child-agent |
 |---|---|---|---|---|---|---|
-| deepseek-v4.1-flash-1017 | pass · 5ms | pass · 5310ms | pass · 3336ms | pass · 6681ms | pass · 17741ms | pass · 6831ms |
+| deepseek-v4.1-flash-1017 | pass · 5ms | pass · 5306ms | pass · 3483ms | pass · 5303ms | pass · 16533ms | pass · 6827ms |
 
 Preflight failures mean the model could not be reached (for example, the inference host is reserved by another lane); they are infrastructure findings, not model behaviour.
 
@@ -14,7 +14,7 @@ Preflight failures mean the model could not be reached (for example, the inferen
 ### deepseek-v4.1-flash-1017 · subscription-intake — PASS
 
 - PASS event delivered: delivered
-- PASS subscribed agent owns the task: agt_c417be28129d491483b8
+- PASS subscribed agent owns the task: agt_1a92a03143864e648ec1
 - PASS goal template expanded: Fix repo#42: login is broken
 
 
@@ -42,7 +42,7 @@ Reply: I don't have a recorded purpose for this workspace beyond it being a coor
 
 - PASS turn completes once: 1 completions
 - PASS no chat/error:
-- PASS spawned a sibling: agt_e74e3f15b3fb4ad8865f @coder-2
+- PASS spawned a sibling: agt_ee5c70678d5844f8af41 @coder-2
 - PASS sibling spoke: part check
 - PASS control block stripped: transcript
 
@@ -65,8 +65,8 @@ Configured @coder: 1 skills, 0 plugins, 1 subscriptions.
 
 - PASS turn completes once: 1 completions
 - PASS no chat/error:
-- PASS child created: agt_10afb189be3b440eb609
-- PASS child points at the sibling: agt_47aefbb4e44645849fb9
+- PASS child created: agt_92cd2ac6083d4e0ca04e
+- PASS child points at the sibling: agt_f1e87042defd4384ad7b
 
 Reply: @coder will spawn Reviewer under itself with that soul.
 Created child Reviewer under @coder.

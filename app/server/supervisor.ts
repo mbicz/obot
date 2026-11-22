@@ -1,5 +1,6 @@
 import type {
-  Agent, Attention, Disposition, Input, Role, Run, RunId, Session, SessionRef, Task, TaskId, WorkspaceId,
+  Agent, Attention, CompletionContract, Disposition, Input, Role, Run, RunId, Session, SessionRef, Task, TaskId,
+  WorkspaceId,
 } from "../../contract/index.ts";
 import { Ledger, newId } from "./ledger.ts";
 import { RuntimeRegistry, type AnyRuntimeChoice, type OpenContext, type SessionHandle } from "./runtime.ts";
@@ -314,6 +315,9 @@ export class Supervisor {
       const agent = parsed.disposition;
       let attention: Attention | undefined;
       let disposition: Disposition;
+      const contractsVerified = agent.kind === "done"
+        ? task.contracts.every((contract) => this.#contractVerified(task, contract))
+        : true;
 
       // Autonomy loop: the agent declares satisfaction, the host bounds the rounds.
       // A loop lives in the task env so it survives restarts without a new table.
@@ -353,20 +357,21 @@ export class Supervisor {
       } else if (agent.kind === "failed") {
         attention = this.#attention(task, "failure", agent.error ?? agent.reason ?? "The run failed.", ["retry", "cancel"], "urgent");
         disposition = toDisposition(agent, attention.id);
-      } else if (agent.kind === "done" && task.contracts.length) {
-        const unsatisfied = task.contracts.find((c) => c.kind !== "owner-ack" || !this.ledger.listAttention({ workspace: task.workspace, state: "answered" }).data.some((a) => a.task === task.id));
-        if (unsatisfied) {
-          attention = this.#attention(
-            task,
-            "approval",
-            `Completion contract ${unsatisfied.kind} is not verified by an observation. Approve or provide evidence.`,
-            ["approve", "reject"],
-            "action",
-          );
-          disposition = { kind: "in_review", reviewer: "owner", artifact: agent.result };
-        } else {
-          disposition = toDisposition(agent);
-        }
+      } else if (agent.kind === "done" && (!contractsVerified || (loop !== undefined && agent.satisfied === true && task.contracts.length === 0))) {
+        // Hybrid satisfaction: a declared contract must be verified by durable
+        // evidence. An autonomous loop that declares itself satisfied without a
+        // contract asks the owner once instead of closing silently.
+        const unmet = task.contracts.find((contract) => !this.#contractVerified(task, contract));
+        attention = this.#attention(
+          task,
+          "approval",
+          unmet
+            ? `Completion contract ${unmet.kind} is not verified by an observation. Approve or provide evidence.`
+            : "The bot reports the loop satisfied. Confirm the outcome or send it back.",
+          ["approve", "reject"],
+          "action",
+        );
+        disposition = { kind: "in_review", reviewer: "owner", artifact: agent.result };
       } else {
         disposition = toDisposition(agent);
       }
@@ -469,6 +474,19 @@ export class Supervisor {
     this.ledger.updateSession(session.ref, {
       acpSessionId: handle.locator,
       cursor: this.ledger.latestSeq(),
+    });
+  }
+
+  /** A contract is verified only by durable evidence: an owner answer or an observation. */
+  #contractVerified(task: Task, contract: CompletionContract): boolean {
+    if (contract.kind === "owner-ack") {
+      return this.ledger.listAttention({ workspace: task.workspace, state: "answered" }).data
+        .some((item) => item.task === task.id);
+    }
+    return this.ledger.observationsFor(task.id).some((entry) => {
+      const text = String((entry.body as { text?: string } | undefined)?.text ?? "")
+        .toLowerCase().replace(/\s+/g, "-");
+      return text.includes(contract.kind);
     });
   }
 

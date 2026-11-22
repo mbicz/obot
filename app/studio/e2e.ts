@@ -390,15 +390,20 @@ try {
   const worker = agentPage.data.find((agent) => agent.name === "Studio Worker");
   check("studio saves an explicit event subscription", worker?.subscriptions[0]?.when === "e.kind == 'push'", worker?.subscriptions[0]?.when ?? "missing");
 
-  // Time is the first-class wake channel: add one from the profile.
+  // Time is the first-class wake channel: a plain-language preset adds one from the profile.
+  const preset = document.querySelector<HTMLSelectElement>('[data-testid="time-wake-preset"]');
+  if (preset) {
+    preset.value = "hourly";
+    preset.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   const timeInputs = document.querySelectorAll<HTMLInputElement>('[data-testid="time-wake"] input');
-  nativeSet(timeInputs[2] ?? null, "Check the build");
+  nativeSet(timeInputs[0] ?? null, "Check the build");
   document.querySelector<HTMLButtonElement>('[data-testid="time-wake-add"]')?.click();
   await waitFor(async () => {
-    const page = await json<{ data: Array<{ kind: string; action: { kind: string; agent?: string } }> }>(`${api}/v1/triggers?workspace=${workspace.id}`);
-    return page.data.some((trigger) => trigger.kind === "schedule" && trigger.action.kind === "task" && trigger.action.agent === worker?.id);
+    const page = await json<{ data: Array<{ kind: string; cron?: string; action: { kind: string; agent?: string } }> }>(`${api}/v1/triggers?workspace=${workspace.id}`);
+    return page.data.some((trigger) => trigger.kind === "schedule" && trigger.cron === "0 * * * *" && trigger.action.kind === "task" && trigger.action.agent === worker?.id);
   }, 10_000, "time wake");
-  check("studio adds a time wake from the profile", true);
+  check("studio adds a time wake from a preset", true);
 
   await waitFor(() => document.querySelector("#bot-skills"), 5_000, "manifest editor");
   nativeSet(document.querySelector<HTMLInputElement>("#bot-skills"), "skill_review");

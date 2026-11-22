@@ -335,7 +335,7 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, trigger
                   <span className="pill">time</span>
                   <span className="profile-muted">{trigger.nextFireAt ? `next ${formatTime(trigger.nextFireAt)}` : "not scheduled"}</span>
                 </div>
-                <code>{trigger.cron} · {trigger.tz}</code>
+                <code>{describeCron(trigger.cron, trigger.tz)}</code>
                 <span className="profile-muted">{trigger.action.kind === "task" ? trigger.action.goal : trigger.kind}</span>
               </div>
             ))}
@@ -363,6 +363,25 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, trigger
   );
 }
 
+const TIME_PRESETS = [
+  { id: "weekday-9", label: "Every weekday at 9", cron: "0 9 * * 1-5" },
+  { id: "daily-9", label: "Every day at 9", cron: "0 9 * * *" },
+  { id: "hourly", label: "Every hour", cron: "0 * * * *" },
+  { id: "monday-9", label: "Every Monday at 9", cron: "0 9 * * 1" },
+  { id: "custom", label: "Custom…", cron: "" },
+] as const;
+
+/** Plain-language cadence for the common presets; raw cron stays available. */
+export function describeCron(cron: string, tz: string): string {
+  switch (cron.trim()) {
+    case "0 9 * * 1-5": return `Every weekday at 9 (${tz})`;
+    case "0 9 * * *": return `Every day at 9 (${tz})`;
+    case "0 * * * *": return `Every hour (${tz})`;
+    case "0 9 * * 1": return `Every Monday at 9 (${tz})`;
+    default: return `${cron} (${tz})`;
+  }
+}
+
 function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
   api: ApiClient;
   workspace: Workspace;
@@ -370,11 +389,18 @@ function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
   roles: Role[];
   onChanged: () => void;
 }) {
+  const [preset, setPreset] = useState<(typeof TIME_PRESETS)[number]["id"]>("weekday-9");
   const [cron, setCron] = useState("0 9 * * 1-5");
   const [tz, setTz] = useState("UTC");
   const [goal, setGoal] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  const choosePreset = (id: (typeof TIME_PRESETS)[number]["id"]) => {
+    setPreset(id);
+    const found = TIME_PRESETS.find((entry) => entry.id === id);
+    if (found?.cron) setCron(found.cron);
+  };
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -397,9 +423,17 @@ function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
     <form className="time-wake" onSubmit={add} data-testid="time-wake">
       <div className="field-label">Add a time wake</div>
       <div className="sub-card-fields">
-        <div className="field"><label>Cron</label><input className="mono" value={cron} onChange={(event) => setCron(event.target.value)} /></div>
+        <div className="field"><label>What should it do?</label><input value={goal} placeholder="Check the build" onChange={(event) => setGoal(event.target.value)} /></div>
+        <div className="field">
+          <label>How often</label>
+          <select data-testid="time-wake-preset" value={preset} onChange={(event) => choosePreset(event.target.value as (typeof TIME_PRESETS)[number]["id"])}>
+            {TIME_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+          </select>
+        </div>
         <div className="field"><label>Timezone</label><input value={tz} onChange={(event) => setTz(event.target.value)} /></div>
-        <div className="field"><label>Goal</label><input value={goal} placeholder="What should it do?" onChange={(event) => setGoal(event.target.value)} /></div>
+        {preset === "custom" && (
+          <div className="field"><label>Cron</label><input className="mono" value={cron} onChange={(event) => setCron(event.target.value)} /></div>
+        )}
       </div>
       <div className="form-row">
         <button type="submit" className="btn btn-small" data-testid="time-wake-add" disabled={busy || !goal.trim()}>Add time wake</button>

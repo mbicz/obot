@@ -11,8 +11,9 @@ import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Envelope, ErrorCode, FeedItem, Health,
-  Input, Page, Role, Room, RoomId, Run, ServerEvent, Session, Source, Task, Trigger, Workspace, WorkspaceId,
+  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Envelope, EntryId, ErrorCode, FeedItem,
+  Health, Input, Page, Role, Room, RoomId, Run, Scope, ServerEvent, Session, Source, Task, Trigger, Workspace,
+  WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -579,6 +580,34 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     const after = Number(url.searchParams.get("after") ?? 0) || 0;
     const page: Page<FeedItem> = ledger.feed(wsParam ? (wsParam as WorkspaceId) : undefined, after);
     return json(page);
+  }
+
+  if (path === "/v1/entries" && method === "POST") {
+    const body = await readBody(req);
+    if (
+      !body || typeof body.workspace !== "string"
+      || (body.kind !== "observation" && body.kind !== "decision")
+      || typeof body.text !== "string" || !body.text.trim()
+    ) {
+      return apiError("bad_request", "workspace, kind (observation or decision) and text are required", 400);
+    }
+    const scope = body.scope as Scope | undefined;
+    if (!scope || typeof scope !== "object" || typeof scope.kind !== "string") {
+      return apiError("bad_request", "scope is required", 400);
+    }
+    if (scope.kind === "task" && !ledger.getTask(scope.task)) return apiError("not_found", "Task not found", 404);
+    if (scope.kind === "agent" && !ledger.getAgent(scope.agent)) return apiError("not_found", "Agent not found", 404);
+    const entry = ledger.appendLedgerEntry({
+      workspace: body.workspace as WorkspaceId,
+      kind: body.kind,
+      actor: "owner",
+      text: body.text.trim(),
+      scope,
+      threads: Array.isArray(body.threads) ? body.threads.filter((value): value is string => typeof value === "string") : [],
+      refs: Array.isArray(body.refs) ? body.refs.filter((value): value is EntryId => typeof value === "string") : [],
+    });
+    flush();
+    return json(entry, 201);
   }
 
   if (path === "/v1/stream" && method === "GET") return sse(req, url);
