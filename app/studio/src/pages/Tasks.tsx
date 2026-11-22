@@ -16,6 +16,8 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   const [tasks, setTasks] = useState<Task[]>([]);
   const [goal, setGoal] = useState("");
   const [input, setInput] = useState("");
+  const [until, setUntil] = useState("");
+  const [maxRounds, setMaxRounds] = useState("5");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
   const [detail, setDetail] = useState<TaskDetail>();
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
@@ -51,15 +53,20 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
     setBusy(true);
     setError(undefined);
     try {
+      const rounds = Math.max(1, Math.floor(Number(maxRounds) || 1));
       const task = await api.createTask({
         workspace: workspace.id,
         role: "role_worker",
         goal: goal.trim(),
         priority,
         input: input.trim() || undefined,
+        env: until.trim()
+          ? { "obot.loop.until": until.trim(), "obot.loop.max": String(rounds), "obot.loop.round": "0" }
+          : undefined,
       });
       setGoal("");
       setInput("");
+      setUntil("");
       onSelectTask(task.id);
       await load();
       onChanged();
@@ -94,10 +101,12 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
         <form className="stack-form" onSubmit={create}>
           <input data-testid="task-goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
           <input data-testid="task-input" value={input} placeholder="Optional first input" onChange={(e) => setInput(e.target.value)} />
+          <input data-testid="task-until" value={until} placeholder="Optional: keep going until… (e.g. CI is green)" onChange={(e) => setUntil(e.target.value)} />
           <div className="form-row">
             <select aria-label="Task priority" value={priority} onChange={(e) => setPriority(e.target.value as Task["priority"])}>
               {(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value}>{value}</option>)}
             </select>
+            <input aria-label="Maximum loop rounds" data-testid="task-rounds" value={maxRounds} inputMode="numeric" placeholder="max rounds" onChange={(e) => setMaxRounds(e.target.value)} />
             <button className="btn btn-primary" data-testid="task-create" disabled={busy || !goal.trim()}>Create task</button>
           </div>
         </form>
@@ -108,7 +117,7 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
               <button type="button" className="item-main" onClick={() => onSelectTask(task.id)}>
                 <span className="item-top"><StateBadge state={task.state} /><span className="item-priority">{task.priority}</span><span className="item-time">{formatTime(task.updatedAt)}</span></span>
                 <span className="item-title">{task.goal}</span>
-                <span className="item-meta">{shortId(task.agent)} · {task.usage.runs} runs · {task.followed ? "following" : "not followed"}</span>
+                <span className="item-meta">{shortId(task.agent)} · {task.usage.runs} runs · {task.followed ? "following" : "not followed"}{loopLabel(task) ? ` · ${loopLabel(task)}` : ""}</span>
               </button>
               <div className="item-actions">
                 {(["queued", "running", "waiting"] as Task["state"][]).includes(task.state) && <button className="btn btn-small" onClick={() => void action(task, "pause")}>Pause</button>}
@@ -132,6 +141,7 @@ function TaskInspector({ detail, transcript, onClose }: { detail?: TaskDetail; t
     <aside className="inspector" data-testid="task-detail">
       <div className="inspector-head"><div><StateBadge state={detail.state} /><h3>{detail.goal}</h3></div><button className="icon-btn" onClick={onClose} aria-label="Close task">×</button></div>
       <p className="item-meta">{shortId(detail.id)} · {shortId(detail.agent)} · {detail.role}</p>
+      {loopLabel(detail) && <div className="key-value"><span>Loop</span><span>{loopLabel(detail)}</span></div>}
       {detail.session && <div className="key-value"><span>Session</span><span>{shortId(detail.session.ref)} · {detail.session.runtime.kind}</span></div>}
       <h4>Runs</h4>
       <div className="run-list">
@@ -149,4 +159,12 @@ function TaskInspector({ detail, transcript, onClose }: { detail?: TaskDetail; t
 
 function RunRow({ run }: { run: Run }) {
   return <div className="run-row"><span className="mono">{shortId(run.id)}</span><span>{run.reason}</span><StateBadge state={run.disposition?.kind ?? run.state} /><span>attempt {run.attempt}</span><span>{formatTime(run.startedAt)}</span></div>;
+}
+
+function loopLabel(task: Task): string | undefined {
+  const until = task.env?.["obot.loop.until"];
+  if (!until) return undefined;
+  const round = task.env?.["obot.loop.round"] ?? "0";
+  const max = task.env?.["obot.loop.max"] ?? "?";
+  return `round ${round}/${max} until ${until}`;
 }

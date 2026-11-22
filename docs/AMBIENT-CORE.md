@@ -359,7 +359,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 40 tests pass, 232 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 43 tests pass, 247 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -383,7 +383,7 @@ Measured results on 2026-11-20:
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 36 checks. It
+- `app/studio` gate: VERIFIED, 48 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
@@ -393,7 +393,7 @@ Measured results on 2026-11-20:
   reset it to the default profile, create a bot, save an explicit event subscription, save
   injected skills in the manifest, create a child, and create a schedule and task through
   the Management API.
-- Contract: typecheck, check (80 requirements / 134 operations), generated-file check, and
+- Contract: typecheck, check (80 requirements / 143 operations), generated-file check, and
   Redocly lint pass.
 
 Real external checks:

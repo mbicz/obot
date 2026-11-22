@@ -1,4 +1,4 @@
-import type { ActionId, AgentId, AttentionId, DeliveryId, EntryId, InputId, Instant, RunId, Seq, TaskId, ThreadKey, WorkspaceId } from "./primitives";
+import type { ActionId, AgentId, AttentionId, DeliveryId, EntryId, InputId, Instant, RoomId, RunId, Seq, TaskId, ThreadKey, WorkspaceId } from "./primitives";
 
 /**
  * One concrete question waiting on the owner. The answer becomes an owner-trust Input.
@@ -52,10 +52,28 @@ export interface FeedItem {
   at: Instant;
 }
 
-/** A message in the owner ↔ coordinator conversation. @req HUM-3 IDN-3 */
+/**
+ * An explicit conversation container. A bot is a member only when added; there is
+ * no implicit membership. A DM is a room with one agent. @req HUM-3 IDN-1
+ */
+export interface Room {
+  id: RoomId;
+  workspace: WorkspaceId;
+  name: string;
+  kind: "room" | "dm";
+  /** The bot that answers without a mention; for a DM this is the one member. */
+  lead: AgentId;
+  /** Explicit membership. The owner is implicit and never stored here. */
+  members: AgentId[];
+  createdAt: Instant;
+  updatedAt: Instant;
+}
+
+/** A message in one room. Every message belongs to exactly one room. @req HUM-3 IDN-3 */
 export interface ChatMessage {
   id: InputId | EntryId;
   workspace: WorkspaceId;
+  room: RoomId;
   from: "owner" | AgentId;
   text: string;
   cards: Card[];

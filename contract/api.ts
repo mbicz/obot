@@ -4,10 +4,10 @@ import type { Brief, Consolidation, Entry, EntryKind, Note, RecallHit } from "./
 import type { ServerEvent, ServerEventType } from "./events";
 import type { Envelope, EventDisposition, Firing, Source, Trigger } from "./intake";
 import type { AgentFile, ExportJob, Health, OutboundWebhook, Runner, RuntimeInfo, Token, TokenScope, Usage } from "./ops";
-import type { Attention, ChatMessage, Delivery, FeedItem } from "./people";
+import type { Attention, ChatMessage, Delivery, FeedItem, Room } from "./people";
 import type {
   ActionId, AgentId, AttentionId, ConsolidationId, CredentialId, DeliveryId, EntryId, ExportId, GrantId, Instant,
-  InputId, KnowledgeId, ListQuery, NoteId, Page, PolicyId, RoleId, RunId, RunnerId, Scope, Seq, SkillId, SourceId,
+  InputId, KnowledgeId, ListQuery, NoteId, Page, PolicyId, RoleId, RoomId, RunId, RunnerId, Scope, Seq, SkillId, SourceId,
   TaskId, TemplateId, ThreadKey, TokenId, TriggerId, ViewId, WebhookId, WorkspaceId,
 } from "./primitives";
 import type { CompletionContract, Input, Run, Session, Task, TaskState, Worktree } from "./work";
@@ -302,9 +302,27 @@ export interface ControlApi {
   /** Withdraw an open question. @req HUM-2 @scope write @limit write */
   "POST /v1/attention/{id}:withdraw": { path: { id: AttentionId }; body: { reason: string }; res: Attention };
   /** Talk to the workspace coordinator. @req HUM-3 IDN-3 @scope write @limit write */
-  "POST /v1/workspaces/{ws}/chat": { path: { ws: WorkspaceId }; body: { id: InputId; text: string }; res: ChatMessage };
+  "POST /v1/workspaces/{ws}/chat": { path: { ws: WorkspaceId }; body: { id: InputId; text: string; delivery?: "steer" | "interrupt" }; res: ChatMessage };
   /** Conversation history with the coordinator. @req HUM-3 @scope read @limit read */
   "GET /v1/workspaces/{ws}/chat": { path: { ws: WorkspaceId }; query: ListQuery & { after?: Seq }; res: Page<ChatMessage> };
+  /** Stop the live workspace room turn. @req HUM-3 @scope write @limit write */
+  "POST /v1/workspaces/{ws}/chat:interrupt": { path: { ws: WorkspaceId }; body: { turnId?: string }; res: { status: "idle" | "stopped"; turnId?: string } };
+  /** Rooms and DMs in a workspace. @req HUM-3 IDN-1 @scope read @limit read */
+  "GET /v1/rooms": { query: ListQuery & { workspace?: WorkspaceId }; res: Page<Room> };
+  /** Create an explicit room or DM. Membership is never implicit. @req HUM-3 IDN-1 @scope write @limit write */
+  "POST /v1/rooms": { body: { workspace: WorkspaceId; name?: string; kind?: Room["kind"]; lead?: AgentId; members?: AgentId[] }; res: Room };
+  /** One room, including its explicit membership. @req HUM-3 IDN-1 @scope read @limit read */
+  "GET /v1/rooms/{id}": { path: { id: RoomId }; res: Room };
+  /** Rename a room, change its lead or replace its membership. @req HUM-3 IDN-1 @scope write @limit write */
+  "PATCH /v1/rooms/{id}": { path: { id: RoomId }; body: { name?: string; lead?: AgentId; members?: AgentId[] }; res: Room };
+  /** Delete a room; its messages stay in the ledger. @req HUM-3 @scope write @limit write */
+  "DELETE /v1/rooms/{id}": { path: { id: RoomId }; res: { removed: boolean } };
+  /** Room conversation history. @req HUM-3 @scope read @limit read */
+  "GET /v1/rooms/{id}/chat": { path: { id: RoomId }; query: ListQuery & { after?: Seq }; res: Page<ChatMessage> };
+  /** Send a message into one room. @req HUM-3 IDN-1 @scope write @limit write */
+  "POST /v1/rooms/{id}/chat": { path: { id: RoomId }; body: { id: InputId; text: string; delivery?: "steer" | "interrupt" }; res: ChatMessage };
+  /** Stop the live turn in one room. @req HUM-3 @scope write @limit write */
+  "POST /v1/rooms/{id}/chat:interrupt": { path: { id: RoomId }; body: { turnId?: string }; res: { status: "idle" | "stopped"; turnId?: string } };
   /** Outbound deliveries (Slack/GitHub/email) and their states. @req HUM-4 AUT-4 @scope read @limit read */
   "GET /v1/outbox": { query: ListQuery & { workspace?: WorkspaceId; state?: Delivery["state"]; task?: TaskId }; res: Page<Delivery> };
   /** Owner-only retry of a failed or unknown delivery. @req AUT-4 HUM-4 @scope write @limit write */

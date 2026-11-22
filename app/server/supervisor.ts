@@ -314,6 +314,39 @@ export class Supervisor {
       const agent = parsed.disposition;
       let attention: Attention | undefined;
       let disposition: Disposition;
+
+      // Autonomy loop: the agent declares satisfaction, the host bounds the rounds.
+      // A loop lives in the task env so it survives restarts without a new table.
+      const loop = loopConfig(task);
+      if (agent.kind === "done" && loop && agent.satisfied !== true) {
+        if (loop.round >= loop.max) {
+          const exhausted = this.#attention(
+            task,
+            "approval",
+            `Loop budget exhausted after ${loop.round} rounds. Until: ${loop.until}`,
+            ["continue", "stop"],
+            "action",
+          );
+          this.#finish(run, task, session, { kind: "in_review", reviewer: "owner", artifact: agent.result }, exhausted, agent.summary ?? agent.result ?? "");
+          return;
+        }
+        const nextRound = loop.round + 1;
+        this.ledger.addInput({
+          task: task.id,
+          text: `Loop round ${nextRound}/${loop.max}. Continue until satisfied: ${loop.until}. Report done with "satisfied": true only when that condition is met; otherwise keep working.`,
+          delivery: "followup",
+          source: { trust: "system", kind: "system" },
+        });
+        this.ledger.updateTask(task.id, { env: { ...(task.env ?? {}), "obot.loop.round": String(nextRound) } });
+        this.#finish(
+          run, task, session,
+          { kind: "done", summary: `Round ${loop.round} complete; continuing until satisfied.`, result: agent.result },
+          undefined,
+          `Round ${loop.round} complete; continuing until satisfied.`,
+        );
+        return;
+      }
+
       if (agent.kind === "blocked") {
         attention = this.#attention(task, "question", agent.question ?? "The agent is blocked.", agent.options ?? [], "action");
         disposition = toDisposition(agent, attention.id);
@@ -442,4 +475,13 @@ export class Supervisor {
   #event(kind: string, task?: TaskId, run?: RunId, detail?: string): void {
     this.#opts.onEvent?.({ kind, task, run, detail });
   }
+}
+
+/** A bounded autonomy loop stored on the task, so it survives restarts. */
+function loopConfig(task: Task): { until: string; max: number; round: number } | undefined {
+  const until = task.env?.["obot.loop.until"]?.trim();
+  const max = Number(task.env?.["obot.loop.max"] ?? 0);
+  if (!until || !Number.isFinite(max) || max <= 0) return undefined;
+  const round = Number(task.env?.["obot.loop.round"] ?? 0);
+  return { until, max, round: Number.isFinite(round) ? round : 0 };
 }

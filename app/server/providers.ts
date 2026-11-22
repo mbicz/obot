@@ -11,10 +11,17 @@ export interface Reply {
   usage?: unknown;
 }
 
+export interface ReplyOptions {
+  /** Aborts the in-flight generation. The provider rejects; the caller decides what to persist. */
+  signal?: AbortSignal;
+  /** Receives streamed text chunks when the provider supports streaming. */
+  onDelta?: (text: string) => void;
+}
+
 export interface InferenceProvider {
   readonly id: ProviderId;
   readonly label: string;
-  reply(turns: Turn[]): Promise<Reply>;
+  reply(turns: Turn[], options?: ReplyOptions): Promise<Reply>;
   close(): Promise<void>;
 }
 
@@ -38,32 +45,75 @@ export class LitellmProvider implements InferenceProvider {
     this.label = `${cfg.litellm.model} @ ${cfg.litellm.base}`;
   }
 
-  async reply(turns: Turn[]): Promise<Reply> {
+  async reply(turns: Turn[], options: ReplyOptions = {}): Promise<Reply> {
     const started = Date.now();
-    const res = await fetch(`${this.cfg.litellm.base}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.cfg.litellm.key}`,
-      },
-      body: JSON.stringify({
-        model: this.cfg.litellm.model,
-        messages: turns.map((t) => ({ role: t.role, content: t.text })),
-        max_tokens: 900,
-        temperature: 0.4,
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(120_000),
-    });
-    const raw = await res.text();
-    if (!res.ok) throw new Error(`litellm ${res.status}: ${raw.slice(0, 500)}`);
-    const data = JSON.parse(raw) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: unknown;
-    };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    if (!text) throw new Error("litellm returned an empty completion");
-    return { text, ms: Date.now() - started, usage: data.usage };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("provider timeout")), 120_000);
+    const onAbort = () => controller.abort(options.signal?.reason);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const stream = Boolean(options.onDelta);
+    try {
+      const res = await fetch(`${this.cfg.litellm.base}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.cfg.litellm.key}`,
+        },
+        body: JSON.stringify({
+          model: this.cfg.litellm.model,
+          messages: turns.map((t) => ({ role: t.role, content: t.text })),
+          max_tokens: 900,
+          temperature: 0.4,
+          stream,
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`litellm ${res.status}: ${(await res.text()).slice(0, 500)}`);
+
+      if (stream && res.body && (res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let text = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const newline = buffer.indexOf("\n");
+            if (newline < 0) break;
+            const line = buffer.slice(0, newline).trim();
+            buffer = buffer.slice(newline + 1);
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === "[DONE]") continue;
+            try {
+              const chunk = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
+              const delta = chunk.choices?.[0]?.delta?.content;
+              if (typeof delta === "string" && delta) {
+                text += delta;
+                options.onDelta?.(delta);
+              }
+            } catch {
+              // A malformed SSE frame is skipped; the final text still has to be non-empty.
+            }
+          }
+        }
+        // An empty completion is silence, not a failed round: the room keeps going.
+        return { text: text.trim(), ms: Date.now() - started };
+      }
+
+      const raw = await res.text();
+      const data = JSON.parse(raw) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: unknown;
+      };
+      const text = data.choices?.[0]?.message?.content?.trim() ?? "";
+      return { text, ms: Date.now() - started, usage: data.usage };
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   async close(): Promise<void> {}
@@ -109,13 +159,15 @@ export class AcpProvider implements InferenceProvider {
     return { runner, sessionId };
   }
 
-  async reply(turns: Turn[]): Promise<Reply> {
+  async reply(turns: Turn[], options: ReplyOptions = {}): Promise<Reply> {
+    if (options.signal?.aborted) throw new Error("turn cancelled");
     const started = Date.now();
     const { runner, sessionId } = await this.ensure();
     const prompt = turns
       .map((t) => `${t.role === "system" ? "Instructions" : t.role === "user" ? "Owner" : "Coordinator"}: ${t.text}`)
       .join("\n\n");
     const out = await runner.prompt(sessionId, prompt);
+    if (options.signal?.aborted) throw new Error("turn cancelled");
     const text = out.text.trim();
     if (!text) throw new Error(`acp returned an empty turn (${out.stopReason})`);
     return { text, ms: Date.now() - started };

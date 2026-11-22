@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Agent, AgentSubscription, Role, Source, Task, Workspace } from "../../../../contract/index.ts";
-import type { ApiClient, AgentSurface } from "../api.ts";
+import type { Agent, AgentSubscription, Role, Source, Task, Trigger, Workspace } from "../../../../contract/index.ts";
+import { scheduleTrigger, type ApiClient, type AgentSurface, type TriggerWithNext } from "../api.ts";
 import { applyEnvelopes, type A2uiAction, type A2uiEnvelope, type A2uiSurface } from "../a2ui.ts";
 import { A2uiSurfaceView } from "../A2ui.tsx";
 import { randomId } from "../ids.ts";
-import { Avatar, ErrorLine, presenceLabel, shortId, usePolling } from "../ui.tsx";
+import { Avatar, ErrorLine, formatTime, presenceLabel, shortId, usePolling } from "../ui.tsx";
 
 interface AgentsPageProps {
   api: ApiClient;
@@ -12,7 +12,7 @@ interface AgentsPageProps {
   epoch: number;
   focusAgent?: string;
   onChanged: () => void;
-  onTalkTo: (handle: string) => void;
+  onMessage: (agent: Agent) => void;
   onCustomize: (agent: Agent) => void;
 }
 
@@ -33,11 +33,26 @@ const blankPlugin = (): Agent["plugins"][number] => ({
   enabled: true,
 });
 
-export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTalkTo, onCustomize }: AgentsPageProps) {
+/**
+ * A generic wake channel. The channel is a human label and a CEL template; the
+ * subscription's `when` stays authoritative and editable underneath.
+ */
+const WAKE_CHANNELS = [
+  { id: "any", label: "Any event", when: "" },
+  { id: "mcp", label: "MCP stream", when: "e.kind.startsWith('mcp.')" },
+  { id: "kafka", label: "Kafka topic", when: "e.kind.startsWith('kafka.')" },
+  { id: "webhook", label: "Webhook / CloudEvents", when: "e.kind.startsWith('webhook.')" },
+  { id: "github", label: "GitHub", when: "e.kind.startsWith('github.')" },
+  { id: "slack", label: "Slack", when: "e.kind.startsWith('slack.')" },
+  { id: "linear", label: "Linear", when: "e.kind.startsWith('linear.')" },
+] as const;
+
+export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onMessage, onCustomize }: AgentsPageProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [triggers, setTriggers] = useState<TriggerWithNext[]>([]);
   const [selected, setSelected] = useState<string>();
   const [custom, setCustom] = useState<A2uiSurface>();
   const [surfaceError, setSurfaceError] = useState<string>();
@@ -48,13 +63,14 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTal
   const [notice, setNotice] = useState<string>();
 
   const load = async () => {
-    const [agentPage, rolePage, sourcePage, taskPage] = await Promise.all([
-      api.agents(workspace.id), api.roles(), api.sources(workspace.id), api.tasks(workspace.id),
+    const [agentPage, rolePage, sourcePage, taskPage, triggerPage] = await Promise.all([
+      api.agents(workspace.id), api.roles(), api.sources(workspace.id), api.tasks(workspace.id), api.triggers(workspace.id),
     ]);
     setAgents(agentPage.data);
     setRoles(rolePage.data);
     setSources(sourcePage.data);
     setTasks(taskPage.data);
+    setTriggers(triggerPage.data);
     setSelected((current) => agentPage.data.some((agent) => agent.id === current) ? current : agentPage.data[0]?.id);
   };
   const polling = usePolling(load, 4000, [workspace.id, epoch]);
@@ -108,7 +124,7 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTal
   const surfaceAction = (action: A2uiAction) => {
     if (!agent) return;
     const context = action.context ?? {};
-    if (action.name === "talk") onTalkTo(agent.chat.handles[0] ?? agent.id);
+    if (action.name === "talk") onMessage(agent);
     else if (action.name === "customize") onCustomize(agent);
     else if (action.name === "reset") void resetSurface();
     else if (action.name === "openBot") {
@@ -121,11 +137,11 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTal
     <div className="content-page team-page">
       <div className="page-intro">
         <div>
-          <h2>Team</h2>
-          <p>People you work with. Open a profile to talk, see what they are doing, or change how they work.</p>
+          <h2>Bots</h2>
+          <p>Open a bot to talk, see what wakes it, or change how it works.</p>
         </div>
         <button type="button" className="btn btn-small" data-testid="add-teammate" onClick={() => setShowCreate((value) => !value)}>
-          {showCreate ? "Close" : "Add a teammate"}
+          {showCreate ? "Close" : "Add a bot"}
         </button>
       </div>
 
@@ -180,8 +196,9 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onTal
               roles={roles}
               sources={sources}
               tasks={tasks}
+              triggers={triggers}
               onChanged={onChanged}
-              onTalkTo={onTalkTo}
+              onMessage={onMessage}
               onCustomize={onCustomize}
               onSelect={setSelected}
             />
@@ -211,7 +228,7 @@ function RosterRow({ agent, role, child = false, selected, onClick }: {
   );
 }
 
-function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChanged, onTalkTo, onCustomize, onSelect }: {
+function Profile({ api, workspace, agent, agents, roles, sources, tasks, triggers, onChanged, onMessage, onCustomize, onSelect }: {
   api: ApiClient;
   workspace: Workspace;
   agent: Agent;
@@ -219,8 +236,9 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChang
   roles: Role[];
   sources: Source[];
   tasks: Task[];
+  triggers: TriggerWithNext[];
   onChanged: () => void;
-  onTalkTo: (handle: string) => void;
+  onMessage: (agent: Agent) => void;
   onCustomize: (agent: Agent) => void;
   onSelect: (id: string) => void;
 }) {
@@ -230,6 +248,9 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChang
   const recent = tasks.filter((task) => task.agent === agent.id && task.state !== "running" && task.state !== "queued").slice(-2).reverse();
   const role = agent.id === workspace.coordinator ? "Lead" : agent.parent ? "Report" : "Teammate";
   const enabled = agent.subscriptions.filter((subscription) => subscription.enabled);
+  type Schedule = Extract<Trigger, { kind: "schedule" }> & { nextFireAt?: string };
+  const schedules = triggers.filter((trigger): trigger is Schedule =>
+    trigger.enabled && trigger.kind === "schedule" && trigger.action.kind === "task" && trigger.action.agent === agent.id);
 
   return (
     <div className="profile" data-testid="agent-profile">
@@ -239,7 +260,7 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChang
           <h2>{agent.name}</h2>
           <p className="profile-status">{presenceLabel(agent.state)} · {role} · @{agent.chat.handles[0] ?? agent.id}</p>
           <div className="profile-actions">
-            <button type="button" className="btn btn-primary" onClick={() => onTalkTo(agent.chat.handles[0] ?? agent.id)}>Talk to {agent.name}</button>
+            <button type="button" className="btn btn-primary" onClick={() => onMessage(agent)}>Message {agent.name}</button>
             <button type="button" className="btn" onClick={() => onCustomize(agent)}>Customize profile</button>
           </div>
         </div>
@@ -304,19 +325,34 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChang
         </div>
       </details>
 
-      <details className="profile-section">
-        <summary>When {agent.name} wakes</summary>
-        {enabled.length === 0 ? <p className="profile-muted">Schedules and direct work only.</p> : (
+      <details className="profile-section" open data-testid="wakes">
+        <summary>Wakes on</summary>
+        {schedules.length === 0 && enabled.length === 0 ? <p className="profile-muted">Direct messages and assigned tasks only.</p> : (
           <div className="profile-subs">
+            {schedules.map((trigger) => (
+              <div className="profile-sub" key={trigger.id}>
+                <div className="profile-sub-head">
+                  <span className="pill">time</span>
+                  <span className="profile-muted">{trigger.nextFireAt ? `next ${formatTime(trigger.nextFireAt)}` : "not scheduled"}</span>
+                </div>
+                <code>{trigger.cron} · {trigger.tz}</code>
+                <span className="profile-muted">{trigger.action.kind === "task" ? trigger.action.goal : trigger.kind}</span>
+              </div>
+            ))}
             {enabled.map((subscription) => (
               <div className="profile-sub" key={subscription.id}>
-                <code>{subscription.when || "any event"}</code>
-                <span>{subscription.mode} · {subscription.handler === "orchestrator" ? "coordinator routes" : "handles it"}</span>
+                <div className="profile-sub-head">
+                  <span className="pill">{wakeChannel(subscription, sources)}</span>
+                  <span className="profile-muted">{subscription.mode === "start" ? "starts work" : subscription.mode === "queue" ? "queues work" : "observes"}</span>
+                  <span className="profile-muted">{subscription.handler === "orchestrator" ? "coordinator routes" : "handles it"}</span>
+                </div>
+                <code>{subscription.when || "every event"}</code>
                 {subscription.goal && <span className="profile-muted">{subscription.goal}</span>}
               </div>
             ))}
           </div>
         )}
+        <TimeWakeEditor api={api} workspace={workspace} agent={agent} roles={roles} onChanged={onChanged} />
       </details>
 
       <details className="profile-section" data-testid="advanced">
@@ -325,6 +361,61 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, onChang
       </details>
     </div>
   );
+}
+
+function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
+  api: ApiClient;
+  workspace: Workspace;
+  agent: Agent;
+  roles: Role[];
+  onChanged: () => void;
+}) {
+  const [cron, setCron] = useState("0 9 * * 1-5");
+  const [tz, setTz] = useState("UTC");
+  const [goal, setGoal] = useState("");
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!goal.trim() || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const role = (agent.roles[0] ?? "role_worker") as Role["id"];
+      await api.putTrigger(scheduleTrigger(workspace.id, agent.id, role, goal.trim(), cron.trim() || "0 9 * * 1-5", tz.trim() || "UTC"));
+      setGoal("");
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="time-wake" onSubmit={add} data-testid="time-wake">
+      <div className="field-label">Add a time wake</div>
+      <div className="sub-card-fields">
+        <div className="field"><label>Cron</label><input className="mono" value={cron} onChange={(event) => setCron(event.target.value)} /></div>
+        <div className="field"><label>Timezone</label><input value={tz} onChange={(event) => setTz(event.target.value)} /></div>
+        <div className="field"><label>Goal</label><input value={goal} placeholder="What should it do?" onChange={(event) => setGoal(event.target.value)} /></div>
+      </div>
+      <div className="form-row">
+        <button type="submit" className="btn btn-small" data-testid="time-wake-add" disabled={busy || !goal.trim()}>Add time wake</button>
+        {error && <span className="error-line">{error}</span>}
+      </div>
+    </form>
+  );
+}
+
+function wakeChannel(subscription: AgentSubscription, sources: Source[]): string {
+  if (subscription.source) {
+    const source = sources.find((entry) => entry.id === subscription.source);
+    return source ? source.kind.replace("-", " ") : "source";
+  }
+  const kind = subscription.kinds?.[0]?.split(".")[0];
+  return kind ?? "any event";
 }
 
 function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
@@ -473,6 +564,15 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
               <button type="button" className="btn btn-small btn-danger" onClick={() => removeSubscription(sub.id)}>Remove</button>
             </div>
             <div className="sub-card-fields">
+              <div className="field">
+                <label>Channel</label>
+                <select value={sub.kinds?.[0] ?? "any"} onChange={(event) => {
+                  const preset = WAKE_CHANNELS.find((channel) => channel.id === event.target.value) ?? WAKE_CHANNELS[0];
+                  updateSubscription(sub.id, { kinds: preset.id === "any" ? undefined : [preset.id], when: sub.when || preset.when });
+                }}>
+                  {WAKE_CHANNELS.map((channel) => <option key={channel.id} value={channel.id}>{channel.label}</option>)}
+                </select>
+              </div>
               <div className="field"><label>When (CEL over e)</label><input className="mono" value={sub.when} placeholder="e.kind == 'push'" onChange={(event) => updateSubscription(sub.id, { when: event.target.value })} /></div>
               <div className="field"><label>Mode</label><select value={sub.mode} onChange={(event) => updateSubscription(sub.id, { mode: event.target.value as AgentSubscription["mode"] })}><option value="start">start</option><option value="queue">queue</option><option value="observe">observe</option></select></div>
               <div className="field"><label>Handler</label><select value={sub.handler} onChange={(event) => updateSubscription(sub.id, { handler: event.target.value as AgentSubscription["handler"] })}><option value="self">self</option><option value="orchestrator">orchestrator</option></select></div>

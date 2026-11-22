@@ -2,7 +2,7 @@ import { loadConfig } from "./config.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { COORDINATOR_ID, Ledger, newId } from "./ledger.ts";
 import { makeProvider } from "./providers.ts";
-import { ChatService, IdempotencyMismatch } from "./chat-service.ts";
+import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
 import { Supervisor } from "./supervisor.ts";
 import { RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
@@ -11,8 +11,8 @@ import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, ApiError, Attention, ChatMessage, Envelope, ErrorCode, FeedItem, Health,
-  Input, Page, Role, Run, ServerEvent, Session, Source, Task, Trigger, Workspace, WorkspaceId,
+  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Envelope, ErrorCode, FeedItem, Health,
+  Input, Page, Role, Room, RoomId, Run, ServerEvent, Session, Source, Task, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -62,6 +62,7 @@ function publish(events: ServerEvent[]): void {
 // owner turn visible to SSE and AHP clients while the reply is still running.
 chatService.onEvents = () => flush();
 chatService.onFailed = (failure) => ahp.turnFailed(failure);
+chatService.onCancelled = (cancelled) => ahp.turnCancelled(cancelled);
 
 /** Push every durable event committed since the last flush to live SSE clients. */
 function flush(): void {
@@ -356,7 +357,7 @@ function startTask(task: Task, reason: Run["reason"]): void {
     .finally(flush);
 }
 
-async function chat(ws: WorkspaceId, req: Request): Promise<Response> {
+async function chat(ws: WorkspaceId, req: Request, roomId?: RoomId): Promise<Response> {
   if (!ledger.getWorkspace(ws)) return apiError("not_found", "Workspace not found", 404);
   const body = await readBody(req);
   if (!body) return apiError("bad_request", "Expected a JSON object", 400);
@@ -371,17 +372,25 @@ async function chat(ws: WorkspaceId, req: Request): Promise<Response> {
   }
   if (text.length > 65_536) return apiError("payload_too_large", "text exceeds 65536 bytes", 413);
 
+  const room = roomId ?? (typeof body.room === "string" ? body.room as RoomId : ledger.ensureLobby(ws).id);
+  const roomRow = ledger.getRoom(room);
+  if (!roomRow || roomRow.workspace !== ws) return apiError("not_found", "Room not found", 404);
+
   const via = body.via;
   const channel: ChatMessage["via"] = via === "api" || via === "slack-dm" ? via : "web";
+  const delivery: ChatCommand["delivery"] = body.delivery === "steer" || body.delivery === "interrupt" ? body.delivery : undefined;
 
   try {
-    const reply = await chatService.submit({ id, workspace: ws, text, via: channel });
+    const reply = await chatService.submit({ id, workspace: ws, room, text, via: channel, delivery });
     flush();
     return json(reply);
   } catch (error) {
     flush();
     if (error instanceof IdempotencyMismatch) {
       return apiError("idempotency_mismatch", "Same id used with a different text", 409);
+    }
+    if (error instanceof TurnCancelled) {
+      return apiError("conflict", "The turn was interrupted", 409);
     }
     return apiError("runner_unavailable", "The coordinator could not answer", 503, String(error).slice(0, 500));
   }
@@ -459,13 +468,107 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
+  // ───────── rooms and DMs ─────────
+
+  if (path === "/v1/rooms" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    return json({ data: ledger.rooms(ws ?? undefined) });
+  }
+  if (path === "/v1/rooms" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string") {
+      return apiError("bad_request", "workspace is required", 400);
+    }
+    try {
+      const room = ledger.createRoom({
+        workspace: body.workspace as WorkspaceId,
+        name: typeof body.name === "string" ? body.name : undefined,
+        kind: body.kind === "dm" ? "dm" : "room",
+        lead: typeof body.lead === "string" ? body.lead as Agent["id"] : undefined,
+        members: Array.isArray(body.members) ? body.members.filter((value): value is Agent["id"] => typeof value === "string") : [],
+      });
+      flush();
+      return json(room, 201);
+    } catch (error) {
+      return apiError("bad_request", String(error).slice(0, 300), 400);
+    }
+  }
+
+  const roomChatMatch = /^\/v1\/rooms\/([^/]+)\/chat$/.exec(path);
+  if (roomChatMatch) {
+    const roomId = decodeURIComponent(roomChatMatch[1]!) as RoomId;
+    const room = ledger.getRoom(roomId);
+    if (!room) return apiError("not_found", "Room not found", 404);
+    if (method === "GET") {
+      const after = Number(url.searchParams.get("after") ?? 0) || 0;
+      const tail = url.searchParams.get("tail") === "1";
+      const page: Page<ChatMessage> = tail
+        ? ledger.chatTail(room.workspace, limit(url), room.id)
+        : ledger.chat(room.workspace, after, limit(url), room.id);
+      return json(page);
+    }
+    if (method === "POST") return chat(room.workspace, req, room.id);
+  }
+
+  const roomInterruptMatch = /^\/v1\/rooms\/([^/]+)\/chat:interrupt$/.exec(path);
+  if (roomInterruptMatch && method === "POST") {
+    const room = ledger.getRoom(decodeURIComponent(roomInterruptMatch[1]!) as RoomId);
+    if (!room) return apiError("not_found", "Room not found", 404);
+    const body = await readBody(req);
+    const turnId = body && typeof body.turnId === "string" ? body.turnId : undefined;
+    const result = await chatService.interrupt({ workspace: room.workspace, room: room.id, turnId });
+    flush();
+    return json(result);
+  }
+
+  const roomMatch = /^\/v1\/rooms\/([^/:]+)$/.exec(path);
+  if (roomMatch) {
+    const roomId = decodeURIComponent(roomMatch[1]!) as RoomId;
+    if (method === "GET") {
+      const room = ledger.getRoom(roomId);
+      return room ? json(room) : apiError("not_found", "Room not found", 404);
+    }
+    if (method === "PATCH") {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      try {
+        const room = ledger.updateRoom(roomId, {
+          name: typeof body.name === "string" ? body.name : undefined,
+          lead: typeof body.lead === "string" ? body.lead as Agent["id"] : undefined,
+          members: Array.isArray(body.members) ? body.members.filter((value): value is Agent["id"] => typeof value === "string") : undefined,
+        });
+        if (!room) return apiError("not_found", "Room not found", 404);
+        flush();
+        return json(room);
+      } catch (error) {
+        return apiError("bad_request", String(error).slice(0, 300), 400);
+      }
+    }
+    if (method === "DELETE") {
+      const removed = ledger.deleteRoom(roomId);
+      flush();
+      return json({ removed });
+    }
+  }
+
+  const chatInterruptMatch = /^\/v1\/workspaces\/([^/]+)\/chat:interrupt$/.exec(path);
+  if (chatInterruptMatch && method === "POST") {
+    const ws = decodeURIComponent(chatInterruptMatch[1]!) as WorkspaceId;
+    const body = await readBody(req);
+    const turnId = body && typeof body.turnId === "string" ? body.turnId : undefined;
+    const result = await chatService.interrupt({ workspace: ws, room: ledger.ensureLobby(ws).id, turnId });
+    flush();
+    return json(result);
+  }
+
   const chatMatch = /^\/v1\/workspaces\/([^/]+)\/chat$/.exec(path);
   if (chatMatch) {
     const ws = decodeURIComponent(chatMatch[1]!) as WorkspaceId;
     if (method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0) || 0;
       const tail = url.searchParams.get("tail") === "1";
-      const page: Page<ChatMessage> = tail ? ledger.chatTail(ws, limit(url)) : ledger.chat(ws, after, limit(url));
+      const room = ledger.ensureLobby(ws).id;
+      const page: Page<ChatMessage> = tail ? ledger.chatTail(ws, limit(url), room) : ledger.chat(ws, after, limit(url), room);
       return json(page);
     }
     if (method === "POST") return chat(ws, req);
@@ -1128,6 +1231,35 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     });
     flush();
     return json(source, 201);
+  }
+
+  const sourceIngestMatch = /^\/v1\/sources\/([^/]+)\/ingest$/.exec(path);
+  if (sourceIngestMatch && method === "POST") {
+    const source = ledger.getSource(decodeURIComponent(sourceIngestMatch[1]!) as Source["id"]);
+    if (!source) return apiError("not_found", "Source not found", 404);
+    const body = await readBody(req);
+    if (!body || typeof body.text !== "string" || !body.text.trim()) {
+      return apiError("bad_request", "text must be a non-empty string", 400);
+    }
+    const envelope: Envelope = {
+      id: typeof body.id === "string" && body.id ? body.id : newId("evt"),
+      source: source.id as Source["id"],
+      kind: typeof body.kind === "string" ? body.kind : "message",
+      where: typeof body.where === "string" ? body.where : source.kind,
+      actor: {
+        id: typeof body.actor === "string" ? body.actor : "unknown",
+        isBot: body.isBot === true,
+        isSelf: false,
+      },
+      addressed: Array.isArray(body.addressed) ? body.addressed.filter((value): value is AgentId => typeof value === "string") : [],
+      text: body.text.trim(),
+      ts: typeof body.ts === "number" ? body.ts : Date.now(),
+      threads: Array.isArray(body.threads) ? body.threads.filter((value): value is Envelope["threads"][number] => typeof value === "string") : [],
+      url: typeof body.url === "string" ? body.url : undefined,
+    };
+    const disposition = await ambient.intake(envelope, source.workspace);
+    flush();
+    return json(disposition, 202);
   }
 
   return apiError("not_found", `No route for ${method} ${path}`, 404);

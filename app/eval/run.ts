@@ -92,6 +92,18 @@ async function createCoder(api: string, workspace: string): Promise<{ id: string
   });
 }
 
+/** Rooms are explicit: the bot must be added to the Lobby before it can be addressed. */
+async function addToLobby(api: string, workspace: string, agent: string): Promise<void> {
+  const rooms = await json<{ data: Array<{ id: string; name: string; members: string[] }> }>(`${api}/v1/rooms?workspace=${workspace}`);
+  const lobby = rooms.data.find((room) => room.name === "Lobby");
+  if (!lobby || lobby.members.includes(agent)) return;
+  await json(`${api}/v1/rooms/${lobby.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ members: [...lobby.members, agent] }),
+  });
+}
+
 interface RoomEvent {
   action: {
     type: string;
@@ -168,6 +180,7 @@ async function runRoomTurn(
 async function scenarioMention(api: string, model: string): Promise<ScenarioResult> {
   const workspace = await createWorkspace(api, `Eval mention ${model}`);
   const coder = await createCoder(api, workspace.id);
+  await addToLobby(api, workspace.id, coder.id);
   const room = await runRoomTurn(api, workspace.id, "@coder are you done? Reply in one short sentence.");
   const speakers = room.parts.map((event) => event.action.part?.id ?? "");
   const coderSpoke = speakers.some((id) => id.startsWith(`part_${coder.id}_`));
@@ -204,7 +217,8 @@ async function scenarioCoordinator(api: string, model: string): Promise<Scenario
 
 async function scenarioSpawn(api: string, model: string): Promise<ScenarioResult> {
   const workspace = await createWorkspace(api, `Eval spawn ${model}`);
-  await createCoder(api, workspace.id);
+  const coder = await createCoder(api, workspace.id);
+  await addToLobby(api, workspace.id, coder.id);
   const room = await runRoomTurn(
     api,
     workspace.id,
@@ -271,6 +285,7 @@ async function scenarioSubscription(api: string, model: string): Promise<Scenari
 async function scenarioConfigure(api: string, model: string): Promise<ScenarioResult> {
   const workspace = await createWorkspace(api, `Eval configure ${model}`);
   const coder = await createCoder(api, workspace.id);
+  await addToLobby(api, workspace.id, coder.id);
   const room = await runRoomTurn(
     api,
     workspace.id,
@@ -294,6 +309,7 @@ async function scenarioConfigure(api: string, model: string): Promise<ScenarioRe
 async function scenarioChild(api: string, model: string): Promise<ScenarioResult> {
   const workspace = await createWorkspace(api, `Eval child ${model}`);
   const coder = await createCoder(api, workspace.id);
+  await addToLobby(api, workspace.id, coder.id);
   const room = await runRoomTurn(
     api,
     workspace.id,

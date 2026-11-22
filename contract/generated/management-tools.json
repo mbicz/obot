@@ -9269,6 +9269,13 @@
               },
               "text": {
                 "type": "string"
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "steer",
+                  "interrupt"
+                ]
               }
             },
             "required": [
@@ -9346,6 +9353,414 @@
           },
           "WorkspaceId": {
             "$ref": "#/$defs/Id_ws"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_workspaces_by_ws_chat_interrupt",
+      "description": "POST /v1/workspaces/{ws}/chat:interrupt: Stop the live workspace room turn.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "ws": {
+                "$ref": "#/$defs/WorkspaceId"
+              }
+            },
+            "required": [
+              "ws"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_ws": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "WorkspaceId": {
+            "$ref": "#/$defs/Id_ws"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_rooms",
+      "description": "GET /v1/rooms: Rooms and DMs in a workspace.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "$ref": "#/$defs/WorkspaceId"
+              },
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            }
+          }
+        },
+        "required": [],
+        "$defs": {
+          "Id_ws": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "WorkspaceId": {
+            "$ref": "#/$defs/Id_ws"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_rooms",
+      "description": "POST /v1/rooms: Create an explicit room or DM. Membership is never implicit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "$ref": "#/$defs/WorkspaceId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "room",
+                  "dm"
+                ]
+              },
+              "lead": {
+                "$ref": "#/$defs/AgentId"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentId"
+                }
+              }
+            },
+            "required": [
+              "workspace"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_ws": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "WorkspaceId": {
+            "$ref": "#/$defs/Id_ws"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_rooms_by_id",
+      "description": "GET /v1/rooms/{id}: One room, including its explicit membership.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          }
+        }
+      }
+    },
+    {
+      "name": "patch_rooms_by_id",
+      "description": "PATCH /v1/rooms/{id}: Rename a room, change its lead or replace its membership.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "lead": {
+                "$ref": "#/$defs/AgentId"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AgentId"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "AgentId": {
+            "$ref": "#/$defs/Id_agt"
+          },
+          "Id_agt": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_rooms_by_id",
+      "description": "DELETE /v1/rooms/{id}: Delete a room; its messages stay in the ledger.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_rooms_by_id_chat",
+      "description": "GET /v1/rooms/{id}/chat: Room conversation history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "query": {
+            "type": "object",
+            "properties": {
+              "after": {
+                "$ref": "#/$defs/Seq"
+              },
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            }
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          },
+          "Seq": {
+            "type": "number",
+            "description": "Monotonic ledger position within a workspace; doubles as the SSE event id."
+          }
+        }
+      }
+    },
+    {
+      "name": "post_rooms_by_id_chat",
+      "description": "POST /v1/rooms/{id}/chat: Send a message into one room.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/InputId"
+              },
+              "text": {
+                "type": "string"
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "steer",
+                  "interrupt"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "text"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_in": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "InputId": {
+            "$ref": "#/$defs/Id_in"
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_rooms_by_id_chat_interrupt",
+      "description": "POST /v1/rooms/{id}/chat:interrupt: Stop the live turn in one room.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
           }
         }
       }

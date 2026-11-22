@@ -15,7 +15,7 @@ import {
 } from "@microsoft/agent-host-protocol";
 import { AhpClient } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
-import type { AgentId, WorkspaceId } from "../../../contract/index.ts";
+import type { AgentId, RoomId, WorkspaceId } from "../../../contract/index.ts";
 import { randomId } from "./ids.ts";
 
 export type AhpStatus = "idle" | "connecting" | "connected" | "closed" | "error";
@@ -45,7 +45,7 @@ export class AhpConnection {
   readonly #handlers: AhpHandlers;
   readonly #rootUri = ROOT;
   readonly #sessionUri: string;
-  readonly #chatUri: string;
+  #chatUri: string;
   #client?: AhpClient;
   #closed = false;
   #lastSeq = 0;
@@ -94,6 +94,29 @@ export class AhpConnection {
     await client?.shutdown().catch(() => {});
   }
 
+  /** Switch the subscribed chat channel to one room without reconnecting. */
+  setRoom(roomId: RoomId): void {
+    const uri = roomId.startsWith("room_lobby_")
+      ? `ahp-chat:/${this.#workspace}`
+      : `ahp-chat:/${this.#workspace}/${roomId}`;
+    if (uri === this.#chatUri) return;
+    const previous = this.#chatUri;
+    this.#chatUri = uri;
+    this.#chat = undefined;
+    this.#handlers.onChat(undefined);
+    const client = this.#client;
+    if (!client) return;
+    void client.unsubscribe(previous).catch(() => {});
+    void client.subscribe(uri).then(({ result, subscription }) => {
+      if (this.#closed || this.#chatUri !== uri) return;
+      if (result.snapshot) {
+        this.#chat = result.snapshot.state as ChatState;
+        this.#handlers.onChat(this.#chat);
+      }
+      this.#consume(subscription);
+    }).catch(() => {});
+  }
+
   async refreshChat(): Promise<void> {
     const client = this.#client;
     if (!client || this.#refreshInFlight) return;
@@ -111,13 +134,25 @@ export class AhpConnection {
   }
 
   /** Submit only the owner turn. All response lifecycle actions come from the host. */
-  startTurn(turnId: string, text: string): void {
+  startTurn(turnId: string, text: string, meta?: { steered?: boolean }): void {
     if (!this.#client) throw new Error("AHP session is not connected");
     const action: ChatAction = {
       type: ActionType.ChatTurnStarted,
       turnId,
       startedAt: new Date().toISOString(),
       message: { text, origin: { kind: MessageKind.User } },
+      ...(meta ? { _meta: meta } : {}),
+    };
+    this.#client.dispatch(this.#chatUri, action as unknown as StateAction);
+  }
+
+  /** Ask the host to abort the live turn. The host confirms with chat/turnCancelled. */
+  cancelTurn(turnId: string): void {
+    if (!this.#client) throw new Error("AHP session is not connected");
+    const action: ChatAction = {
+      type: ActionType.ChatTurnCancelled,
+      turnId,
+      duration: 0,
     };
     this.#client.dispatch(this.#chatUri, action as unknown as StateAction);
   }
@@ -228,7 +263,7 @@ export class AhpConnection {
     if (envelope.channel === this.#sessionUri) {
       this.#session = reduceSession(this.#session, action);
       this.#handlers.onSession(this.#session);
-      if (action.type === ActionType.SessionChatUpdated) {
+      if (action.type === ActionType.SessionChatUpdated && action.chat === this.#chatUri) {
         if (this.#chatRefreshTimer) clearTimeout(this.#chatRefreshTimer);
         this.#chatRefreshTimer = setTimeout(() => {
           this.#chatRefreshTimer = undefined;

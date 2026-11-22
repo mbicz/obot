@@ -10,6 +10,8 @@ import type {
   Input,
   Page,
   Role,
+  Room,
+  RoomId,
   Run,
   Session,
   Source,
@@ -70,6 +72,7 @@ export interface CreateTaskBody {
   priority?: Task["priority"];
   visibility?: Task["visibility"];
   input?: string;
+  env?: Record<string, string>;
 }
 
 export interface AnswerBody {
@@ -329,13 +332,50 @@ export class ApiClient {
     return this.get<Page<ChatMessage>>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat?tail=1&limit=100`);
   }
 
+  rooms(workspace: WorkspaceId): Promise<Page<Room>> {
+    return this.get<Page<Room>>(`/v1/rooms?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  room(id: RoomId): Promise<Room> {
+    return this.get<Room>(`/v1/rooms/${encodeURIComponent(id)}`);
+  }
+
+  createRoom(body: { workspace: WorkspaceId; name?: string; kind?: Room["kind"]; lead?: Agent["id"]; members?: Agent["id"][] }): Promise<Room> {
+    return this.post<Room>("/v1/rooms", body);
+  }
+
+  updateRoom(id: RoomId, body: { name?: string; lead?: Agent["id"]; members?: Agent["id"][] }): Promise<Room> {
+    return this.patch<Room>(`/v1/rooms/${encodeURIComponent(id)}`, body);
+  }
+
+  deleteRoom(id: RoomId): Promise<{ removed: boolean }> {
+    return this.delete<{ removed: boolean }>(`/v1/rooms/${encodeURIComponent(id)}`);
+  }
+
+  roomChat(room: RoomId): Promise<Page<ChatMessage>> {
+    return this.get<Page<ChatMessage>>(`/v1/rooms/${encodeURIComponent(room)}/chat?tail=1&limit=100`);
+  }
+
+  sendRoomChat(room: RoomId, id: string, text: string, via: "web" | "api" = "web", delivery?: "steer" | "interrupt"): Promise<ChatMessage> {
+    return this.post<ChatMessage>(`/v1/rooms/${encodeURIComponent(room)}/chat`, { id, text, via, delivery });
+  }
+
+  interruptRoomChat(room: RoomId, turnId?: string): Promise<{ status: "idle" | "stopped"; turnId?: string }> {
+    return this.post<{ status: "idle" | "stopped"; turnId?: string }>(`/v1/rooms/${encodeURIComponent(room)}/chat:interrupt`, { turnId });
+  }
+
   /**
    * Management-API chat send. This is the fallback when AHP is unavailable or a
    * dispatch is not acknowledged; the server runs the same ChatService round, so
    * an AHP turn id and an HTTP input id can share one durable command.
    */
-  sendChat(workspace: WorkspaceId, id: string, text: string, via: "web" | "api" = "web"): Promise<ChatMessage> {
-    return this.post<ChatMessage>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat`, { id, text, via });
+  sendChat(workspace: WorkspaceId, id: string, text: string, via: "web" | "api" = "web", delivery?: "steer" | "interrupt"): Promise<ChatMessage> {
+    return this.post<ChatMessage>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat`, { id, text, via, delivery });
+  }
+
+  /** Stop the live room turn over the Management API (the LAN-safe path). */
+  interruptChat(workspace: WorkspaceId, turnId?: string): Promise<{ status: "idle" | "stopped"; turnId?: string }> {
+    return this.post<{ status: "idle" | "stopped"; turnId?: string }>(`/v1/workspaces/${encodeURIComponent(workspace)}/chat:interrupt`, { turnId });
   }
 }
 

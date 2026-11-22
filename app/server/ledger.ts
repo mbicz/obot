@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
   Card, ChatMessage, CompletionContract, Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId,
-  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Run, RunId, Seq, ServerEvent, Session, SessionRef,
+  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Room, RoomId, Run, RunId, Seq, ServerEvent, Session, SessionRef,
   SkillId, SubscriptionId, Task, TaskId, TaskState, Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
@@ -79,6 +79,7 @@ function normalizeChat(name: string, chat: Partial<AgentChatConfig> | undefined)
 export interface AppendRow {
   id: string;
   workspace: WorkspaceId;
+  room?: RoomId;
   kind: "chat.owner" | "chat.agent";
   actor: "owner" | AgentId;
   text: string;
@@ -91,15 +92,27 @@ export interface CommandRow {
   workspace: WorkspaceId;
   kind: string;
   requestHash: string;
-  state: "claimed" | "completed" | "failed";
+  state: "claimed" | "completed" | "failed" | "cancelled";
   resultId?: string;
   resultJson?: string;
+}
+
+interface RoomRow {
+  id: string;
+  workspace: string;
+  name: string;
+  kind: string;
+  lead: string;
+  members: string;
+  created_at: string;
+  updated_at: string;
 }
 
 interface EntryRow {
   seq: number;
   id: string;
   workspace: string;
+  room: string | null;
   kind: string;
   actor: string;
   text: string;
@@ -350,6 +363,20 @@ export class Ledger {
         at,
         at,
       );
+      // Every workspace starts with one explicit Lobby room. Only the coordinator
+      // is a member; other bots are added deliberately.
+      this.db.query(
+        "INSERT INTO rooms (id,workspace,name,kind,lead,members,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      ).run(
+        `room_lobby_${suffix}`,
+        id,
+        "Lobby",
+        "room",
+        coordinator,
+        JSON.stringify([coordinator]),
+        at,
+        at,
+      );
     })();
     return this.getWorkspace(id)!;
   }
@@ -570,6 +597,101 @@ export class Ledger {
   childrenOf(agentId: AgentId): Agent[] {
     const rows = this.db.query("SELECT id FROM agents WHERE parent = ? ORDER BY created_at").all(agentId) as Array<{ id: string }>;
     return rows.map((row) => this.getAgent(row.id as AgentId)!).filter(Boolean);
+  }
+
+  // ───────── rooms & DMs ─────────
+
+  rooms(workspace?: WorkspaceId): Room[] {
+    const rows = workspace
+      ? this.db.query("SELECT * FROM rooms WHERE workspace = ? ORDER BY created_at").all(workspace) as RoomRow[]
+      : this.db.query("SELECT * FROM rooms ORDER BY created_at").all() as RoomRow[];
+    return rows.map((row) => this.toRoom(row));
+  }
+
+  getRoom(id: RoomId): Room | undefined {
+    const row = this.db.query("SELECT * FROM rooms WHERE id = ?").get(id) as RoomRow | null;
+    return row ? this.toRoom(row) : undefined;
+  }
+
+  /** The deterministic Lobby room for a workspace. Created lazily for old databases. */
+  ensureLobby(workspace: WorkspaceId): Room {
+    const id = `room_lobby_${workspace.slice(3)}` as RoomId;
+    const existing = this.getRoom(id);
+    if (existing) return existing;
+    const ws = this.getWorkspace(workspace);
+    if (!ws) throw new Error(`unknown workspace ${workspace}`);
+    return this.createRoom({ workspace, name: "Lobby", kind: "room", lead: ws.coordinator, members: [ws.coordinator] });
+  }
+
+  createRoom(input: {
+    workspace: WorkspaceId;
+    name?: string;
+    kind?: Room["kind"];
+    lead?: AgentId;
+    members?: AgentId[];
+  }): Room {
+    const workspace = this.getWorkspace(input.workspace);
+    if (!workspace) throw new Error("unknown workspace");
+    const kind = input.kind ?? "room";
+    const members = this.#roomMembers(input.workspace, input.members ?? []);
+    if (kind === "dm" && members.length !== 1) throw new Error("invalid_room: a DM has exactly one agent");
+    if (members.length === 0) throw new Error("invalid_room: a room needs at least one agent");
+    const lead = input.lead && members.includes(input.lead)
+      ? input.lead
+      : members.includes(workspace.coordinator)
+        ? workspace.coordinator
+        : members[0]!;
+    const name = input.name?.trim() || (kind === "dm"
+      ? this.getAgent(members[0]!)?.name ?? "Direct message"
+      : `Room ${this.rooms(input.workspace).length + 1}`);
+    const id = newId("room") as RoomId;
+    const at = now();
+    this.db.query(
+      "INSERT INTO rooms (id,workspace,name,kind,lead,members,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(id, input.workspace, name, kind, lead, JSON.stringify(members), at, at);
+    return this.getRoom(id)!;
+  }
+
+  updateRoom(id: RoomId, patch: { name?: string; lead?: AgentId; members?: AgentId[] }): Room | undefined {
+    const current = this.getRoom(id);
+    if (!current) return undefined;
+    const members = patch.members ? this.#roomMembers(current.workspace, patch.members) : current.members;
+    if (current.kind === "dm" && members.length !== 1) throw new Error("invalid_room: a DM has exactly one agent");
+    if (members.length === 0) throw new Error("invalid_room: a room needs at least one agent");
+    const lead = patch.lead && members.includes(patch.lead) ? patch.lead : members.includes(current.lead) ? current.lead : members[0]!;
+    const at = now();
+    this.db.query("UPDATE rooms SET name=?, lead=?, members=?, updated_at=? WHERE id=?").run(
+      patch.name?.trim() || current.name, lead, JSON.stringify(members), at, id,
+    );
+    return this.getRoom(id);
+  }
+
+  deleteRoom(id: RoomId): boolean {
+    if (id.startsWith("room_lobby_")) return false;
+    const result = this.db.query("DELETE FROM rooms WHERE id = ?").run(id);
+    return result.changes > 0;
+  }
+
+  #roomMembers(workspace: WorkspaceId, members: AgentId[]): AgentId[] {
+    const found = new Map<AgentId, true>();
+    for (const id of members) {
+      const agent = this.getAgent(id);
+      if (agent && agent.workspace === workspace) found.set(agent.id, true);
+    }
+    return [...found.keys()];
+  }
+
+  private toRoom(row: RoomRow): Room {
+    return {
+      id: row.id as RoomId,
+      workspace: row.workspace as WorkspaceId,
+      name: row.name,
+      kind: row.kind as Room["kind"],
+      lead: row.lead as AgentId,
+      members: parse<AgentId[]>(row.members, []),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   }
 
   /** The pinned profile surface, if the user generated one after deployment. */
@@ -845,7 +967,7 @@ export class Ledger {
     return { data: rows.map((r) => this.toTask(r)) };
   }
 
-  updateTask(id: TaskId, patch: Partial<Pick<Task, "goal" | "priority" | "agent" | "role" | "contracts" | "visibility" | "state" | "followed" | "checkpoint" | "tainted">>): Task | undefined {
+  updateTask(id: TaskId, patch: Partial<Pick<Task, "goal" | "priority" | "agent" | "role" | "contracts" | "visibility" | "state" | "followed" | "checkpoint" | "tainted" | "env">>): Task | undefined {
     const current = this.getTask(id);
     if (!current) return undefined;
     const next: Task = { ...current, updatedAt: now() };
@@ -853,10 +975,11 @@ export class Ledger {
       if (value !== undefined) (next as unknown as Record<string, unknown>)[key] = value;
     }
     this.db.query(
-      `UPDATE tasks SET goal=?,priority=?,agent=?,role=?,contracts=?,visibility=?,state=?,followed=?,checkpoint=?,tainted=?,updated_at=? WHERE id=?`,
+      `UPDATE tasks SET goal=?,priority=?,agent=?,role=?,contracts=?,visibility=?,state=?,followed=?,checkpoint=?,tainted=?,env=?,updated_at=? WHERE id=?`,
     ).run(
       next.goal, next.priority, next.agent, next.role, JSON.stringify(next.contracts), next.visibility,
-      next.state, next.followed ? 1 : 0, next.checkpoint ?? null, next.tainted ? 1 : 0, next.updatedAt, id,
+      next.state, next.followed ? 1 : 0, next.checkpoint ?? null, next.tainted ? 1 : 0,
+      JSON.stringify(next.env ?? {}), next.updatedAt, id,
     );
     this.appendEvent("task.updated", next.workspace, { task: next });
     return next;
@@ -1488,11 +1611,11 @@ export class Ledger {
 
   private appendRow(row: AppendRow, at: Instant): { seq: Seq; at: Instant; event: ServerEvent } {
     const result = this.db.query(
-      "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?)",
-    ).run(row.id, row.workspace, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, at);
+      "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(row.id, row.workspace, row.room ?? null, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, at);
     const entrySeq = Number(result.lastInsertRowid);
     if (row.kind === "chat.owner") {
-      const entry = this.toEntry({ seq: entrySeq, ...row, cards: JSON.stringify(row.cards), at });
+      const entry = this.toEntry({ seq: entrySeq, ...row, room: row.room ?? null, cards: JSON.stringify(row.cards), at });
       const event: ServerEvent = { type: "entry.appended", seq: 0, entry };
       const eventSeq = this.insertEvent("entry.appended", row.workspace, event as unknown as Record<string, unknown>, at);
       const stamped: ServerEvent = { type: "entry.appended", seq: eventSeq, entry };
@@ -1540,7 +1663,7 @@ export class Ledger {
       ).run(`ent_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`, input.workspace, input.kind, input.actor, input.text, JSON.stringify(input.cards ?? []), input.via ?? "api", at);
       const seq = Number(result.lastInsertRowid);
       const entry = this.toEntry({
-        seq, id: "", workspace: input.workspace, kind: input.kind, actor: input.actor,
+        seq, id: "", workspace: input.workspace, room: null, kind: input.kind, actor: input.actor,
         text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api", at,
       });
       this.insertEvent("entry.appended", input.workspace, { entry } as unknown as Record<string, unknown>, at);
@@ -1559,20 +1682,30 @@ export class Ledger {
     }
   }
 
-  chat(ws: WorkspaceId, after: Seq = 0, limit = 50): Page<ChatMessage> {
-    const rows = this.db.query(
-      `SELECT * FROM entries WHERE workspace = ? AND kind IN ('chat.owner','chat.agent') AND seq > ?
-       ORDER BY seq ASC LIMIT ?`,
-    ).all(ws, after, limit) as EntryRow[];
+  chat(ws: WorkspaceId, after: Seq = 0, limit = 50, room?: RoomId): Page<ChatMessage> {
+    const rows = (room
+      ? this.db.query(
+        `SELECT * FROM entries WHERE workspace = ? AND room = ? AND kind IN ('chat.owner','chat.agent') AND seq > ?
+         ORDER BY seq ASC LIMIT ?`,
+      ).all(ws, room, after, limit)
+      : this.db.query(
+        `SELECT * FROM entries WHERE workspace = ? AND kind IN ('chat.owner','chat.agent') AND seq > ?
+         ORDER BY seq ASC LIMIT ?`,
+      ).all(ws, after, limit)) as EntryRow[];
     return { data: rows.map((r) => this.toChat(r)) };
   }
 
   /** The newest `limit` room messages, oldest first. Use this for a model's recent history. */
-  chatTail(ws: WorkspaceId, limit = 24): Page<ChatMessage> {
-    const rows = this.db.query(
-      `SELECT * FROM entries WHERE workspace = ? AND kind IN ('chat.owner','chat.agent')
-       ORDER BY seq DESC LIMIT ?`,
-    ).all(ws, limit) as EntryRow[];
+  chatTail(ws: WorkspaceId, limit = 24, room?: RoomId): Page<ChatMessage> {
+    const rows = (room
+      ? this.db.query(
+        `SELECT * FROM entries WHERE workspace = ? AND room = ? AND kind IN ('chat.owner','chat.agent')
+         ORDER BY seq DESC LIMIT ?`,
+      ).all(ws, room, limit)
+      : this.db.query(
+        `SELECT * FROM entries WHERE workspace = ? AND kind IN ('chat.owner','chat.agent')
+         ORDER BY seq DESC LIMIT ?`,
+      ).all(ws, limit)) as EntryRow[];
     return { data: rows.reverse().map((r) => this.toChat(r)) };
   }
 
@@ -1583,10 +1716,14 @@ export class Ledger {
   }
 
   /** The owner chat entry immediately before an agent reply, used to close an AHP turn. */
-  ownerBefore(ws: WorkspaceId, seq: number): ChatMessage | undefined {
-    const row = this.db.query(
-      "SELECT * FROM entries WHERE workspace = ? AND kind = 'chat.owner' AND seq < ? ORDER BY seq DESC LIMIT 1",
-    ).get(ws, seq) as EntryRow | null;
+  ownerBefore(ws: WorkspaceId, seq: number, room?: RoomId): ChatMessage | undefined {
+    const row = (room
+      ? this.db.query(
+        "SELECT * FROM entries WHERE workspace = ? AND room = ? AND kind = 'chat.owner' AND seq < ? ORDER BY seq DESC LIMIT 1",
+      ).get(ws, room, seq)
+      : this.db.query(
+        "SELECT * FROM entries WHERE workspace = ? AND kind = 'chat.owner' AND seq < ? ORDER BY seq DESC LIMIT 1",
+      ).get(ws, seq)) as EntryRow | null;
     return row ? this.toChat(row) : undefined;
   }
 
@@ -1670,6 +1807,7 @@ export class Ledger {
     return {
       id: r.id as InputId | EntryId,
       workspace: r.workspace as WorkspaceId,
+      room: (r.room ?? `room_lobby_${r.workspace.slice(3)}`) as RoomId,
       from: r.kind === "chat.owner" ? "owner" : (r.actor as AgentId),
       text: r.text,
       cards: parse<Card[]>(r.cards, []),
@@ -1708,6 +1846,7 @@ export class Ledger {
       id: `ent_${r.seq}` as EntryId,
       seq: r.seq,
       workspace: r.workspace as WorkspaceId,
+      room: (r.room ?? undefined) as RoomId | undefined,
       kind: isOwner ? "input" : isAgent ? "output" : "event",
       trust: isOwner ? "owner" : isAgent ? "agent" : "observed",
       scope: { kind: "workspace" },
@@ -1758,6 +1897,13 @@ export class Ledger {
       throw new CommandConflict("Same key used with a different workspace, kind or request");
     }
     return row;
+  }
+
+  /** Mark a live chat command cancelled. A re-dispatch of the same turn id must not restart it. */
+  cancelCommand(key: string, requestHash: string): void {
+    this.db.query(
+      "UPDATE commands SET state='cancelled', updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
+    ).run(now(), key, requestHash);
   }
 
   /**

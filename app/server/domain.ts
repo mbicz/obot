@@ -18,6 +18,8 @@ export interface AgentDisposition {
   retryable?: boolean;
   question?: string;
   options?: string[];
+  /** For `done`: whether the task's loop condition is met. */
+  satisfied?: boolean;
 }
 
 export interface ParsedDisposition {
@@ -94,6 +96,7 @@ export function parseDisposition(text: string): ParsedDisposition | undefined {
   if (typeof d.retryable === "boolean") out.retryable = d.retryable;
   if (typeof d.question === "string") out.question = d.question;
   if (Array.isArray(d.options)) out.options = d.options.filter((x): x is string => typeof x === "string");
+  if (typeof d.satisfied === "boolean") out.satisfied = d.satisfied;
   const visible = `${text.slice(0, found.start)}${text.slice(found.end)}`.trim();
   return { disposition: out, text: visible };
 }

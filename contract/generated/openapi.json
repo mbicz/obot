@@ -125,6 +125,10 @@
       "description": "Roles (how)"
     },
     {
+      "name": "rooms",
+      "description": "Explicit rooms and DMs, membership and room chat"
+    },
+    {
       "name": "runners",
       "description": "Machines hosting ACP agents"
     },
@@ -170,7 +174,7 @@
     },
     {
       "name": "workspaces",
-      "description": "Workspaces, views, coordinator chat"
+      "description": "Workspaces and views"
     }
   ],
   "paths": {
@@ -4514,7 +4518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-11100-11176-api.ts-11094-11177-api.ts-11089-11177-api.ts-11045-11179-api.ts-10905-11180-api.ts-1149-29865-api.ts-0-29912"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-11114-11190-api.ts-11108-11191-api.ts-11103-11191-api.ts-11059-11193-api.ts-10919-11194-api.ts-1163-31777-api.ts-0-31824"
                 }
               }
             }
@@ -8944,7 +8948,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-20365-20408-api.ts-20359-20409-api.ts-20354-20409-api.ts-20292-20411-api.ts-20144-20412-api.ts-1149-29865-api.ts-0-29912"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-20379-20422-api.ts-20373-20423-api.ts-20368-20423-api.ts-20306-20425-api.ts-20158-20426-api.ts-1163-31777-api.ts-0-31824"
                 }
               }
             }
@@ -11888,6 +11892,13 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "delivery": {
+                    "type": "string",
+                    "enum": [
+                      "steer",
+                      "interrupt"
+                    ]
                   }
                 },
                 "required": [
@@ -12026,6 +12037,807 @@
         ],
         "x-obot-scope": "read",
         "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/workspaces/{ws}/chat:interrupt": {
+      "post": {
+        "operationId": "post_workspaces_by_ws_chat_interrupt",
+        "summary": "Stop the live workspace room turn",
+        "description": "Stop the live workspace room turn.",
+        "tags": [
+          "workspaces"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspaceId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "turnId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "stopped"
+                      ]
+                    },
+                    "turnId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/rooms": {
+      "get": {
+        "operationId": "get_rooms",
+        "summary": "Rooms and DMs in a workspace",
+        "description": "Rooms and DMs in a workspace.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspaceId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Room"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3",
+          "IDN-1"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      },
+      "post": {
+        "operationId": "post_rooms",
+        "summary": "Create an explicit room or DM",
+        "description": "Create an explicit room or DM. Membership is never implicit.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "$ref": "#/components/schemas/WorkspaceId"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "room",
+                      "dm"
+                    ]
+                  },
+                  "lead": {
+                    "$ref": "#/components/schemas/AgentId"
+                  },
+                  "members": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentId"
+                    }
+                  }
+                },
+                "required": [
+                  "workspace"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3",
+          "IDN-1"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/rooms/{id}": {
+      "get": {
+        "operationId": "get_rooms_by_id",
+        "summary": "One room, including its explicit membership",
+        "description": "One room, including its explicit membership.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3",
+          "IDN-1"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      },
+      "patch": {
+        "operationId": "patch_rooms_by_id",
+        "summary": "Rename a room, change its lead or replace its membership",
+        "description": "Rename a room, change its lead or replace its membership.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "lead": {
+                    "$ref": "#/components/schemas/AgentId"
+                  },
+                  "members": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AgentId"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3",
+          "IDN-1"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      },
+      "delete": {
+        "operationId": "delete_rooms_by_id",
+        "summary": "Delete a room; its messages stay in the ledger",
+        "description": "Delete a room; its messages stay in the ledger.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/rooms/{id}/chat": {
+      "get": {
+        "operationId": "get_rooms_by_id_chat",
+        "summary": "Room conversation history",
+        "description": "Room conversation history.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Seq"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChatMessage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      },
+      "post": {
+        "operationId": "post_rooms_by_id_chat",
+        "summary": "Send a message into one room",
+        "description": "Send a message into one room.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/InputId"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "delivery": {
+                    "type": "string",
+                    "enum": [
+                      "steer",
+                      "interrupt"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3",
+          "IDN-1"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/rooms/{id}/chat:interrupt": {
+      "post": {
+        "operationId": "post_rooms_by_id_chat_interrupt",
+        "summary": "Stop the live turn in one room",
+        "description": "Stop the live turn in one room.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "turnId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "stopped"
+                      ]
+                    },
+                    "turnId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
       }
     },
     "/v1/outbox": {
@@ -15906,7 +16718,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-11100-11176-api.ts-11094-11177-api.ts-11089-11177-api.ts-11045-11179-api.ts-10905-11180-api.ts-1149-29865-api.ts-0-29912": {
+      "Page_structure-api.ts-11114-11190-api.ts-11108-11191-api.ts-11103-11191-api.ts-11059-11193-api.ts-10919-11194-api.ts-1163-31777-api.ts-0-31824": {
         "type": "object",
         "properties": {
           "data": {
@@ -17622,6 +18434,10 @@
           "workspace": {
             "$ref": "#/components/schemas/WorkspaceId"
           },
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Chat room this entry belongs to, when it is a room message."
+          },
           "kind": {
             "$ref": "#/components/schemas/EntryKind"
           },
@@ -17708,6 +18524,13 @@
           "sha256"
         ],
         "description": "Append-only ledger record. Never edited; redaction replaces `body` and `digest` with a tombstone and keeps `sha256`."
+      },
+      "RoomId": {
+        "$ref": "#/components/schemas/Id_room"
+      },
+      "Id_room": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
       "Trust": {
         "type": "string",
@@ -17854,7 +18677,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-20365-20408-api.ts-20359-20409-api.ts-20354-20409-api.ts-20292-20411-api.ts-20144-20412-api.ts-1149-29865-api.ts-0-29912": {
+      "Page_structure-api.ts-20379-20422-api.ts-20373-20423-api.ts-20368-20423-api.ts-20306-20425-api.ts-20158-20426-api.ts-1163-31777-api.ts-0-31824": {
         "type": "object",
         "properties": {
           "data": {
@@ -18704,6 +19527,9 @@
           "workspace": {
             "$ref": "#/components/schemas/WorkspaceId"
           },
+          "room": {
+            "$ref": "#/components/schemas/RoomId"
+          },
           "from": {
             "anyOf": [
               {
@@ -18739,13 +19565,14 @@
         "required": [
           "id",
           "workspace",
+          "room",
           "from",
           "text",
           "cards",
           "via",
           "at"
         ],
-        "description": "A message in the owner ↔ coordinator conversation."
+        "description": "A message in one room. Every message belongs to exactly one room."
       },
       "Page_ChatMessage": {
         "type": "object",
@@ -18765,6 +19592,74 @@
           "data"
         ],
         "description": "Cursor page."
+      },
+      "Page_Room": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Room"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque; pass as `cursor` to get the next page. Absent on the last page."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Cursor page."
+      },
+      "Room": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoomId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "room",
+              "dm"
+            ]
+          },
+          "lead": {
+            "$ref": "#/components/schemas/AgentId",
+            "description": "The bot that answers without a mention; for a DM this is the one member."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Explicit membership. The owner is implicit and never stored here."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "name",
+          "kind",
+          "lead",
+          "members",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "An explicit conversation container. A bot is a member only when added; there is no implicit membership. A DM is a room with one agent."
       },
       "Page_Delivery": {
         "type": "object",
@@ -19321,6 +20216,9 @@
               "workspace": {
                 "$ref": "#/components/schemas/WorkspaceId"
               },
+              "room": {
+                "$ref": "#/components/schemas/RoomId"
+              },
               "turnId": {
                 "type": "string"
               },
@@ -19332,6 +20230,7 @@
               "type",
               "seq",
               "workspace",
+              "room",
               "turnId",
               "duration"
             ]

@@ -152,6 +152,7 @@ export function dispositionInstructions(role: Role): string {
     "End every run with exactly one JSON object:",
     '{"disposition":{"kind":"done","summary":"...","result":"..."}}',
     'For blocked include {"question":"...","options":["..."]}. For failed include {"error":"...","retryable":true|false}.',
+    'If the task runs a loop until satisfied, add "satisfied": true|false to the done disposition.',
     "Never claim a tool ran when it did not.",
   ].join("\n");
 }

@@ -4,9 +4,10 @@ The first complete vertical of the ambient agent framework. The primary surface 
 an ambient workspace: agents wake from explicit event subscriptions and schedules,
 durable tasks run as leased runs in replaceable sessions, results and questions
 reach a typed feed, and only what needs the owner reaches **Needs you**. A shared
-room lets the owner talk to one agent or all of them with `@handle` routing. The
-backend is a separate process; the web client, CLI and any HTTP/SSE client attach
-to the management API `/v1`, and AHP clients attach to the session API `/ahp`.
+room lets the owner talk to one agent or all of them with `@handle` routing. Rooms
+and DMs are explicit: a bot joins a room only when added. The backend is a
+separate process; the web client, CLI and any HTTP/SSE client attach to the
+management API `/v1`, and AHP clients attach to the session API `/ahp`.
 
 See [`../docs/AMBIENT-CORE.md`](../docs/AMBIENT-CORE.md) for architecture, configuration,
 CLI presets, verification evidence and remaining gaps.

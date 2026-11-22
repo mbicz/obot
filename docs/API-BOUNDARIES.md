@@ -83,10 +83,35 @@ Session boundary:
   surface. The default profile is rendered by the Studio, so deleting the row
   restores it.
 
+**Rooms and DMs** are explicit containers. `GET/POST /v1/rooms`,
+`GET/PATCH/DELETE /v1/rooms/{id}`, `GET/POST /v1/rooms/{id}/chat` and
+`POST /v1/rooms/{id}/chat:interrupt` are the protocol. A bot is a member only
+when added; a DM is a room with one bot. Every workspace starts with a Lobby
+whose only member is the coordinator. The legacy
+`/v1/workspaces/{ws}/chat` maps to the Lobby. AHP exposes each room as a chat
+resource: the Lobby keeps `ahp-chat:/<workspace>` for compatibility, other rooms
+use `ahp-chat:/<workspace>/<room>`.
+
 A room round is bounded. Every reply is a durable `chat.agent` entry; a turn may
 collect several markdown parts, each identified by its speaker. `chat.round`
 closes the turn after all replies commit, so a later speaker is never dropped by
 `lastSeenServerSeq` replay.
+
+A live turn can be interrupted. AHP accepts `chat/turnCancelled` (client
+dispatchable) and the host confirms it after aborting the provider request. The
+Management API has room-scoped `POST /v1/rooms/{id}/chat:interrupt` (and the
+legacy workspace route) for the LAN-safe path, and the normal chat POST accepts
+`delivery: "steer" | "interrupt"`. A steer is an abort followed by a corrected
+turn that continues from the persisted partial; the owner entry is durable, the
+command is marked `cancelled`, and a cancelled turn keeps its partial but no
+fabricated completion. An unlabelled mid-turn message is classified
+deterministically (stop / steer / queue).
+
+An autonomy loop is task configuration, not a hidden runtime: `task.env` carries
+`obot.loop.until`, `obot.loop.max` and `obot.loop.round`. The agent ends a round
+with `done` plus `satisfied`; the supervisor re-queues the same task with a
+follow-up input until satisfied or the round budget ends, then creates one owner
+Attention. The loop survives restarts because the task is the durable unit.
 
 A subscription's `handler` decides who acts on a match: `self` runs the subscribed
 agent, `orchestrator` creates a coordinator task that names the subscribed agent.
@@ -109,6 +134,12 @@ subscriptions are the only policy:
   data, or the source row, in that order.
 - **Plain envelope** at `POST /v1/events` (`id`, `source`, `workspace`, `kind`,
   `where`, `text`, `actor`, `addressed`, `threads`) remains the low-level form.
+- **Source ingest** at `POST /v1/sources/{id}/ingest` normalizes a transport-
+  neutral body (`id`, `kind`, `where`, `text`, `actor`, `isBot`, `addressed`,
+  `threads`, `url`) into the same `Envelope`. This is the bridge for Kafka, MCP
+  streams or any other producer that cannot speak CloudEvents: the source
+  allowlist and subscriptions still decide, and the source's workspace is the
+  target.
 
 A source that sets `config.requireSignature`, or any request carrying
 `webhook-signature`, is verified with Standard Webhooks: HMAC-SHA256 over

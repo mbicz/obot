@@ -3,6 +3,7 @@
 /** Prefixed opaque id, e.g. `task_01J…`. */
 export type Id<K extends string> = `${K}_${string}`;
 export type WorkspaceId = Id<"ws">;
+export type RoomId = Id<"room">;
 export type ViewId = Id<"view">;
 export type AgentId = Id<"agt">;
 export type RoleId = Id<"role">;

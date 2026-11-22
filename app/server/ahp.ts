@@ -28,8 +28,8 @@ import {
   type Turn,
   type URI,
 } from "@microsoft/agent-host-protocol";
-import type { ServerEvent, Workspace, WorkspaceId } from "../../contract/index.ts";
-import { IdempotencyMismatch, replyIdFor, type ChatService } from "./chat-service.ts";
+import type { Room, RoomId, ServerEvent, Workspace, WorkspaceId } from "../../contract/index.ts";
+import { IdempotencyMismatch, replyIdFor, type ChatCancelled, type ChatService } from "./chat-service.ts";
 import { hash, type Ledger } from "./ledger.ts";
 
 /**
@@ -67,7 +67,10 @@ const CHAT_PREFIX = "ahp-chat:/";
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const EPOCH = new Date(0).toISOString();
 
-type Channel = { kind: "root" } | { kind: "session" | "chat"; workspace: WorkspaceId };
+type Channel =
+  | { kind: "root" }
+  | { kind: "session"; workspace: WorkspaceId }
+  | { kind: "chat"; workspace: WorkspaceId; room?: RoomId };
 
 function channelOf(uri: string): Channel | undefined {
   if (uri === ROOT_CHANNEL) return { kind: "root" };
@@ -75,13 +78,20 @@ function channelOf(uri: string): Channel | undefined {
     return { kind: "session", workspace: uri.slice(SESSION_PREFIX.length) as WorkspaceId };
   }
   if (uri.startsWith(CHAT_PREFIX) && uri.length > CHAT_PREFIX.length) {
-    return { kind: "chat", workspace: uri.slice(CHAT_PREFIX.length) as WorkspaceId };
+    const rest = uri.slice(CHAT_PREFIX.length);
+    const slash = rest.indexOf("/");
+    if (slash < 0) return { kind: "chat", workspace: rest as WorkspaceId };
+    const workspace = rest.slice(0, slash) as WorkspaceId;
+    const room = rest.slice(slash + 1);
+    return { kind: "chat", workspace, room: room ? room as RoomId : undefined };
   }
   return undefined;
 }
 
 const sessionUri = (workspace: WorkspaceId): URI => `${SESSION_PREFIX}${workspace}`;
-const chatUri = (workspace: WorkspaceId): URI => `${CHAT_PREFIX}${workspace}`;
+/** The Lobby keeps the legacy workspace chat URI; every other room is explicit. */
+const chatUri = (workspace: WorkspaceId, room: RoomId): URI =>
+  room.startsWith("room_lobby_") ? `${CHAT_PREFIX}${workspace}` : `${CHAT_PREFIX}${workspace}/${room}`;
 
 interface View {
   status: SessionStatus;
@@ -105,8 +115,8 @@ interface ActiveTurn {
 
 export class Ahp {
   readonly #sockets = new Set<ServerWebSocket<AhpSocketData>>();
-  /** In-flight turn per workspace (one coordinator chat per workspace). */
-  readonly #active = new Map<WorkspaceId, ActiveTurn>();
+  /** In-flight turn per room. Rooms are independent conversations. */
+  readonly #active = new Map<RoomId, ActiveTurn>();
   /** AHP-dispatched input id -> origin, consumed by the owner entry projection. */
   readonly #pending = new Map<string, ActionOrigin>();
 
@@ -160,16 +170,16 @@ export class Ahp {
   }
 
   /** Project an inference or commit failure as `chat/error` for the active turn. */
-  turnFailed(failure: { inputId: string; workspace: WorkspaceId; message: string }): void {
-    const active = this.#active.get(failure.workspace);
+  turnFailed(failure: { inputId: string; workspace: WorkspaceId; room: RoomId; message: string }): void {
+    const active = this.#active.get(failure.room);
     if (!active || active.inputId !== failure.inputId) return;
-    this.#active.delete(failure.workspace);
+    this.#active.delete(failure.room);
     const duration = Math.max(0, Date.now() - Date.parse(active.startedAt));
     const frame = JSON.stringify({
       jsonrpc: "2.0",
       method: "action",
       params: {
-        channel: chatUri(failure.workspace),
+        channel: chatUri(failure.workspace, failure.room),
         action: {
           type: ActionType.ChatError,
           turnId: active.turnId,
@@ -181,7 +191,31 @@ export class Ahp {
       } satisfies ActionEnvelope,
     });
     for (const ws of this.#sockets) {
-      if (ws.data.subscriptions.has(chatUri(failure.workspace))) ws.send(frame);
+      if (ws.data.subscriptions.has(chatUri(failure.workspace, failure.room))) ws.send(frame);
+    }
+  }
+
+  /** Project an owner or steer cancellation as `chat/turnCancelled`. */
+  turnCancelled(cancelled: ChatCancelled): void {
+    const active = this.#active.get(cancelled.room);
+    if (active && active.turnId !== cancelled.turnId) return;
+    this.#active.delete(cancelled.room);
+    const frame = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "action",
+      params: {
+        channel: chatUri(cancelled.workspace, cancelled.room),
+        action: {
+          type: ActionType.ChatTurnCancelled,
+          turnId: cancelled.turnId,
+          duration: cancelled.duration,
+        },
+        serverSeq: this.ledger.latestAhpSeq(),
+        origin: undefined,
+      } satisfies ActionEnvelope,
+    });
+    for (const ws of this.#sockets) {
+      if (ws.data.subscriptions.has(chatUri(cancelled.workspace, cancelled.room))) ws.send(frame);
     }
   }
 
@@ -377,6 +411,11 @@ export class Ahp {
       this.#reject(ws, channel, clientSeq, action, "Unknown workspace");
       return;
     }
+    const room = this.#roomFor(chat.workspace, chat.room);
+    if (!room) {
+      this.#reject(ws, channel, clientSeq, action, "Unknown room");
+      return;
+    }
     if (typeof clientSeq !== "number" || !Number.isFinite(clientSeq)) {
       this.#reject(ws, channel, clientSeq, action, "clientSeq must be a number");
       return;
@@ -386,8 +425,23 @@ export class Ahp {
       return;
     }
     const candidate = action as Record<string, unknown>;
+    if (candidate.type === ActionType.ChatTurnCancelled) {
+      const turnId = candidate.turnId;
+      if (typeof turnId !== "string" || !turnId.trim() || turnId.length > 200) {
+        this.#reject(ws, channel, clientSeq, action, "turnId must be a non-empty string of at most 200 chars");
+        return;
+      }
+      void this.options.chat.interrupt({ workspace: workspace.id, room: room.id, turnId })
+        .then((result) => {
+          if (result.status === "idle") {
+            this.#reject(ws, channel, clientSeq, action, "No live turn with that id");
+          }
+        })
+        .catch((error) => this.#reject(ws, channel, clientSeq, action, String(error).slice(0, 300)));
+      return;
+    }
     if (candidate.type !== ActionType.ChatTurnStarted) {
-      this.#reject(ws, channel, clientSeq, action, "Only chat/turnStarted is supported");
+      this.#reject(ws, channel, clientSeq, action, "Only chat/turnStarted and chat/turnCancelled are supported");
       return;
     }
     const turnId = candidate.turnId;
@@ -409,11 +463,15 @@ export class Ahp {
     }
 
     const inputId = `in_ahp_${hash(turnId).slice(0, 20)}`;
+    const meta = candidate._meta && typeof candidate._meta === "object" && !Array.isArray(candidate._meta)
+      ? candidate._meta as Record<string, unknown>
+      : undefined;
+    const steered = meta?.steered === true;
     this.ledger.putAhpTurn(inputId, workspace.id, turnId);
     if (!this.#pending.has(inputId)) {
       this.#pending.set(inputId, { clientId: ws.data.clientId ?? "anonymous", clientSeq });
     }
-    void this.options.chat.submit({ id: inputId, workspace: workspace.id, text: text.trim(), via: "api" })
+    void this.options.chat.submit({ id: inputId, workspace: workspace.id, room: room.id, text: text.trim(), via: "api", steered })
       .catch((error) => {
         // A failure after the owner entry is already projected as chat/error.
         if (this.ledger.messageById(inputId)) return;
@@ -425,6 +483,15 @@ export class Ahp {
       .finally(() => {
         this.#pending.delete(inputId);
       });
+  }
+
+  /** Resolve a chat URI's room, defaulting to the workspace Lobby. */
+  #roomFor(workspace: WorkspaceId, room?: RoomId): Room | undefined {
+    if (room) {
+      const found = this.ledger.getRoom(room);
+      return found && found.workspace === workspace ? found : undefined;
+    }
+    return this.ledger.ensureLobby(workspace);
   }
 
   #reject(
@@ -455,8 +522,10 @@ export class Ahp {
     }
     const workspace = this.ledger.getWorkspace(channel.workspace);
     if (!workspace) return undefined;
-    const state = channel.kind === "session" ? this.#sessionState(workspace) : this.#chatState(workspace);
-    return { resource: uri, state, fromSeq };
+    if (channel.kind === "session") return { resource: uri, state: this.#sessionState(workspace), fromSeq };
+    const room = this.#roomFor(channel.workspace, channel.room);
+    if (!room) return undefined;
+    return { resource: uri, state: this.#chatState(room), fromSeq };
   }
 
   #rootState(): RootState {
@@ -481,7 +550,8 @@ export class Ahp {
 
   #sessionState(workspace: Workspace): SessionState {
     const view = this.#view(workspace.id);
-    const chat = this.#chatSummary(workspace, view);
+    const chats = this.#chatSummaries(workspace, view);
+    const lobby = chats.find((chat) => chat.resource.includes("room_lobby_")) ?? chats[0];
     return {
       provider: workspace.coordinator,
       title: workspace.name,
@@ -489,18 +559,18 @@ export class Ahp {
       activity: view.activity,
       lifecycle: SessionLifecycle.Ready,
       activeClients: [],
-      chats: [chat],
-      defaultChat: chat.resource,
+      chats,
+      defaultChat: lobby?.resource ?? chatUri(workspace.id, this.ledger.ensureLobby(workspace.id).id),
       _meta: { workspace: workspace.id, kind: workspace.kind },
     };
   }
 
-  #chatState(workspace: Workspace): ChatState {
-    const summary = this.#chatSummary(workspace, this.#view(workspace.id));
-    const active = this.#active.get(workspace.id);
+  #chatState(room: Room): ChatState {
+    const summary = this.#chatSummary(room, this.#view(room.workspace));
+    const active = this.#active.get(room.id);
     return {
       ...summary,
-      turns: this.#turns(workspace.id),
+      turns: this.#turns(room.id),
       ...(active
         ? {
             activeTurn: {
@@ -515,30 +585,37 @@ export class Ahp {
     };
   }
 
-  #chatSummary(workspace: Workspace, view: View): ChatSummary {
+  #chatSummaries(workspace: Workspace, view: View): ChatSummary[] {
+    const rooms = this.ledger.rooms(workspace.id);
+    const all = rooms.length ? rooms : [this.ledger.ensureLobby(workspace.id)];
+    return all.map((room) => this.#chatSummary(room, view));
+  }
+
+  #chatSummary(room: Room, view: View): ChatSummary {
     return {
-      resource: chatUri(workspace.id),
-      title: "Coordinator",
+      resource: chatUri(room.workspace, room.id),
+      title: room.name,
       status: view.status,
       activity: view.activity,
-      modifiedAt: this.#modifiedAt(workspace.id),
-      provider: workspace.coordinator,
+      modifiedAt: this.#modifiedAt(room.workspace, room.id),
+      provider: room.lead,
     };
   }
 
   #sessionSummary(workspace: Workspace): SessionSummary {
     const view = this.#view(workspace.id);
-    const chat = this.#chatSummary(workspace, view);
+    const chats = this.#chatSummaries(workspace, view);
+    const lobby = chats.find((chat) => chat.resource.includes("room_lobby_")) ?? chats[0];
     return {
       resource: sessionUri(workspace.id),
       provider: workspace.coordinator,
       title: workspace.name,
       status: view.status,
       activity: view.activity,
-      createdAt: this.ledger.workspaceCreatedAt(workspace.id) ?? chat.modifiedAt,
-      modifiedAt: chat.modifiedAt,
-      chats: [chat],
-      defaultChat: chat.resource,
+      createdAt: this.ledger.workspaceCreatedAt(workspace.id) ?? lobby?.modifiedAt ?? EPOCH,
+      modifiedAt: lobby?.modifiedAt ?? EPOCH,
+      chats,
+      defaultChat: lobby?.resource ?? chatUri(workspace.id, this.ledger.ensureLobby(workspace.id).id),
       _meta: { workspace: workspace.id, kind: workspace.kind },
     };
   }
@@ -555,8 +632,8 @@ export class Ahp {
     return { status: SessionStatus.Idle, activity: undefined };
   }
 
-  #modifiedAt(workspace: WorkspaceId): string {
-    const last = this.ledger.chatTail(workspace, 1).data.at(-1);
+  #modifiedAt(workspace: WorkspaceId, room?: RoomId): string {
+    const last = this.ledger.chatTail(workspace, 1, room).data.at(-1);
     return last?.at ?? this.ledger.workspaceCreatedAt(workspace) ?? EPOCH;
   }
 
@@ -564,8 +641,11 @@ export class Ahp {
    * Completed owner turns, oldest first. One owner message may collect several agent
    * replies in the room; each becomes a markdown part whose id names its speaker.
    */
-  #turns(workspace: WorkspaceId): Turn[] {
-    const messages = this.ledger.chatTail(workspace, 200).data;
+  #turns(room: RoomId): Turn[] {
+    const row = this.ledger.getRoom(room);
+    if (!row) return [];
+    const workspace = row.workspace;
+    const messages = this.ledger.chatTail(workspace, 200, room).data;
     const turns: Turn[] = [];
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
@@ -581,14 +661,15 @@ export class Ahp {
         });
         cursor++;
       }
-      if (parts.length === 0) continue;
+      const cancelled = this.ledger.commandGet(`${workspace}/${room}/${message.id}`)?.state === "cancelled";
+      if (parts.length === 0 && !cancelled) continue;
       turns.push({
         id: this.ledger.ahpTurnId(String(message.id)) ?? `turn_${message.id}`,
         startedAt: message.at,
         message: { text: message.text, origin: { kind: MessageKind.User } },
         responseParts: parts,
         usage: undefined,
-        state: TurnState.Complete,
+        state: cancelled ? TurnState.Cancelled : TurnState.Complete,
       });
       index = cursor - 1;
     }
@@ -627,11 +708,12 @@ export class Ahp {
         const inputId = this.ledger.entryIdAt(event.entry.seq);
         if (!inputId) return [];
         const message = this.ledger.messageById(inputId);
+        const room = event.entry.room ?? this.ledger.ensureLobby(event.entry.workspace).id;
         const turnId = this.ledger.ahpTurnId(inputId) ?? `turn_${inputId}`;
         const origin = track ? this.#pending.get(inputId) : undefined;
         if (track) {
           if (origin) this.#pending.delete(inputId);
-          this.#active.set(event.entry.workspace, {
+          this.#active.set(room, {
             turnId,
             partId: `part_${replyIdFor(inputId)}`,
             startedAt: message?.at ?? event.entry.at,
@@ -642,7 +724,7 @@ export class Ahp {
         }
         return [
           {
-            channel: chatUri(event.entry.workspace),
+            channel: chatUri(event.entry.workspace, room),
             action: {
               type: ActionType.ChatTurnStarted,
               turnId,
@@ -651,25 +733,27 @@ export class Ahp {
             },
             origin,
           },
-          this.#chatUpdated(event.entry.workspace),
+          this.#chatUpdated(event.entry.workspace, room),
         ];
       }
       case "feed.item": {
         const workspace = event.item.workspace;
         if (event.item.kind !== "said") return [];
-        const chatUpdated = this.#chatUpdated(workspace);
+        const replyEntry = this.ledger.entryById(event.item.entry);
+        const room = replyEntry?.room ?? this.ledger.ensureLobby(workspace).id;
+        const chatUpdated = this.#chatUpdated(workspace, room);
         // Task dispositions can also be `said`; only room replies have no task.
         if (event.item.task) return [chatUpdated];
         const replySeq = Number(String(event.item.entry).replace(/^ent_/, ""));
         const replyId = Number.isFinite(replySeq) ? this.ledger.entryIdAt(replySeq) : undefined;
-        const owner = Number.isFinite(replySeq) ? this.ledger.ownerBefore(workspace, replySeq) : undefined;
+        const owner = Number.isFinite(replySeq) ? this.ledger.ownerBefore(workspace, replySeq, room) : undefined;
         if (!replyId || !owner) return [chatUpdated];
         const turnId = this.ledger.ahpTurnId(String(owner.id)) ?? `turn_${owner.id}`;
         // One owner turn may have several speakers. Each reply is a part; the turn
         // stays active until `chat.round`, so a later speaker is never lost.
         return [
           {
-            channel: chatUri(workspace),
+            channel: chatUri(workspace, room),
             action: {
               type: ActionType.ChatResponsePart,
               turnId,
@@ -684,17 +768,17 @@ export class Ahp {
         ];
       }
       case "chat.round": {
-        if (track) this.#active.delete(event.workspace);
+        if (track) this.#active.delete(event.room);
         return [
           {
-            channel: chatUri(event.workspace),
+            channel: chatUri(event.workspace, event.room),
             action: {
               type: ActionType.ChatTurnComplete,
               turnId: event.turnId,
               duration: Math.max(0, event.duration),
             },
           },
-          this.#chatUpdated(event.workspace),
+          this.#chatUpdated(event.workspace, event.room),
         ];
       }
       case "run.updated": {
@@ -710,14 +794,14 @@ export class Ahp {
     }
   }
 
-  #chatUpdated(workspace: WorkspaceId): MappedAction {
+  #chatUpdated(workspace: WorkspaceId, room: RoomId): MappedAction {
     const view = this.#view(workspace);
     return {
       channel: sessionUri(workspace),
       action: {
         type: ActionType.SessionChatUpdated,
-        chat: chatUri(workspace),
-        changes: { status: view.status, activity: view.activity, modifiedAt: this.#modifiedAt(workspace) },
+        chat: chatUri(workspace, room),
+        changes: { status: view.status, activity: view.activity, modifiedAt: this.#modifiedAt(workspace, room) },
       },
     };
   }

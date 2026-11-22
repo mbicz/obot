@@ -68,10 +68,13 @@ try {
   inference = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       if (new URL(req.url).pathname !== "/v1/chat/completions") {
         return new Response("not found", { status: 404 });
       }
+      const body = await req.text();
+      // A slow turn gives the cancellation path a real in-flight window.
+      if (body.includes("SLOW-STUDIO")) await Bun.sleep(4000);
       const surface = JSON.stringify([{
         version: "1.0",
         createSurface: {
@@ -200,6 +203,13 @@ try {
     body: JSON.stringify({ workspace: workspace.id, name: "Coder", soul: "Write code.", chat: { handles: ["coder"] } }),
   });
   check("management API creates a room bot", Boolean(coder.id), coder.id);
+  const rooms = await json<{ data: Array<{ id: string; name: string; members: string[] }> }>(`${api}/v1/rooms?workspace=${workspace.id}`);
+  const lobby = rooms.data.find((room) => room.name === "Lobby");
+  await json(`${api}/v1/rooms/${lobby?.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ members: [...(lobby?.members ?? []), coder.id] }),
+  });
   const roomTurnId = `turn_room_${crypto.randomUUID().replace(/-/g, "")}`;
   ahp.dispatch(chatUri, {
     type: "chat/turnStarted",
@@ -218,6 +228,42 @@ try {
   const turns = (result.snapshot?.state as { turns?: Array<{ id: string }> } | undefined)?.turns ?? [];
   check("AHP snapshot contains the durable turn", turns.some((turn) => turn.id === turnId), `${turns.length} turns`);
 
+  // A live turn can be cancelled mid-generation.
+  const slowId = `turn_slow_${crypto.randomUUID().replace(/-/g, "")}`;
+  ahp.dispatch(chatUri, {
+    type: "chat/turnStarted",
+    turnId: slowId,
+    startedAt: new Date().toISOString(),
+    message: { text: "SLOW-STUDIO", origin: { kind: "user" } },
+  } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnStarted" && event.action.turnId === slowId), 10_000, "slow turn started");
+  ahp.dispatch(chatUri, { type: "chat/turnCancelled", turnId: slowId, duration: 0 } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnCancelled" && event.action.turnId === slowId), 10_000, "turn cancelled");
+  check("AHP cancels a live turn", true);
+  check("cancelled turn emits no completion", !events.some((event) => event.action.type === "chat/turnComplete" && event.action.turnId === slowId));
+
+  // Steering is a cancel followed by a corrected turn; the host keeps the same room.
+  const steerSource = `turn_steer_${crypto.randomUUID().replace(/-/g, "")}`;
+  ahp.dispatch(chatUri, {
+    type: "chat/turnStarted",
+    turnId: steerSource,
+    startedAt: new Date().toISOString(),
+    message: { text: "SLOW-STUDIO", origin: { kind: "user" } },
+  } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnStarted" && event.action.turnId === steerSource), 10_000, "steer source started");
+  ahp.dispatch(chatUri, { type: "chat/turnCancelled", turnId: steerSource, duration: 0 } as never);
+  const correctedId = `turn_corrected_${crypto.randomUUID().replace(/-/g, "")}`;
+  ahp.dispatch(chatUri, {
+    type: "chat/turnStarted",
+    turnId: correctedId,
+    startedAt: new Date().toISOString(),
+    message: { text: "STEER-STUDIO", origin: { kind: "user" } },
+    _meta: { steered: true },
+  } as never);
+  await waitFor(() => events.some((event) => event.action.type === "chat/turnComplete" && event.action.turnId === correctedId), 20_000, "steered turn complete");
+  const correctedParts = events.filter((event) => event.action.type === "chat/responsePart" && event.action.turnId === correctedId);
+  check("AHP steers by cancelling and starting a corrected turn", correctedParts.some((event) => event.action.part?.content?.includes("PONG-STUDIO")), `${correctedParts.length} parts`);
+
   await ahp.shutdown();
 
   // Real DOM harness: render the shipped React app, not a copy.
@@ -234,14 +280,20 @@ try {
   root = createRoot(document.getElementById("root")!);
   root.render(React.createElement(App, { initialWorkspaceId: workspace.id }));
 
+  const nativeSet = (element: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
+    if (!element) return;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
   await waitFor(() => document.querySelector('[data-testid="workspace-select"]'), 15_000, "workspace select");
   await waitFor(() => document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live"), 15_000, "AHP connected");
-  check("studio lands on the ambient home", Boolean(document.querySelector('[data-testid="page-home"]')));
+  check("studio lands in the room", Boolean(document.querySelector('[data-testid="page-room"]')));
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live") ?? false);
-  await waitFor(() => document.querySelector('[data-testid="people-roster"]'), 10_000, "people roster");
-  check("home shows the bot roster",
-    document.querySelector('[data-testid="people-roster"]')?.textContent?.includes("Coder") ?? false,
-    document.querySelector('[data-testid="people-roster"]')?.textContent?.slice(0, 120));
+  await waitFor(() => document.querySelector('[data-testid="room-roster"]'), 10_000, "room roster");
+  check("room rail shows the bots and what wakes them",
+    document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false,
+    document.querySelector('[data-testid="room-roster"]')?.textContent?.slice(0, 160));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
@@ -267,6 +319,39 @@ try {
     await waitFor(() => document.body.textContent?.includes("Pinned to that profile."), 10_000, "surface pinned");
     const pinned = await json<{ agent: string; messages: unknown[] }>(`${api}/v1/agents/${workspace.coordinator}/surface`);
     check("studio pins a generated surface to the bot", pinned.messages.length > 0, `${pinned.messages.length} messages`);
+
+    // Stop a live turn over the Management API (the LAN-safe path).
+    nativeSet(input, "SLOW-STUDIO");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "stop button");
+    check("studio shows Stop while a turn is live", Boolean(document.querySelector('[data-testid="chat-stop"]')));
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-stop"]')?.click();
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 12_000, "turn cleared");
+    check("studio stops the live turn", true);
+
+    // Steer: the next send cancels the live turn and starts a corrected one.
+    nativeSet(input, "SLOW-STUDIO");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "second stop button");
+    nativeSet(input, "STEER-STUDIO");
+    await waitFor(() => document.querySelector('[data-testid="chat-send"]')?.textContent?.trim() === "Steer", 5_000, "steer button");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => /Steer(ing|ed)/.test(document.body.textContent ?? ""), 20_000, "steer note");
+    check("studio steers the live turn", true);
+
+    // A project room is explicit: create it, then add a bot.
+    document.querySelector<HTMLButtonElement>('[data-testid="room-create-open"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="room-create"]'), 5_000, "room create form");
+    nativeSet(document.querySelector<HTMLInputElement>('[data-testid="room-name"]'), "Project Atlas");
+    const coderCheck = Array.from(document.querySelectorAll<HTMLLabelElement>(".room-create .member-check"))
+      .find((label) => label.textContent?.trim() === "Coder")?.querySelector("input");
+    coderCheck?.click();
+    await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="room-create-submit"]')?.disabled, 5_000, "room create enabled");
+    document.querySelector<HTMLButtonElement>('[data-testid="room-create-submit"]')?.click();
+    await waitFor(() => Array.from(document.querySelectorAll('[data-testid="room-chip"]')).some((chip) => chip.textContent?.includes("Project Atlas")), 10_000, "project room chip");
+    check("studio creates an explicit project room", true);
+    check("the project room shows only its added bot",
+      document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false);
   }
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
@@ -285,11 +370,6 @@ try {
   await waitFor(() => document.querySelector('[data-testid="agent-form"]'), 5_000, "agent form");
   const agentName = document.querySelector<HTMLInputElement>('[data-testid="agent-name"]');
   const agentSoul = document.querySelector<HTMLTextAreaElement>('[data-testid="agent-soul"]');
-  const nativeSet = (element: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
-    if (!element) return;
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-  };
   nativeSet(agentName, "Studio Worker");
   nativeSet(agentSoul, "Own the work. Report one disposition.");
   await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="agent-create"]')?.disabled, 5_000, "agent create enabled");
@@ -300,8 +380,8 @@ try {
   // Event subscriptions are bot configuration, edited in the advanced profile section.
   await waitFor(() => document.querySelector('[data-testid="subscriptions"]'), 5_000, "subscription editor");
   document.querySelector<HTMLButtonElement>('[data-testid="add-wake"]')?.click();
-  await waitFor(() => document.querySelector(".sub-card-fields input.mono"), 3_000, "subscription fields");
-  nativeSet(document.querySelector<HTMLInputElement>(".sub-card-fields input.mono"), "e.kind == 'push'");
+  await waitFor(() => document.querySelector('[data-testid="subscriptions"] .sub-card-fields input.mono'), 3_000, "subscription fields");
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="subscriptions"] .sub-card-fields input.mono'), "e.kind == 'push'");
   document.querySelector<HTMLButtonElement>('[data-testid="save-bot"]')?.click();
   await waitFor(() => document.body.textContent?.includes("Saved."), 10_000, "bot save");
   const agentPage = await json<{ data: Array<{ id: string; name: string; parent?: string; skills: string[]; subscriptions: Array<{ when: string }> }> }>(
@@ -309,6 +389,16 @@ try {
   );
   const worker = agentPage.data.find((agent) => agent.name === "Studio Worker");
   check("studio saves an explicit event subscription", worker?.subscriptions[0]?.when === "e.kind == 'push'", worker?.subscriptions[0]?.when ?? "missing");
+
+  // Time is the first-class wake channel: add one from the profile.
+  const timeInputs = document.querySelectorAll<HTMLInputElement>('[data-testid="time-wake"] input');
+  nativeSet(timeInputs[2] ?? null, "Check the build");
+  document.querySelector<HTMLButtonElement>('[data-testid="time-wake-add"]')?.click();
+  await waitFor(async () => {
+    const page = await json<{ data: Array<{ kind: string; action: { kind: string; agent?: string } }> }>(`${api}/v1/triggers?workspace=${workspace.id}`);
+    return page.data.some((trigger) => trigger.kind === "schedule" && trigger.action.kind === "task" && trigger.action.agent === worker?.id);
+  }, 10_000, "time wake");
+  check("studio adds a time wake from the profile", true);
 
   await waitFor(() => document.querySelector("#bot-skills"), 5_000, "manifest editor");
   nativeSet(document.querySelector<HTMLInputElement>("#bot-skills"), "skill_review");
@@ -331,6 +421,15 @@ try {
   const child = withChild.data.find((agent) => agent.name === "Studio Reviewer");
   check("studio creates a child under its parent", Boolean(child?.parent) && child?.parent === worker?.id, child?.parent ?? "missing");
 
+  // A DM is a room with exactly one bot; it is created from the bot's profile.
+  const messageButton = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find((button) => button.textContent?.trim() === "Message Studio Worker");
+  messageButton?.click();
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="room-chip"]')).some((chip) => chip.textContent?.includes("DM · Studio Worker")), 10_000, "dm room chip");
+  check("studio opens a DM with a bot", true);
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="agent-profile"]'), 5_000, "profile after dm");
+
   document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="schedule-form"]'), 5_000, "schedules page");
   nativeSet(document.querySelector('[data-testid="schedule-goal"]'), "Studio schedule");
@@ -346,6 +445,26 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="task-row"]'), 10_000, "task row");
   check("studio creates a durable task", Boolean(document.querySelector('[data-testid="task-row"]')));
+
+  // A loop task keeps running until satisfied, then asks the owner when its budget ends.
+  const loopTask = await json<{ id: string }>(`${api}/v1/tasks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      workspace: workspace.id,
+      goal: "Loop until green",
+      input: "start",
+      env: { "obot.loop.until": "the checks are green", "obot.loop.max": "2", "obot.loop.round": "0" },
+    }),
+  });
+  const loopState = await waitFor(async () => {
+    const task = await json<{ state: string }>(`${api}/v1/tasks/${loopTask.id}`);
+    return task.state === "in_review" ? task : undefined;
+  }, 25_000, "loop budget");
+  check("autonomous loop runs until the round budget and asks the owner", loopState?.state === "in_review", loopState?.state);
+  const loopAttention = await json<{ data: Array<{ question: string; task: string }> }>(`${api}/v1/attention?workspace=${workspace.id}`);
+  check("loop exhaustion creates one owner question",
+    loopAttention.data.some((item) => item.task === loopTask.id && item.question.includes("Loop budget exhausted")));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");

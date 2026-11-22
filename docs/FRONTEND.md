@@ -17,23 +17,40 @@ client. The backend stays the two-API surface described in
 
 ## Pages
 
-The console is **bots-first**: it lands on **Home**, which reads as a small team
-of people, not a workspace dashboard. Each bot has an avatar, a presence dot, a
-handle, a role and a direct Talk action. The room is still there, but it is one
-shared place you enter from a person or from the nav; it is not the default
-surface.
+The console is **room-first**: it lands in the shared room, not on a dashboard.
+The room is the product; the bot roster is its index.
 
-The hierarchy is deliberate:
-
-1. **Home** — the lead bot and the team roster, what needs you, what just
-   happened.
-2. **Profile** — one bot's page: About, what they are working on, their team,
-   Talk, and Customize.
-3. **Advanced** — collapsed by default: skills, tools, wake rules, hierarchy,
-   IDs and lifecycle actions.
+1. **Room** — explicit rooms and DMs, a room switcher, the live roster rail
+   (presence, handle, what wakes each bot), and a composer with **Send**,
+   **Steer** and **Stop**.
+2. **Bots** — one roster and one profile: About, Working on, Wakes on (including
+   time), Message, Customize. Skills, tools, hierarchy, IDs and lifecycle are
+   collapsed under **Advanced**.
+3. **Work** — Needs you, Tasks and their loops.
+4. **Schedules** — time-based wakes and checks.
+5. **Settings** — endpoints, health, workspace admin.
 
 Everything machine-shaped is progressive disclosure. A first-time user can talk
 to a bot without seeing a manifest, an ID, a subscription or an AHP frame.
+
+## Rooms and DMs are explicit
+
+There is no implicit membership. Every workspace starts with one **Lobby** room
+whose only member is the coordinator; a bot joins a room only when added.
+
+- A **project room** has a name, a lead and an explicit member list. The lead
+  answers when no one is mentioned; a mention only reaches members.
+- A **DM** is a room with exactly one bot. `Message <bot>` on the profile reuses
+  the existing DM or creates one.
+- The room switcher creates a project room and picks its members. **Members**
+  edits the selected room. Deleting a room keeps its messages in the ledger.
+
+The Management API is room-scoped: `GET/POST /v1/rooms`,
+`GET/PATCH/DELETE /v1/rooms/{id}`, `GET/POST /v1/rooms/{id}/chat` and
+`POST /v1/rooms/{id}/chat:interrupt`. The legacy
+`/v1/workspaces/{ws}/chat` maps to the Lobby. AHP exposes each room as a chat
+resource; the Lobby keeps `ahp-chat:/<workspace>` for compatibility, other rooms
+use `ahp-chat:/<workspace>/<room>`.
 
 ## Material
 
@@ -69,11 +86,10 @@ would force a full rebuild on every ambient change and a private action channel.
 
 | Page | API | What it proves |
 |---|---|---|
-| Home | `/v1/agents`, `/v1/feed`, `/v1/attention`, `/v1/tasks` | people-first roster: the lead, siblings and children with presence and Talk, needs-you cards, recent activity |
-| Room | AHP `ahp-chat:/<workspace>` | `dispatchAction` → server-owned `chat/turnStarted` → one or more `chat/responsePart` → `chat/turnComplete`; REST is only history/reconnect |
-| Team | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/agents/{id}/surface`, `/v1/roles`, `/v1/sources` | bot roster and profile; Talk, Customize, pinned A2UI profile, and a collapsed Advanced section for identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, wake rules, create/pause/resume/archive/spawn/child |
+| Room | AHP `ahp-chat:/<workspace>`, `/v1/agents`, `/v1/triggers` | room-first transcript, roster rail with presence and plain-language wakes, Send/Steer/Stop, `dispatchAction` → server-owned turn lifecycle; REST is history/reconnect and the LAN-safe interrupt path |
+| Bots | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/agents/{id}/surface`, `/v1/roles`, `/v1/sources` | roster and profile; Talk, Customize, pinned A2UI profile, Wakes on (generic channel labels), and a collapsed Advanced section for identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, wake rules, create/pause/resume/archive/spawn/child |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |
-| Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks and leased runs |
+| Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks, bounded autonomy loops, leased runs |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
 | Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces` | endpoint, health, workspace admin |
 
@@ -88,9 +104,64 @@ subscriptions before triggers or the decision router, so the same event always
 wakes the same agents without a model call.
 
 The same section edits the **manifest**: `parent` (none, or a sibling), injected
-skills and MCP/tool plugins, and child creation. The Home roster renders the lead
-bot, its siblings and their children; a child is indented under the sibling that
-owns it. A cycle or a cross-workspace parent is rejected at the API boundary.
+skills and MCP/tool plugins, and child creation. The room rail and the Bots
+roster render the lead bot, its siblings and their children; a child is indented
+under the sibling that owns it. A cycle or a cross-workspace parent is rejected
+at the API boundary.
+
+## What wakes a bot
+
+A bot's **Wakes on** section lists its event rules in plain language: channel
+(MCP stream, Kafka topic, Webhook/CloudEvents, GitHub, Slack, Linear, or any
+event), whether it starts, queues or only observes work, and who handles it (the
+bot or the coordinator). The channel is a label and a CEL template; the `when`
+expression remains authoritative and editable underneath. Time-based wakes are
+schedules, not subscriptions, and live in Schedules.
+
+The generic interface is the normalized `Envelope` and one intake path: every
+channel becomes an envelope with a source, actor, text, threads and addressed
+agents, then `AmbientLoop.intake` applies allowlists, subscriptions, triggers and
+the router. Adding a channel does not add a second policy surface.
+
+**Time** is the first concrete channel. The profile's **Wakes on** section lists
+the bot's schedule triggers in plain language (cron, timezone, next fire, goal)
+and has an inline **Add a time wake** form. It creates a `ScheduleTrigger` whose
+action is a task for that bot; the same trigger appears in Schedules.
+
+## Interrupt and steer
+
+While a turn is generating, the composer offers **Stop** and turns **Send** into
+**Steer**.
+
+- **Stop** aborts the live provider request. The owner entry stays durable, the
+  command is marked `cancelled`, and AHP receives `chat/turnCancelled`. A
+  cancelled turn is not a provider failure and does not create a fake reply.
+- **Steer** aborts the live request, persists any partial reply, then starts a
+  corrected turn. AHP clients dispatch `chat/turnCancelled` followed by
+  `chat/turnStarted` with `_meta.steered: true`; the host adds a correction
+  instruction and the partial text to the prompt, so the new turn continues
+  instead of starting over.
+- The LAN-safe REST path uses `POST /v1/workspaces/{ws}/chat:interrupt` and
+  `delivery: "steer"` on the normal chat POST. Both call the same `ChatService`
+  interrupt.
+- An unlabelled mid-turn message is classified deterministically: stop words
+  cancel, corrective words steer, everything else queues after the live turn.
+
+The interrupt is real at the provider boundary: the in-flight `fetch` is aborted
+with an `AbortSignal`, so the model call stops instead of finishing in the
+background. The LiteLLM provider streams internally and the host keeps the
+partial, so a steer continues from what was already written. AHP does not yet
+emit token deltas; the partial appears when the cancelled turn is committed.
+
+## Autonomous loops
+
+A task can carry a bounded loop: `obot.loop.until`, `obot.loop.max` and
+`obot.loop.round` in `task.env`. The agent ends a round with a `done` disposition
+and `"satisfied": true|false`. If it is not satisfied and the budget remains, the
+supervisor appends a follow-up input, increments the round and re-queues the same
+durable task. If the budget is exhausted, the task moves to `in_review` with one
+owner Attention ("Loop budget exhausted"). The loop survives process restarts
+because it lives on the task, not in a process.
 
 ## The room routes by mention
 
@@ -117,10 +188,11 @@ the transcript and performs the spawn through the ledger.
 
 ## Chat is AHP-first
 
-The composer sends only `chat/turnStarted`. The host owns every response action.
-The client never POSTs `/v1/workspaces/{ws}/chat` to fake a turn, and never emits
-its own `chat/responsePart`/`chat/turnComplete`. If AHP is disconnected or the host
-does not support `dispatchAction`, the composer says so instead of fabricating a
+The composer sends `chat/turnStarted` and, while a turn is live, may send
+`chat/turnCancelled`. The host owns every response action. The client never POSTs
+`/v1/workspaces/{ws}/chat` to fake a turn, and never emits its own
+`chat/responsePart`/`chat/turnComplete`. If AHP is disconnected or the host does
+not support `dispatchAction`, the composer says so instead of fabricating a
 stream. REST chat history is used only to render prior turns before the AHP chat
 snapshot arrives.
 
@@ -154,7 +226,7 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 36
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 48
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -164,15 +236,20 @@ predicates:
 - a `@coder` room turn produces two parts (the mentioned bot and the auto-joining
   coordinator), each with a speaker-bearing part id, and exactly one completion;
 - the same durable turns are in the AHP chat snapshot;
-- the shipped React app lands on Home, shows live presence, and renders the
-  people roster (lead, siblings, children) with handles and Talk actions;
+- a slow turn is cancelled mid-generation with `chat/turnCancelled` and no
+  completion; steering cancels it and starts a corrected turn;
+- the shipped React app lands in the room, shows live presence, and renders the
+  roster rail with handles and wakes;
 - the Room composer sends a turn and renders the prose plus the A2UI reply
-  surface without the raw fence;
-- a generated surface can be pinned to the speaker's profile, the Team page
+  surface without the raw fence; Stop and Steer work over the LAN-safe path;
+- a generated surface can be pinned to the speaker's profile, the Bots page
   renders it, and Reset restores the default profile;
-- the UI creates a bot, saves an explicit event subscription, saves injected
-  skills in the manifest, creates a child under its parent, and creates a
-  schedule trigger and a durable task through the Management API;
+- the UI creates an explicit project room and shows only its added bot; it opens
+  a DM from a bot profile;
+- the UI creates a bot, saves an explicit event subscription, adds a time wake,
+  saves injected skills in the manifest, creates a child under its parent, and
+  creates a schedule trigger and a durable task through the Management API;
+- a loop task runs bounded rounds and asks the owner when its budget ends;
 - Settings shows the API/AHP endpoints.
 
 The harness is structural and behavioral, not pixel-level: no headless browser is
@@ -183,6 +260,14 @@ installed in this environment.
 - No OAuth/OIDC; the existing optional bearer seam is reused.
 - `ahp-session` maps to a workspace; task transcripts still use `/v1`.
 - AHP automation channels (`ahp-automations://`) are not exposed yet.
+- No token stream in AHP: the provider streams internally, but deltas are not
+  projected yet; the partial appears when the cancelled turn commits.
+- No Kafka consumer or MCP server-push adapter yet; channels are labels and
+  ingest paths over the same envelope.
+- Loop satisfaction is agent-declared; a deterministic contract oracle is not
+  wired.
+- Rooms are explicit, but there is no room-level ACL beyond workspace membership;
+  a DM is a room, not a separate privacy boundary.
 - No A2A delegation or AG-UI projection; A2UI rides in markdown parts.
 - The pinned profile surface is a single surface per bot; nested or multiple
   surfaces and per-view overrides are still open.

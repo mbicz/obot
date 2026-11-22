@@ -364,6 +364,35 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 10,
+    name: "explicit-rooms-and-dms",
+    sql: `
+      -- Rooms are explicit: a bot is a member only when added. A DM is a room with
+      -- one agent. Existing chat history moves to a per-workspace Lobby.
+      CREATE TABLE IF NOT EXISTS rooms (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        lead TEXT NOT NULL,
+        members TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS rooms_workspace ON rooms(workspace);
+      ALTER TABLE entries ADD COLUMN room TEXT;
+      -- Preserve the previous shared room as the Lobby for existing workspaces.
+      -- New workspaces start with the coordinator only.
+      INSERT INTO rooms (id, workspace, name, kind, lead, members, created_at, updated_at)
+        SELECT 'room_lobby_' || substr(id, 4), id, 'Lobby', 'room', coordinator,
+               (SELECT json_group_array(id) FROM agents WHERE workspace = workspaces.id AND state = 'active'),
+               created_at, created_at
+        FROM workspaces;
+      UPDATE entries SET room = 'room_lobby_' || substr(workspace, 4) WHERE room IS NULL;
+      CREATE INDEX IF NOT EXISTS entries_room_seq ON entries(room, seq);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

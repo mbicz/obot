@@ -1,4 +1,4 @@
-import type { AgentId, BriefId, ConsolidationId, EntryId, Instant, NoteId, RoleId, RunId, Scope, Seq, TaskId, ThreadKey, Trust, WorkspaceId } from "./primitives";
+import type { AgentId, BriefId, ConsolidationId, EntryId, Instant, NoteId, RoomId, RoleId, RunId, Scope, Seq, TaskId, ThreadKey, Trust, WorkspaceId } from "./primitives";
 
 /** @req CTX-1 */
 export type EntryKind =
@@ -27,6 +27,8 @@ export interface Entry {
   id: EntryId;
   seq: Seq;
   workspace: WorkspaceId;
+  /** Chat room this entry belongs to, when it is a room message. @req HUM-3 */
+  room?: RoomId;
   kind: EntryKind;
   trust: Trust;
   scope: Scope;

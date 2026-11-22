@@ -113,7 +113,7 @@ const area = (key: string): string => key.split(" ")[1]!.split("/")[2]!.split(":
 
 const AREAS: Record<string, string> = {
   me: "The calling token", tokens: "Owner and runner tokens", health: "Component health", metrics: "Prometheus metrics",
-  workspaces: "Workspaces, views, coordinator chat", config: "Git-backed configuration", agents: "Agents (who)", roles: "Roles (how)",
+  workspaces: "Workspaces and views", rooms: "Explicit rooms and DMs, membership and room chat", config: "Git-backed configuration", agents: "Agents (who)", roles: "Roles (how)",
   skills: "Versioned skills", knowledge: "Read-only knowledge", templates: "Playbooks with approval gates", policies: "Prose policies, observe → auto",
   runners: "Machines hosting ACP agents", sources: "Event sources", triggers: "Schedules, event rules, checks, intents, webhooks",
   hooks: "Webhook trigger ingress", events: "Envelope intake and dispositions", tasks: "Tasks (what)", inputs: "Task input queue",

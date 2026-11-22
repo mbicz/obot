@@ -9,7 +9,7 @@ import { Supervisor } from "../server/supervisor.ts";
 import { CliRuntime, DirectAcpRuntime, RuntimeRegistry } from "../server/runtime.ts";
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
-import { ChatService } from "../server/chat-service.ts";
+import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
 import type { Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
@@ -107,13 +107,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms"]) {
       expect(names).toContain(name);
     }
   });
@@ -242,6 +242,34 @@ describe("supervisor and fake runtime", () => {
     expect(ledger.getTask(task.id)?.state).toBe("done");
     expect(ledger.listRuns(task.id).map((r) => r.disposition?.kind)).toEqual(["done", "blocked"]);
     expect(ledger.feed(ws.id).data.some((item) => item.kind === "done")).toBe(true);
+  });
+
+  test("a loop task runs bounded rounds and asks the owner when the budget ends", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Loop", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({
+      workspace: ws.id,
+      agent: ws.coordinator,
+      role: role.id,
+      goal: "loop until green",
+      env: { "obot.loop.until": "the checks are green", "obot.loop.max": "2", "obot.loop.round": "0" },
+    });
+    await supervisor.startTask(task);
+    await supervisor.drain();
+    for (let i = 0; i < 6 && ledger.getTask(task.id)?.state === "queued"; i++) {
+      await supervisor.tick();
+      await supervisor.drain();
+    }
+    expect(ledger.getTask(task.id)?.state).toBe("in_review");
+    expect(ledger.listRuns(task.id)).toHaveLength(3);
+    const attention = ledger.listAttention({ workspace: ws.id, state: "open" }).data.find((item) => item.task === task.id);
+    expect(attention?.question).toContain("Loop budget exhausted");
   });
 
   test("recovery fails a crashing task after maxAttempts and creates Attention", async () => {
@@ -699,6 +727,8 @@ describe("agent subscriptions and the shared room", () => {
     const coder = ledger.createAgent({
       workspace: ws.id, name: "Coder", soul: "You write code.", chat: { handles: ["coder"] },
     });
+    const lobby = ledger.ensureLobby(ws.id);
+    ledger.updateRoom(lobby.id, { members: [...lobby.members, coder.id] });
     const provider = {
       id: "litellm" as const,
       label: "room-stub",
@@ -712,11 +742,59 @@ describe("agent subscriptions and the shared room", () => {
       close: async () => {},
     };
     const chat = new ChatService(ledger, provider);
-    const reply = await chat.submit({ id: "in_room1", workspace: ws.id, text: "@coder are you done?", via: "api" });
+    const reply = await chat.submit({ id: "in_room1", workspace: ws.id, room: lobby.id, text: "@coder are you done?", via: "api" });
 
     const history = ledger.chat(ws.id).data;
     expect(history.map((message) => message.from)).toEqual(["owner", coder.id, ws.coordinator]);
     expect(reply.text).toBe("Want me to queue those issues?");
+  });
+
+  test("a live turn can be interrupted and steered without a second reply", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Interrupt", "app");
+    let release: (() => void) | undefined;
+    let signal: AbortSignal | undefined;
+    let systemText = "";
+    let slow = true;
+    const started = new Promise<void>((resolve) => { release = resolve; });
+    const provider = {
+      id: "litellm" as const,
+      label: "interrupt-stub",
+      reply: async (turns: Array<{ role: string; text: string }>, options?: { signal?: AbortSignal }) => {
+        systemText = turns[0]!.text;
+        signal = options?.signal;
+        if (slow && turns.some((turn) => turn.text.includes("long thing"))) {
+          slow = false;
+          release?.();
+          await new Promise((_, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+        }
+        return { text: "short answer", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, provider);
+    const pending = chat.submit({ id: "in_cancel", workspace: ws.id, room: ledger.ensureLobby(ws.id).id, text: "do the long thing", via: "api" });
+    await started;
+    expect(signal?.aborted).toBe(false);
+    const stopped = await chat.interrupt({ workspace: ws.id, room: ledger.ensureLobby(ws.id).id });
+    expect(stopped.status).toBe("stopped");
+    await expect(pending).rejects.toBeInstanceOf(TurnCancelled);
+    expect(ledger.commandGet(`${ws.id}/${ledger.ensureLobby(ws.id).id}/in_cancel`)?.state).toBe("cancelled");
+    expect(ledger.chat(ws.id).data.filter((message) => message.from !== "owner")).toHaveLength(0);
+
+    const steered = await chat.submit({ id: "in_steer", workspace: ws.id, room: ledger.ensureLobby(ws.id).id, text: "instead make it short", via: "api", delivery: "steer" });
+    expect(steered.text).toBe("short answer");
+    expect(systemText).toContain("The owner interrupted");
+    expect(ledger.commandGet(`${ws.id}/${ledger.ensureLobby(ws.id).id}/in_steer`)?.state).toBe("completed");
+  });
+
+  test("mid-turn intent is classified deterministically", () => {
+    expect(classifyInterrupt("stop")).toBe("stop");
+    expect(classifyInterrupt("wait, actually focus on the tests")).toBe("steer");
+    expect(classifyInterrupt("also add docs")).toBe("queue");
   });
 
   test("the coordinator spawns a sibling from a typed control block", async () => {
@@ -726,6 +804,8 @@ describe("agent subscriptions and the shared room", () => {
     const coder = ledger.createAgent({
       workspace: ws.id, name: "Coder", soul: "You write code.", chat: { handles: ["coder"] },
     });
+    const lobby = ledger.ensureLobby(ws.id);
+    ledger.updateRoom(lobby.id, { members: [...lobby.members, coder.id] });
     const provider = {
       id: "litellm" as const,
       label: "spawn-stub",
@@ -743,7 +823,7 @@ describe("agent subscriptions and the shared room", () => {
       close: async () => {},
     };
     const chat = new ChatService(ledger, provider);
-    await chat.submit({ id: "in_room2", workspace: ws.id, text: "@coordinator do it now and spawn another coder", via: "api" });
+    await chat.submit({ id: "in_room2", workspace: ws.id, room: lobby.id, text: "@coordinator do it now and spawn another coder", via: "api" });
 
     const siblings = ledger.listAgents(ws.id).data.filter((agent) => agent.name === "Coder 2");
     expect(siblings).toHaveLength(1);
@@ -753,9 +833,7 @@ describe("agent subscriptions and the shared room", () => {
     expect(history.some((message) => message.text.includes("Spawned @coder-2"))).toBe(true);
     expect(history.some((message) => message.text.includes("obot-action"))).toBe(false);
     expect(siblings[0]!.soul.text).toBe(coder.soul.text);
-  });
-
-  test("the manifest persists hierarchy, injected capabilities and handlers", () => {
+  });  test("the manifest persists hierarchy, injected capabilities and handlers", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
     const ws = ledger.createWorkspace("Manifest", "app");
@@ -844,7 +922,7 @@ describe("agent subscriptions and the shared room", () => {
       close: async () => {},
     };
     const chat = new ChatService(ledger, provider);
-    await chat.submit({ id: "in_configure", workspace: ws.id, text: "add a push subscription to the coder", via: "api" });
+    await chat.submit({ id: "in_configure", workspace: ws.id, room: ledger.ensureLobby(ws.id).id, text: "add a push subscription to the coder", via: "api" });
 
     const manifest = ledger.manifest(coder.id)!;
     expect(manifest.skills).toEqual(["skill_review"]);
