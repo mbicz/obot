@@ -1,6 +1,6 @@
 # Code state and comparison
 
-Measured on 2026-11-23 against `c4a47ea` plus the composer fix in this cut. The
+Measured on 2026-11-23 against `980ad5c` plus the memory/dreaming cut. The
 counts come from the commands in §7. The comparison uses the product notes in
 `REQUIREMENTS.md`; the other systems were not independently tested here.
 
@@ -8,18 +8,19 @@ counts come from the commands in §7. The comparison uses the product notes in
 
 | Area | Files | TypeScript LOC | Notes |
 |---|---:|---:|---|
-| `contract/` | 17 | 2,215 | typed source of truth and generators |
-| `app/server/` | 13 | 7,590 | ledger, intake, supervisor, chat, AHP, REST |
-| `app/studio/src/` | 17 | 4,029 | React console |
-| `app/test/` | 6 | 2,148 | unit and harness tests |
+| `contract/` | 17 | 2,226 | typed source of truth and generators |
+| `app/server/` | 15 | 8,563 | ledger, intake, supervisor, chat, memory, AHP, REST |
+| `app/studio/src/` | 18 | 4,323 | React console |
+| `app/test/` | 6 | 2,237 | unit and harness tests |
 | `app/eval/` | 1 | 456 | six model-behaviour scenarios |
 | `app/clients/`, `app/web/` | 2 | 64 | CLI and legacy web client |
-| **Total** | | **17,160** | TS/TSX only |
+| `app/desktop/` | 1 | 101 | Electron shell (CommonJS glue) |
+| **Total** | | **17,869** | TS/TSX only, plus the 101-line desktop shell |
 
 Contract surface: **80 requirements · 143 operations · 17 agent tools · 15
-server events · 179 schemas · 10 walkthroughs · 266 tagged elements**.
+server events · 180 schemas · 10 walkthroughs · 267 tagged elements**.
 
-Server: 13 modules, SQLite migrations **v1–v11**, one process.
+Server: 15 modules, SQLite migrations **v1–v12**, one process.
 
 - `ledger.ts`: append-only entries, event outbox, commands, rooms, tasks, runs,
   sessions, inputs, triggers, attention, grants, actions, notes, surfaces.
@@ -29,16 +30,19 @@ Server: 13 modules, SQLite migrations **v1–v11**, one process.
 - `ahp.ts`: AHP 1.1 projection over WebSocket.
 - `index.ts`: Management REST `/v1`, MCP `/mcp`, CloudEvents, webhooks.
 - `runtime.ts`: ACP, CLI, completion and fake adapters.
+- `memory.ts`: notes, dream cycle, per-turn injection and owner commands.
+- `mem0.ts`: optional mem0-compatible semantic index; the ledger stays truth.
 
-Implemented `/v1` operations: **69 of 143** in `contract/api.ts`, plus `/mcp`
-JSON-RPC and `/ahp` WebSocket. The remaining 74 are typed and generated but not
+Implemented `/v1` operations: **80 of 143** in `contract/api.ts`, plus `/mcp`
+JSON-RPC and `/ahp` WebSocket. The remaining 63 are typed and generated but not
 wired to a handler. The server also exposes a few operations outside the
 Management contract (`POST /v1/actions`, agent surfaces, task runs, sessions). The largest unwired groups are tokens, config, views,
 skills, knowledge, templates, policies, notes, consolidations, credentials,
 outbox, notifications, usage/budget, exports/imports and webhooks.
 
-Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
-`Settings`). `Home.tsx` and `Feed.tsx` exist but are not imported.
+Studio: seven wired pages (`Room`, `Bots`, `Memory`, `Needs you`, `Tasks`,
+`Schedules`, `Settings`). `Home.tsx` and `Feed.tsx` exist but are not imported.
+`app/desktop` is an Electron shell that starts the Bun server and Studio.
 
 ## 2. Runtime boundaries
 
@@ -56,7 +60,7 @@ Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
 
 ### Implemented
 
-- Durable ledger and event outbox; migrations v1–v11.
+- Durable ledger and event outbox; migrations v1–v12.
 - Workspaces, agents, souls, roles, manifests, explicit rooms and DMs.
 - Chat rounds: idempotent owner input, durable replies, `@handle` routing,
   room-lead default, bounded rounds, multi-speaker parts, `chat.round`.
@@ -72,8 +76,13 @@ Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
 - Bounded autonomy: `obot.loop.*`, `satisfied`, hybrid completion contracts
   (`owner-ack` or a task-scoped observation).
 - A2UI 1.0 Basic Catalog renderer and pinned profile surfaces.
+- Memory: workspace notes with version history, a dream cycle with citations and
+  a digest precondition, per-turn injection stored on the reply, owner commands
+  (`remember`, `forget`, `recall`, `dream`, `wake`, `watch`), and an optional
+  mem0-compatible semantic index. Pinned owner notes are never dropped by a dream.
 - Studio: room-first shell, room switcher, roster rail, bot profiles, time-wake
-  presets, Stop/Steer composer.
+  presets, Stop/Steer composer, a Memory page, and memory badges on replies.
+- Desktop: an Electron shell that starts the Bun server and Studio in one window.
 
 ### Partial
 
@@ -85,9 +94,9 @@ Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
 | Event channels | generic envelope + CEL; MCP/CloudEvents/webhook ingest | Slack, GitHub, Linear, email, Kafka consumers, MCP push |
 | Rooms | explicit rooms/DMs, membership, per-room queues | typing/join/leave presence; room-level ACL |
 | Task queue | inputs with `steer`/`followup`/`interrupt`/`collect` | reorder/cancel endpoints (`PATCH /v1/inputs/{id}`) |
-| Memory | ledger, notes table, context compiler | consolidation, proposals, recall/query endpoints |
+| Memory | ledger, notes, version history, dream cycle, per-turn injection, recall, owner commands, optional mem0 index | proposals, SQL query, automatic CI/PR observations, model-assisted dream quality not measured |
 | Authority | grants, actions, tainted flag | separate authority service; credential store |
-| UI | six wired pages | Home/Feed dead code; no mobile client; bundle not split |
+| UI | seven wired pages, memory badges, command chips, desktop shell | Home/Feed dead code; no mobile client; bundle not split; Electron packaging not configured |
 | Eval | DeepSeek passes six scenarios | GLM/Qwen matrix; deterministic user-story eval |
 
 ### Absent
@@ -97,7 +106,7 @@ Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
 - AHP automation channels and remote runners.
 - Kafka/Redis/NATS consumers and MCP server-push subscriptions.
 - Budget enforcement and cost-aware routing.
-- Consolidation pipeline and curated memory adoption.
+- Memory proposals and read-only SQL over the ledger.
 - Workflow templates with approval steps.
 - Policies with observe → auto promotion.
 - Config sync/revisions and workspace views.
@@ -117,7 +126,8 @@ durable path exists but a user-facing step or adapter is missing.
 | Durable tasks and runs | yes: task/run/session, leases, dispositions, recovery | yes: Ticket | yes: tasks/workflows | partial: routines | Conductor, Paperclip |
 | Autonomy until satisfied | partial: bounded loop + hybrid contract | yes: eval gate | partial | partial | Paperclip: disposition/cooldown; Hermes: PR contracts |
 | Approvals / “Needs you” | yes: Attention; answer only, no withdraw | yes: `human_action` | yes: workflow approvals | partial | Paperclip |
-| Memory as a compiled view | partial: compiler exists; consolidation not wired | yes: inline/spill/chain recall | partial | partial: shared facts | AgentConnect: Dream; Letta |
+| Memory as a compiled view | partial: notes, dream cycle and per-turn injection; no proposals or SQL recall | yes: inline/spill/chain recall | partial | partial: shared facts | AgentConnect: Dream; Letta |
+| Natural-language configuration | partial: `remember`, `forget`, `recall`, `dream`, `wake`, `watch` | yes: `human_action` | partial | partial: routines | Paperclip: approvals |
 | Mobile or multi-client | partial: responsive web; no native client | CLI/TUI | yes: mobile + web | yes: app | Paseo: desktop |
 | Open protocols and self-hosting | yes: REST, AHP, MCP, CloudEvents, ACP, SQLite | partial: internal, single repo | no: proprietary, PolyForm NC | no | AgentConnect: proprietary; Muse: hosted VM |
 
@@ -131,7 +141,7 @@ durable path exists but a user-facing step or adapter is missing.
 | Isolation | workspace boundary, one process | single repo, isolated workers | hosted service | hosted | Muse: one VM per user; AgentConnect: plane/daemon/relay |
 | Streaming | provider streams internally; AHP whole parts | unknown | unknown | unknown | AHP has no token delta here |
 | Autonomy | task → run → disposition; bounded loop; hybrid contract | eval gate + mandate | bot loop | routines | Paperclip: disposition/cooldown; Hermes: PR contracts |
-| Memory | ledger + notes schema; no consolidation | inline/spill/chain recall | 8 KiB essential memory | own memory + shared facts | AgentConnect: Dream; Letta: stores |
+| Memory | ledger notes + dream cycle + optional mem0 semantic index | inline/spill/chain recall | 8 KiB essential memory | own memory + shared facts | AgentConnect: Dream; Letta: stores |
 | UI | web Studio, room-first | CLI/TUI | mobile + web | app | Paseo: desktop |
 | Deployment | single process + SQLite + local runners | single repo | hosted account service | hosted | Muse: hosted VM; AgentConnect: plane/daemon/relay |
 
@@ -199,15 +209,17 @@ Ordered by user-story impact, not by novelty.
 3. **Event adapters.** Slack Socket Mode, GitHub webhook + poll, Linear, email
    IMAP/Gmail, Kafka consumer, MCP server-push. Each writes the same `Envelope`;
    no second policy surface.
-4. **Memory consolidation.** Notes, proposals, consolidations, recall and query.
-   This is the context thesis; the schema and compiler exist, the adoption path
-   does not.
+4. **Memory depth.** Proposals, read-only SQL query over the ledger, and a
+   measured model-assisted dream cycle. Run the dream cycle against real
+   conversations and evaluate precision/recall; keep mem0 optional until it
+   proves better than lexical retrieval on this data.
 5. **CI/PR observation feed.** Write task-scoped observations from CI and PR
    events so `ci-green`, `pr-approved` and `pr-merged` verify without the owner.
 6. **Auth and isolation.** Token management, OAuth/OIDC, workspace isolation,
    optional hosted mode. Do not add this before the single-owner path is stable.
-7. **Studio cleanup.** Remove `Home.tsx` and `Feed.tsx`, split the bundle, add a
-   mobile/PWA target, and keep machine configuration under Advanced.
+7. **Studio and desktop polish.** Remove `Home.tsx` and `Feed.tsx`, split the
+   bundle, add a mobile/PWA target, and finish Electron packaging (icons, signed
+   builds, auto-update). Keep machine configuration under Advanced.
 8. **Eval matrix.** Run the six scenarios on DeepSeek, GLM and Qwen; add a
    deterministic user-story eval that does not depend on a model.
 9. **Observability and budgets.** Usage, budget enforcement, outbox/notifications,
@@ -221,11 +233,12 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun test --cwd app` | 45 pass / 252 assertions |
+| App tests | `bun test --cwd app` | 49 pass / 273 assertions |
 | App e2e | `bun run --cwd app e2e` | 45 checks |
-| Studio e2e | `bun run --cwd app/studio e2e` | 49 checks |
-| Contract | `bun run gen -- --check && bun run check` | up to date; 80/143/17/10 |
+| Studio e2e | `bun run --cwd app/studio e2e` | 54 checks |
+| Contract | `bun run gen -- --check && bun run check` | up to date; 80/143/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
 
-The composer fix is covered by the Studio check “clears the composer when a turn
-is sent”.
+The composer fix is covered by “clears the composer when a turn is sent”. The
+memory cut is covered by remember/dream/injection checks in the Studio e2e and by
+memory tests in `app/test/core.test.ts`.

@@ -1,4 +1,4 @@
-import type { ActionId, AgentId, AttentionId, DeliveryId, EntryId, InputId, Instant, RoomId, RunId, Seq, TaskId, ThreadKey, WorkspaceId } from "./primitives";
+import type { ActionId, AgentId, AttentionId, DeliveryId, EntryId, InputId, Instant, NoteId, RoomId, RunId, Seq, TaskId, ThreadKey, WorkspaceId } from "./primitives";
 
 /**
  * One concrete question waiting on the owner. The answer becomes an owner-trust Input.
@@ -79,6 +79,16 @@ export interface ChatMessage {
   cards: Card[];
   via: "web" | "slack-dm" | "api";
   at: Instant;
+  /** Memories retrieved for the turn that produced this reply. @req CTX-2 CTX-4 */
+  memory?: ChatMemory;
+}
+
+/** A per-turn memory injection trace: what was retrieved, and how much was sent. */
+export interface ChatMemory {
+  notes: NoteId[];
+  entries: EntryId[];
+  bytes: number;
+  labels: string[];
 }
 
 /**

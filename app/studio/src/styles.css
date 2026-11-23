@@ -1374,3 +1374,106 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   .team-roster { position: static; }
 }
 
+
+/* ───────── memory and dreaming ───────── */
+.memory-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 26px 30px;
+  overflow-y: auto;
+  height: 100%;
+}
+.memory-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.memory-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.memory-header p { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.memory-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.memory-search input {
+  flex: 1;
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 12px;
+}
+.memory-hits { display: flex; flex-direction: column; gap: 6px; }
+.memory-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.memory-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.memory-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.memory-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.memory-column-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+.memory-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.memory-note.pinned { border-color: rgba(121, 224, 180, 0.35); background: linear-gradient(180deg, rgba(121, 224, 180, 0.06), var(--surface)); }
+.memory-note-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.memory-note-head code { font-size: 10px; color: var(--faint); }
+.memory-note p { font-size: 12.5px; color: var(--text); }
+.memory-note-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.memory-dream { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.memory-dream-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.memory-dream-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+.memory-dream-row code { font-size: 10.5px; color: var(--text); }
+.memory-violations { padding-left: 18px; font-size: 11px; color: var(--warm); }
+.memory-badge {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid rgba(121, 224, 180, 0.28);
+  border-radius: 999px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--signal);
+  white-space: nowrap;
+}
+.composer-commands {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 2px 6px;
+}
+.composer-commands .mention-chip { font-size: 10px; }
+@media (max-width: 860px) {
+  .memory-grid { grid-template-columns: 1fr; }
+  .memory-page { padding: 16px; }
+}

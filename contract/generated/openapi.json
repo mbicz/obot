@@ -18790,6 +18790,9 @@
           "id": {
             "$ref": "#/components/schemas/NoteId"
           },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
           "path": {
             "type": "string"
           },
@@ -18861,6 +18864,7 @@
         },
         "required": [
           "id",
+          "workspace",
           "path",
           "scope",
           "pinned",
@@ -19560,6 +19564,10 @@
           },
           "at": {
             "$ref": "#/components/schemas/Instant"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/ChatMemory",
+            "description": "Memories retrieved for the turn that produced this reply."
           }
         },
         "required": [
@@ -19573,6 +19581,39 @@
           "at"
         ],
         "description": "A message in one room. Every message belongs to exactly one room."
+      },
+      "ChatMemory": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteId"
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryId"
+            }
+          },
+          "bytes": {
+            "type": "number"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "notes",
+          "entries",
+          "bytes",
+          "labels"
+        ],
+        "description": "A per-turn memory injection trace: what was retrieved, and how much was sent."
       },
       "Page_ChatMessage": {
         "type": "object",

@@ -298,7 +298,7 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
   check("studio room has the composer", Boolean(document.querySelector('[data-testid="page-room"]')));
-  const input = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]');
+  let input = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]');
   check("studio has the chat composer", Boolean(input));
   if (input) {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
@@ -322,8 +322,35 @@ try {
     const pinned = await json<{ agent: string; messages: unknown[] }>(`${api}/v1/agents/${workspace.coordinator}/surface`);
     check("studio pins a generated surface to the bot", pinned.messages.length > 0, `${pinned.messages.length} messages`);
 
+    // Memory is a first-class surface: "remember" is a durable command.
+    nativeSet(input, "remember that the deploy target is staging");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("Remembered"), 10_000, "remember reply");
+    check("studio remembers a fact from the composer", true);
+    const notes = await json<{ data: Array<{ id: string; text: string; pinned: boolean; writtenBy: { kind: string } }> }>(
+      `${api}/v1/notes?workspace=${workspace.id}`,
+    );
+    const note = notes.data.find((entry) => entry.text.includes("staging"));
+    check("remember creates a pinned owner note", Boolean(note?.pinned) && note?.writtenBy.kind === "owner", note?.id);
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page");
+    check("studio renders the memory page", Boolean(document.querySelector('[data-testid="memory-note"]')));
+    document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("adopted"), 15_000, "dream adopted");
+    check("studio runs a dream cycle and keeps the pinned note", Boolean(document.querySelector('[data-testid="memory-note"]')));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after memory");
+    const roomInput = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')!;
+    nativeSet(roomInput, "What is the deploy target?");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="memory-badge"]'), 15_000, "memory badge");
+    check("studio shows the memories used by a reply", Boolean(document.querySelector('[data-testid="memory-badge"]')));
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "memory turn complete");
+
     // Stop a live turn over the Management API (the LAN-safe path).
-    nativeSet(input, "SLOW-STUDIO");
+    nativeSet(roomInput, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "stop button");
     check("studio shows Stop while a turn is live", Boolean(document.querySelector('[data-testid="chat-stop"]')));
@@ -332,10 +359,10 @@ try {
     check("studio stops the live turn", true);
 
     // Steer: the next send cancels the live turn and starts a corrected one.
-    nativeSet(input, "SLOW-STUDIO");
+    nativeSet(roomInput, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "second stop button");
-    nativeSet(input, "STEER-STUDIO");
+    nativeSet(roomInput, "STEER-STUDIO");
     await waitFor(() => document.querySelector('[data-testid="chat-send"]')?.textContent?.trim() === "Steer", 5_000, "steer button");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => /Steer(ing|ed)/.test(document.body.textContent ?? ""), 20_000, "steer note");

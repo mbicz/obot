@@ -51,6 +51,7 @@ export interface Entry {
  */
 export interface Note {
   id: NoteId;
+  workspace: WorkspaceId;
   path: string;
   scope: Scope;
   pinned: boolean;

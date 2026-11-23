@@ -23,13 +23,16 @@ room.
 
 1. **Room** — explicit rooms and DMs, a room switcher, the live roster rail
    (presence, handle, what wakes each bot), and a composer with **Send**,
-   **Steer** and **Stop**.
+   **Steer**, **Stop**, and command chips for **Remember**, **Forget**, **Dream**,
+   **Wake** and **Watch**.
 2. **Bots** — one roster and one profile: About, Working on, Wakes on (including
    time), Message, Customize. Skills, tools, hierarchy, IDs and lifecycle are
    collapsed under **Advanced**.
-3. **Work** — Needs you, Tasks and their loops.
-4. **Schedules** — time-based wakes and checks.
-5. **Settings** — endpoints, health, workspace admin.
+3. **Memory** — pinned and learned notes with provenance and version, a search
+   box, and the last dream cycle with upserts, drops and violations.
+4. **Work** — Needs you, Tasks and their loops.
+5. **Schedules** — time-based wakes and checks.
+6. **Settings** — endpoints, health, workspace admin.
 
 Everything machine-shaped is progressive disclosure. A first-time user can talk
 to a bot without seeing a manifest, an ID, a subscription or an AHP frame.
@@ -93,6 +96,28 @@ would force a full rebuild on every ambient change and a private action channel.
 | Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks, bounded autonomy loops, leased runs |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
 | Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces` | endpoint, health, workspace admin |
+
+## Memory and dreaming
+
+Memory is part of the conversation, not a separate prompt prefix.
+
+- **Remember** is a durable command. Saying `remember that …` in the room writes
+  a pinned owner note; it does not call the model. Pinned owner notes are never
+  dropped by a dream cycle.
+- **Forget** retires the matching note. This is the only path that forgets a
+  pinned fact.
+- **Dream** stages a consolidation over entries since the last cycle. Each
+  upsert cites ledger entries; the cycle never drops omitted notes, so facts carry
+  forward. The cycle auto-adopts when there are no violations and runs
+  automatically after enough new entries.
+- **Injection** is per turn. `MemoryService.inject` retrieves notes and recent
+  entries by lexical score plus pinned/recency boosts, and sends them as a
+  separate system message after the stable prefix. The reply stores the trace
+  (`ChatMessage.memory`), and the transcript shows a “N memories” badge.
+- **Recall** is `POST /v1/recall`; the Memory page uses it for search.
+- An optional **mem0-compatible semantic index** can be configured with
+  `OBOT_MEM0_URL`. The ledger remains the source of truth; if the index is
+  unavailable, lexical retrieval is used.
 
 ## Event subscriptions are bot configuration
 
@@ -204,6 +229,22 @@ not support `dispatchAction`, the composer says so instead of fabricating a
 stream. REST chat history is used only to render prior turns before the AHP chat
 snapshot arrives.
 
+## Desktop
+
+`app/desktop` is an Electron shell. It starts `app/server/index.ts` and
+`app/studio/serve.ts`, waits for health, and loads the Studio in a native window.
+Run it with:
+
+```sh
+cd app/desktop
+bun install
+bun run start
+```
+
+The shell uses `contextIsolation: true`, `nodeIntegration: false` and
+`sandbox: true`; closing the window stops the child processes. Packaging is not
+configured yet.
+
 ## Run
 
 ```sh
@@ -234,7 +275,7 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 49
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 54
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -250,6 +291,8 @@ predicates:
   roster rail with handles and wakes;
 - the Room composer clears on send, renders the prose plus the A2UI reply
   surface without the raw fence; Stop and Steer work over the LAN-safe path;
+- “remember …” creates a pinned owner note; the Memory page renders it, Dream
+  now keeps it, and a later reply shows the memories used;
 - a generated surface can be pinned to the speaker's profile, the Bots page
   renders it, and Reset restores the default profile;
 - the UI creates an explicit project room and shows only its added bot; it opens
@@ -282,4 +325,7 @@ installed in this environment.
   surfaces and per-view overrides are still open.
 - The extended eval (`configure-from-room`, `child-agent`) is wired but the
   model matrix has not been re-run.
+- The Electron shell starts the existing Bun server and Studio; packaging,
+  icons, signing and auto-update are not configured yet.
+- The mem0 adapter is optional and not exercised by the default test suite.
 - No OpenBot code was copied; only its layout and product ideas are borrowed.

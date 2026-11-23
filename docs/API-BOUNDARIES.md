@@ -84,6 +84,24 @@ Session boundary:
   surface. The default profile is rendered by the Studio, so deleting the row
   restores it.
 
+**Memory** is a ledger projection. `GET/PUT /v1/notes` and
+`POST /v1/notes/{id}:retire` manage workspace-scoped, versioned notes with
+citations. `POST /v1/consolidations` stages a dream cycle over a ledger window;
+`POST /v1/consolidations/{id}:adopt` applies it only when the live notes digest
+still matches, and `POST /v1/recall` returns lexical hits. Per-turn injection is
+stored on `ChatMessage.memory`, not in the stable system prefix. An optional
+mem0-compatible semantic index can be configured with `OBOT_MEM0_URL`; the
+ledger remains the source of truth.
+
+**Memory** is a ledger projection. `GET/PUT /v1/notes` and
+`POST /v1/notes/{id}:retire` manage workspace-scoped, versioned notes with
+citations. `POST /v1/consolidations` stages a dream cycle over a ledger window;
+`POST /v1/consolidations/{id}:adopt` applies it only when the live notes digest
+still matches, and `POST /v1/recall` returns lexical hits. Per-turn injection is
+stored on `ChatMessage.memory`, not in the stable system prefix. An optional
+mem0-compatible semantic index can be configured with `OBOT_MEM0_URL`; the
+ledger remains the source of truth.
+
 **Rooms and DMs** are explicit containers. `GET/POST /v1/rooms`,
 `GET/PATCH/DELETE /v1/rooms/{id}`, `GET/POST /v1/rooms/{id}/chat` and
 `POST /v1/rooms/{id}/chat:interrupt` are the protocol. A bot is a member only

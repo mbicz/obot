@@ -9,13 +9,15 @@ import { AttentionPage } from "./pages/Attention.tsx";
 import { TasksPage } from "./pages/Tasks.tsx";
 import { SchedulesPage } from "./pages/Schedules.tsx";
 import { AgentsPage } from "./pages/Agents.tsx";
+import { MemoryPage } from "./pages/Memory.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
 
-type Page = "room" | "agents" | "attention" | "tasks" | "schedules" | "settings";
+type Page = "room" | "agents" | "memory" | "attention" | "tasks" | "schedules" | "settings";
 
 const NAV: Array<{ id: Page; label: string; hint: string; icon: Parameters<typeof Icon>[0]["name"] }> = [
   { id: "room", label: "Room", hint: "One conversation, every bot", icon: "room" },
   { id: "agents", label: "Bots", hint: "People, profiles and what wakes them", icon: "bot" },
+  { id: "memory", label: "Memory", hint: "Facts, citations and the dream cycle", icon: "memory" },
   { id: "attention", label: "Needs you", hint: "Owner decisions", icon: "attention" },
   { id: "tasks", label: "Tasks", hint: "Durable work and loops", icon: "task" },
   { id: "schedules", label: "Schedules", hint: "Time-based wakes and checks", icon: "clock" },
@@ -233,6 +235,9 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           )}
           {workspace && page === "agents" && (
             <AgentsPage api={api} workspace={workspace} epoch={epoch} focusAgent={agentFocus} onChanged={refresh} onMessage={(agent) => void openDM(agent)} onCustomize={customizeBot} />
+          )}
+          {workspace && page === "memory" && (
+            <MemoryPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />
           )}
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}

@@ -5,10 +5,13 @@ import type {
   AgentSubscription,
   Attention,
   ChatMessage,
+  Consolidation,
   FeedItem,
   Health,
   Input,
+  Note,
   Page,
+  RecallHit,
   Role,
   Room,
   RoomId,
@@ -292,6 +295,42 @@ export class ApiClient {
 
   transcript(run: Run["id"]): Promise<Page<TranscriptEntry>> {
     return this.get<Page<TranscriptEntry>>(`/v1/runs/${encodeURIComponent(run)}/transcript`);
+  }
+
+  notes(workspace: WorkspaceId): Promise<Page<Note>> {
+    return this.get<Page<Note>>(`/v1/notes?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  note(id: Note["id"]): Promise<Note> {
+    return this.get<Note>(`/v1/notes/${encodeURIComponent(id)}`);
+  }
+
+  putNote(id: Note["id"], body: { workspace: WorkspaceId; path: string; text: string; pinned?: boolean; scope?: Note["scope"]; ifSha256?: string }): Promise<Note> {
+    return this.put<Note>(`/v1/notes/${encodeURIComponent(id)}`, body);
+  }
+
+  retireNote(id: Note["id"], reason?: string): Promise<Note> {
+    return this.post<Note>(`/v1/notes/${encodeURIComponent(id)}:retire`, { reason });
+  }
+
+  recall(workspace: WorkspaceId, query: string, limit = 12): Promise<RecallHit[]> {
+    return this.post<RecallHit[]>("/v1/recall", { workspace, query, limit });
+  }
+
+  consolidations(workspace: WorkspaceId): Promise<Page<Consolidation>> {
+    return this.get<Page<Consolidation>>(`/v1/consolidations?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  dream(workspace: WorkspaceId): Promise<Consolidation> {
+    return this.post<Consolidation>("/v1/consolidations", { workspace, scope: { kind: "workspace" } });
+  }
+
+  adoptConsolidation(id: Consolidation["id"]): Promise<{ consolidation: Consolidation; notes: Note[] }> {
+    return this.post<{ consolidation: Consolidation; notes: Note[] }>(`/v1/consolidations/${encodeURIComponent(id)}:adopt`, {});
+  }
+
+  rejectConsolidation(id: Consolidation["id"], reason: string): Promise<Consolidation> {
+    return this.post<Consolidation>(`/v1/consolidations/${encodeURIComponent(id)}:reject`, { reason });
   }
 
   triggers(workspace: WorkspaceId): Promise<Page<TriggerWithNext>> {

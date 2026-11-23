@@ -404,6 +404,50 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE entries ADD COLUMN refs TEXT;
     `,
   },
+  {
+    version: 12,
+    name: "memory-injection-and-consolidation",
+    sql: `
+      -- A reply records which notes and entries were injected into its turn.
+      ALTER TABLE entries ADD COLUMN memory TEXT;
+      -- Notes belong to a workspace; the scope narrows them further.
+      ALTER TABLE notes ADD COLUMN workspace TEXT;
+      UPDATE notes SET workspace = (SELECT id FROM workspaces LIMIT 1) WHERE workspace IS NULL;
+      -- Note history is append-only; the notes row is the current version.
+      CREATE TABLE IF NOT EXISTS note_versions (
+        note TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        pinned INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        cites TEXT NOT NULL,
+        status TEXT NOT NULL,
+        written_by TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (note, version)
+      );
+      -- A staged memory rebuild. Adoption applies the diff only when the live
+      -- notes digest still matches the base digest.
+      CREATE TABLE IF NOT EXISTS consolidations (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        base_digest TEXT NOT NULL,
+        window_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        upserts TEXT NOT NULL,
+        drops TEXT NOT NULL,
+        violations TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS consolidations_workspace ON consolidations(workspace, created_at);
+      CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions(note, version);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

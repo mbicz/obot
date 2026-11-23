@@ -277,7 +277,7 @@ export class Supervisor {
         agent: this.ledger.getAgent(task.agent)!,
         role,
         task,
-        notes: this.ledger.listNotes().data,
+        notes: this.ledger.listNotes({ workspace: task.workspace }).data,
         attention: this.ledger.listAttention({ workspace: task.workspace, state: "open" }).data,
         inputs,
         runs: this.ledger.listRuns(task.id),

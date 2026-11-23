@@ -4,9 +4,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
-  Card, ChatMessage, CompletionContract, Disposition, Entry, EntryId, FeedItem, Grant, Input, InputId,
-  Instant, Mandate, Note, Page, PluginRef, Role, RoleId, Room, RoomId, Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef,
-  SkillId, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Trigger, TriggerId, Workspace, WorkspaceId,
+  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId,
+  FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
+  Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, SubscriptionId, Task, TaskId, TaskState, ThreadKey,
+  Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -91,6 +92,7 @@ export interface AppendRow {
   text: string;
   cards: Card[];
   via: "web" | "api" | "slack-dm";
+  memory?: ChatMemory;
 }
 
 export interface CommandRow {
@@ -127,6 +129,7 @@ interface EntryRow {
   scope: string | null;
   threads: string | null;
   refs: string | null;
+  memory: string | null;
   at: string;
 }
 
@@ -240,6 +243,7 @@ interface AttentionRow {
 
 interface NoteRow {
   id: string;
+  workspace: string | null;
   path: string;
   scope: string;
   pinned: number;
@@ -249,6 +253,21 @@ interface NoteRow {
   status: string;
   written_by: string;
   sha256: string;
+  updated_at: string;
+}
+
+interface ConsolidationRow {
+  id: string;
+  workspace: string;
+  scope: string;
+  base_digest: string;
+  window_json: string;
+  state: string;
+  upserts: string;
+  drops: string;
+  violations: string;
+  trigger: string;
+  created_at: string;
   updated_at: string;
 }
 
@@ -1438,31 +1457,184 @@ export class Ledger {
     return updated;
   }
 
-  // ───────── notes ─────────
+  // ───────── notes and consolidation ─────────
+
+  private toNote(r: NoteRow): Note {
+    return {
+      id: r.id as NoteId,
+      workspace: (r.workspace ?? "") as WorkspaceId,
+      path: r.path,
+      scope: parse<Note["scope"]>(r.scope, { kind: "workspace" }),
+      pinned: Boolean(r.pinned),
+      version: r.version,
+      text: r.text,
+      cites: parse<Note["cites"]>(r.cites, []),
+      status: r.status as Note["status"],
+      writtenBy: parse<Note["writtenBy"]>(r.written_by, { kind: "owner" }),
+      sha256: r.sha256,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  private putNoteVersion(note: Note): void {
+    this.db.query(
+      `INSERT INTO note_versions (note,version,path,scope,pinned,text,cites,status,written_by,sha256,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(note,version) DO UPDATE SET path=excluded.path,scope=excluded.scope,pinned=excluded.pinned,
+         text=excluded.text,cites=excluded.cites,status=excluded.status,written_by=excluded.written_by,
+         sha256=excluded.sha256,updated_at=excluded.updated_at`,
+    ).run(
+      note.id, note.version, note.path, JSON.stringify(note.scope), note.pinned ? 1 : 0, note.text,
+      JSON.stringify(note.cites), note.status, JSON.stringify(note.writtenBy), note.sha256, note.updatedAt,
+    );
+  }
+
+  note(id: NoteId): Note | undefined {
+    const row = this.db.query("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
+    return row ? this.toNote(row) : undefined;
+  }
+
+  noteVersions(id: NoteId): Note[] {
+    const rows = this.db.query("SELECT * FROM note_versions WHERE note = ? ORDER BY version DESC").all(id) as NoteRow[];
+    return rows.map((r) => this.toNote(r));
+  }
 
   upsertNote(input: Omit<Note, "id" | "version" | "sha256" | "updatedAt"> & { id?: string; version?: number }): Note {
     const id = input.id ?? newId("note");
-    const existing = this.db.query("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
+    const existingRow = this.db.query("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
+    const existing = existingRow ? this.toNote(existingRow) : undefined;
     const version = input.version ?? (existing ? existing.version + 1 : 1);
     const at = now();
+    const note: Note = {
+      id: id as NoteId,
+      workspace: input.workspace,
+      path: input.path,
+      scope: input.scope,
+      pinned: input.pinned,
+      version,
+      text: input.text,
+      cites: input.cites,
+      status: input.status,
+      writtenBy: input.writtenBy,
+      sha256: hash(input.text),
+      updatedAt: at,
+    };
+    if (existing) this.putNoteVersion(existing);
     this.db.query(
-      `INSERT INTO notes (id,path,scope,pinned,version,text,cites,status,written_by,sha256,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET path=excluded.path,scope=excluded.scope,pinned=excluded.pinned,version=excluded.version,
-         text=excluded.text,cites=excluded.cites,status=excluded.status,written_by=excluded.written_by,sha256=excluded.sha256,updated_at=excluded.updated_at`,
-    ).run(id, input.path, JSON.stringify(input.scope), input.pinned ? 1 : 0, version, input.text, JSON.stringify(input.cites), input.status, JSON.stringify(input.writtenBy), hash(input.text), at);
-    return this.listNotes().data.find((n) => n.id === id)!;
+      `INSERT INTO notes (id,workspace,path,scope,pinned,version,text,cites,status,written_by,sha256,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET workspace=excluded.workspace,path=excluded.path,scope=excluded.scope,
+         pinned=excluded.pinned,version=excluded.version,text=excluded.text,cites=excluded.cites,
+         status=excluded.status,written_by=excluded.written_by,sha256=excluded.sha256,updated_at=excluded.updated_at`,
+    ).run(
+      note.id, note.workspace, note.path, JSON.stringify(note.scope), note.pinned ? 1 : 0, note.version,
+      note.text, JSON.stringify(note.cites), note.status, JSON.stringify(note.writtenBy), note.sha256, note.updatedAt,
+    );
+    this.putNoteVersion(note);
+    return note;
   }
 
-  listNotes(): Page<Note> {
-    const rows = this.db.query("SELECT * FROM notes WHERE status = 'active' ORDER BY pinned DESC, updated_at DESC").all() as NoteRow[];
+  retireNote(id: NoteId, reason?: string): Note | undefined {
+    const current = this.note(id);
+    if (!current) return undefined;
+    return this.upsertNote({
+      id,
+      workspace: current.workspace,
+      path: current.path,
+      scope: current.scope,
+      pinned: current.pinned,
+      text: current.text,
+      cites: current.cites,
+      status: "retired",
+      writtenBy: current.writtenBy,
+    });
+  }
+
+  listNotes(filter: { workspace?: WorkspaceId; status?: Note["status"]; path?: string } = {}): Page<Note> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.workspace) { where.push("workspace = ?"); args.push(filter.workspace); }
+    where.push("status = ?"); args.push(filter.status ?? "active");
+    if (filter.path) { where.push("path LIKE ?"); args.push(`${filter.path}%`); }
+    const rows = this.db.query(
+      `SELECT * FROM notes ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY pinned DESC, updated_at DESC LIMIT 200`,
+    ).all(...(args as never[])) as NoteRow[];
+    return { data: rows.map((r) => this.toNote(r)) };
+  }
+
+  /** Digest of the active notes set; consolidation adoption is conditional on it. */
+  notesDigest(workspace: WorkspaceId): string {
+    const notes = this.listNotes({ workspace }).data
+      .slice()
+      .sort((a, b) => a.id.localeCompare(b.id));
+    return hash(notes.map((note) => `${note.id}:${note.version}:${note.sha256}`).join("|"));
+  }
+
+  createConsolidation(input: {
+    workspace: WorkspaceId;
+    scope: Scope;
+    baseDigest: string;
+    window: Consolidation["window"];
+    state: Consolidation["state"];
+    upserts: Consolidation["upserts"];
+    drops: Consolidation["drops"];
+    violations: string[];
+    trigger: Consolidation["trigger"];
+  }): Consolidation {
+    const id = newId("cons") as ConsolidationId;
+    const at = now();
+    this.db.query(
+      `INSERT INTO consolidations (id,workspace,scope,base_digest,window_json,state,upserts,drops,violations,trigger,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.workspace, JSON.stringify(input.scope), input.baseDigest, JSON.stringify(input.window),
+      input.state, JSON.stringify(input.upserts), JSON.stringify(input.drops), JSON.stringify(input.violations),
+      input.trigger, at, at,
+    );
+    return this.getConsolidation(id)!;
+  }
+
+  getConsolidation(id: ConsolidationId): Consolidation | undefined {
+    const r = this.db.query("SELECT * FROM consolidations WHERE id = ?").get(id) as ConsolidationRow | null;
+    if (!r) return undefined;
     return {
-      data: rows.map((r) => ({
-        id: r.id as Note["id"], path: r.path, scope: parse<Note["scope"]>(r.scope, { kind: "workspace" }),
-        pinned: Boolean(r.pinned), version: r.version, text: r.text, cites: parse<Note["cites"]>(r.cites, []),
-        status: r.status as Note["status"], writtenBy: parse<Note["writtenBy"]>(r.written_by, { kind: "owner" }),
-        sha256: r.sha256, updatedAt: r.updated_at,
-      })),
+      id: r.id as ConsolidationId,
+      scope: parse<Scope>(r.scope, { kind: "workspace" }),
+      baseDigest: r.base_digest,
+      window: parse<Consolidation["window"]>(r.window_json, { fromSeq: 0, toSeq: 0 }),
+      state: r.state as Consolidation["state"],
+      upserts: parse<Consolidation["upserts"]>(r.upserts, []),
+      drops: parse<Consolidation["drops"]>(r.drops, []),
+      violations: parse<string[]>(r.violations, []),
+      trigger: r.trigger as Consolidation["trigger"],
     };
+  }
+
+  listConsolidations(filter: { workspace?: WorkspaceId; state?: Consolidation["state"] } = {}): Page<Consolidation> {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.workspace) { where.push("workspace = ?"); args.push(filter.workspace); }
+    if (filter.state) { where.push("state = ?"); args.push(filter.state); }
+    const rows = this.db.query(
+      `SELECT * FROM consolidations ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT 50`,
+    ).all(...(args as never[])) as ConsolidationRow[];
+    return { data: rows.map((r) => this.getConsolidation(r.id as ConsolidationId)!).filter(Boolean) };
+  }
+
+  updateConsolidation(id: ConsolidationId, patch: Partial<Pick<Consolidation, "state" | "upserts" | "drops" | "violations">>): Consolidation | undefined {
+    const current = this.getConsolidation(id);
+    if (!current) return undefined;
+    this.db.query(
+      "UPDATE consolidations SET state=?, upserts=?, drops=?, violations=?, updated_at=? WHERE id=?",
+    ).run(
+      patch.state ?? current.state,
+      JSON.stringify(patch.upserts ?? current.upserts),
+      JSON.stringify(patch.drops ?? current.drops),
+      JSON.stringify(patch.violations ?? current.violations),
+      now(),
+      id,
+    );
+    return this.getConsolidation(id);
   }
 
   // ───────── grants & actions ─────────
@@ -1620,13 +1792,16 @@ export class Ledger {
 
   private appendRow(row: AppendRow, at: Instant): { seq: Seq; at: Instant; event: ServerEvent } {
     const result = this.db.query(
-      "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,scope,threads,refs,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-    ).run(row.id, row.workspace, row.room ?? null, row.kind, row.actor, row.text, JSON.stringify(row.cards), row.via, null, null, null, at);
+      "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,scope,threads,refs,memory,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(
+      row.id, row.workspace, row.room ?? null, row.kind, row.actor, row.text, JSON.stringify(row.cards),
+      row.via, null, null, null, row.memory ? JSON.stringify(row.memory) : null, at,
+    );
     const entrySeq = Number(result.lastInsertRowid);
     if (row.kind === "chat.owner") {
       const entry = this.toEntry({
         seq: entrySeq, ...row, room: row.room ?? null, cards: JSON.stringify(row.cards),
-        scope: null, threads: null, refs: null, at,
+        scope: null, threads: null, refs: null, memory: row.memory ? JSON.stringify(row.memory) : null, at,
       });
       const event: ServerEvent = { type: "entry.appended", seq: 0, entry };
       const eventSeq = this.insertEvent("entry.appended", row.workspace, event as unknown as Record<string, unknown>, at);
@@ -1693,7 +1868,7 @@ export class Ledger {
         seq, id: "", workspace: input.workspace, room: null, kind: input.kind, actor: input.actor,
         text: input.text, cards: JSON.stringify(input.cards ?? []), via: input.via ?? "api",
         scope: JSON.stringify(input.scope ?? { kind: "workspace" }), threads: JSON.stringify(input.threads ?? []),
-        refs: JSON.stringify(input.refs ?? []), at,
+        refs: JSON.stringify(input.refs ?? []), memory: null, at,
       });
       this.insertEvent("entry.appended", input.workspace, { entry } as unknown as Record<string, unknown>, at);
       return entry;
@@ -1827,6 +2002,21 @@ export class Ledger {
     return r ? this.toChat(r) : undefined;
   }
 
+  /** Recent ledger entries for a workspace, newest first. */
+  recentEntries(workspace: WorkspaceId, limit = 100): Entry[] {
+    const rows = this.db.query(
+      "SELECT * FROM entries WHERE workspace = ? ORDER BY seq DESC LIMIT ?",
+    ).all(workspace, limit) as EntryRow[];
+    return rows.map((r) => this.toEntry(r));
+  }
+
+  entriesSince(workspace: WorkspaceId, after: Seq, limit = 200): Entry[] {
+    const rows = this.db.query(
+      "SELECT * FROM entries WHERE workspace = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+    ).all(workspace, after, limit) as EntryRow[];
+    return rows.map((r) => this.toEntry(r));
+  }
+
   /** Durable observations scoped to a task, newest first. Evidence, not an agent claim. */
   observationsFor(taskId: TaskId): Entry[] {
     const task = this.getTask(taskId);
@@ -1852,6 +2042,7 @@ export class Ledger {
       text: r.text,
       cards: parse<Card[]>(r.cards, []),
       via: r.via as ChatMessage["via"],
+      memory: parse<ChatMemory | undefined>(r.memory, undefined),
       at: r.at,
     };
   }

@@ -10,6 +10,7 @@ import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry } from "../s
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
+import { MemoryService } from "../server/memory.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
 import type { Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
@@ -107,13 +108,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations"]) {
       expect(names).toContain(name);
     }
   });
@@ -524,6 +525,94 @@ describe("direct ACP runtime", () => {
     const second = await runtime.prompt(spec, resumed, "continue", ctx);
     expect(second.text).toContain("HISTORY:1");
     await runtime.close(resumed);
+  });
+});
+
+describe("memory and dreaming", () => {
+  test("owner remember and forget are durable commands", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger, { provider });
+    const chat = new ChatService(ledger, provider, memory);
+    const ws = ledger.createWorkspace("Memory commands", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+
+    const remembered = await chat.submit({
+      id: "in_remember", workspace: ws.id, room: lobby.id,
+      text: "remember that the deploy target is staging", via: "api",
+    });
+    expect(remembered.text).toContain("Remembered");
+    const notes = ledger.listNotes({ workspace: ws.id }).data;
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.pinned).toBe(true);
+    expect(notes[0]!.text).toContain("staging");
+    expect(notes[0]!.writtenBy.kind).toBe("owner");
+
+    const forgotten = await chat.submit({
+      id: "in_forget", workspace: ws.id, room: lobby.id,
+      text: "forget the deploy target", via: "api",
+    });
+    expect(forgotten.text).toContain("Forgotten");
+    expect(ledger.listNotes({ workspace: ws.id }).data).toHaveLength(0);
+    expect(ledger.listNotes({ workspace: ws.id, status: "retired" }).data).toHaveLength(1);
+  });
+
+  test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger, { provider });
+    const ws = ledger.createWorkspace("Dream", "app");
+    const note = memory.remember(ws.id, "The owner prefers short replies.");
+    ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "ci-green passed on main",
+      scope: { kind: "workspace" },
+    });
+
+    const consolidation = await memory.dream(ws.id, "manual", { autoAdopt: true });
+    expect(consolidation.state).toBe("adopted");
+    const notes = ledger.listNotes({ workspace: ws.id }).data;
+    expect(notes.some((entry) => entry.id === note.id && entry.pinned)).toBe(true);
+    expect(notes.some((entry) => entry.text.includes("ci-green"))).toBe(true);
+    memory.remember(ws.id, "The owner prefers short replies.");
+    expect(ledger.noteVersions(note.id).length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("injection retrieves a remembered fact and is attached to the reply", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger, { provider });
+    const chat = new ChatService(ledger, provider, memory);
+    const ws = ledger.createWorkspace("Injection", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+    const note = memory.remember(ws.id, "The deploy target is staging.");
+
+    const injection = await memory.inject(ws.id, "What is the deploy target?");
+    expect(injection.text).toContain("staging");
+    expect(injection.memory.notes).toContain(note.id);
+
+    const reply = await chat.submit({
+      id: "in_inject", workspace: ws.id, room: lobby.id,
+      text: "What is the deploy target?", via: "api",
+    });
+    expect(reply.memory?.notes).toContain(note.id);
+    expect(reply.memory?.bytes).toBeGreaterThan(0);
+  });
+
+  test("recall returns notes and ledger entries with scores", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const ws = ledger.createWorkspace("Recall", "app");
+    memory.remember(ws.id, "The release checklist is in docs/release.md.");
+    ledger.appendLedgerEntry({ workspace: ws.id, kind: "observation", actor: "owner", text: "release 1.4 shipped" });
+
+    const hits = memory.recall(ws.id, "release checklist");
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]!.kind === "note" || hits[0]!.kind === "observation").toBe(true);
+    expect(hits[0]!.score).toBeGreaterThan(0);
   });
 });
 

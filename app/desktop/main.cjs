@@ -1,0 +1,101 @@
+const { app, BrowserWindow, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const { existsSync } = require("node:fs");
+const { join, resolve } = require("node:path");
+
+const root = process.env.OBOT_ROOT || resolve(__dirname, "../..");
+const serverPort = Number(process.env.OBOT_PORT || 8787);
+const studioPort = Number(process.env.OBOT_STUDIO_PORT || 5174);
+const dbPath = process.env.OBOT_DB || join(app.getPath("userData"), "obot.db");
+const children = [];
+let window;
+
+function start(command, args, cwd, env) {
+  const child = spawn(command, args, {
+    cwd,
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(`[obot] ${chunk}`));
+  child.stderr.on("data", (chunk) => process.stderr.write(`[obot] ${chunk}`));
+  child.on("exit", (code) => {
+    if (!app.isQuitting && code !== 0) console.error(`[obot] child exited with ${code}`);
+  });
+  children.push(child);
+  return child;
+}
+
+async function waitFor(url, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      // server is still starting
+    }
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
+  }
+  throw new Error(`timed out waiting for ${url}`);
+}
+
+async function boot() {
+  const bun = process.env.OBOT_BUN || "bun";
+  const serverEntry = join(root, "app", "server", "index.ts");
+  const studioDir = join(root, "app", "studio");
+  if (!existsSync(serverEntry) || !existsSync(join(studioDir, "serve.ts"))) {
+    throw new Error(`obot root not found at ${root}. Set OBOT_ROOT to the repository root.`);
+  }
+
+  start(bun, ["server/index.ts"], join(root, "app"), {
+    OBOT_HOST: "127.0.0.1",
+    OBOT_PORT: String(serverPort),
+    OBOT_DB: dbPath,
+    OBOT_RUNTIME: process.env.OBOT_RUNTIME || "completion",
+  });
+  start(bun, ["serve.ts"], studioDir, {
+    OBOT_STUDIO_HOST: "127.0.0.1",
+    OBOT_STUDIO_PORT: String(studioPort),
+    OBOT_API: `http://127.0.0.1:${serverPort}`,
+  });
+
+  await waitFor(`http://127.0.0.1:${serverPort}/v1/health`);
+  await waitFor(`http://127.0.0.1:${studioPort}/`);
+
+  window = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 980,
+    minHeight: 640,
+    title: "obot",
+    backgroundColor: "#0a0a0c",
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  window.loadURL(`http://127.0.0.1:${studioPort}/`);
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  window.on("closed", () => { window = undefined; });
+}
+
+app.whenReady().then(boot).catch((error) => {
+  console.error(`[obot] desktop boot failed: ${error}`);
+  app.quit();
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  app.isQuitting = true;
+  for (const child of children) {
+    try { child.kill("SIGTERM"); } catch { /* already gone */ }
+  }
+});

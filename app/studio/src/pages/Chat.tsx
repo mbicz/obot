@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ResponsePartKind, TurnState, type ActiveTurn, type ChatState, type RootState, type Turn } from "@microsoft/agent-host-protocol";
-import type { Agent, ChatMessage, Room, RoomId, Workspace } from "../../../../contract/index.ts";
+import type { Agent, ChatMemory, ChatMessage, Room, RoomId, Workspace } from "../../../../contract/index.ts";
 import { ApiFailure, type ApiClient, type TriggerWithNext } from "../api.ts";
 import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
@@ -102,6 +102,15 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
       input.focus();
       const at = start + token.length;
       input.setSelectionRange(at, at);
+    });
+  };
+
+  const insertCommand = (command: string) => {
+    setDraft(command);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      const at = command.length;
+      inputRef.current?.setSelectionRange(at, at);
     });
   };
 
@@ -368,13 +377,20 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             </button>
           ))}
         </div>
+        <div className="composer-commands" data-testid="composer-commands">
+          <button type="button" className="mention-chip" onClick={() => insertCommand("remember ")}>Remember</button>
+          <button type="button" className="mention-chip" onClick={() => insertCommand("forget ")}>Forget</button>
+          <button type="button" className="mention-chip" onClick={() => insertCommand("dream")}>Dream</button>
+          <button type="button" className="mention-chip" onClick={() => insertCommand("wake @")}>Wake</button>
+          <button type="button" className="mention-chip" onClick={() => insertCommand("watch @")}>Watch</button>
+        </div>
         <form className="composer" onSubmit={submit} data-testid="chat-form">
           <textarea
             ref={inputRef}
             data-testid="chat-input"
             value={draft}
             rows={1}
-            placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention someone`}
+            placeholder={live ? "Steer the live turn…" : `Message ${coordinator}, @mention someone, or say “remember …”`}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (live) steer(); else send(); }
@@ -392,7 +408,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             ? "Enter to steer · Stop to cancel the live turn"
             : activeStuck
               ? "The last turn is taking a while; your next message will queue."
-              : "Enter to send · Shift+Enter for a new line")}
+              : "Enter to send · Shift+Enter for a new line · “remember …” pins a fact")}
         </div>
       </div>
 
@@ -441,7 +457,7 @@ function RestMessage({ message, agents, onAction, onPin }: {
   onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
 }) {
   if (message.from === "owner") return <OwnerBubble text={message.text} at={message.at} />;
-  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} onAction={onAction} onPin={onPin} />;
+  return <AgentBubble agent={message.from} text={message.text} at={message.at} agents={agents} onAction={onAction} onPin={onPin} memory={message.memory} />;
 }
 
 function CompletedTurn({ turn, agents, onAction, onPin }: {
@@ -463,6 +479,7 @@ function CompletedTurn({ turn, agents, onAction, onPin }: {
           agents={agents}
           onAction={onAction}
           onPin={onPin}
+          memory={(part as { _meta?: { memory?: ChatMemory } })._meta?.memory}
         />
       ))}
       {parts.length === 0 && (turn.state === TurnState.Cancelled
@@ -481,13 +498,14 @@ function OwnerBubble({ text, at, pending = false }: { text: string; at?: string;
   );
 }
 
-function AgentBubble({ agent, text, at, agents, onAction, onPin }: {
+function AgentBubble({ agent, text, at, agents, onAction, onPin, memory }: {
   agent?: string;
   text: string;
   at?: string;
   agents: Agent[];
   onAction?: (action: A2uiAction) => void;
   onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
+  memory?: ChatMemory;
 }) {
   const person = agent ? agents.find((entry) => entry.id === agent) : undefined;
   const name = agent ? agentName(agents, agent) : "Coordinator";
@@ -499,6 +517,15 @@ function AgentBubble({ agent, text, at, agents, onAction, onPin }: {
         <Avatar name={name} id={agent ?? "coordinator"} size="sm" state={person?.state} />
         <span className="message-who">{name}</span>
         <span className="message-time">@{handle}{at ? ` · ${formatTime(at)}` : ""}</span>
+        {memory && (memory.notes.length + memory.entries.length) > 0 && (
+          <span
+            className="memory-badge"
+            data-testid="memory-badge"
+            title={memory.labels.join(" · ")}
+          >
+            {memory.notes.length + memory.entries.length} memories
+          </span>
+        )}
       </div>
       <div className="bubble">
         {prose ? <Markdown text={prose} /> : null}
@@ -525,7 +552,15 @@ function LiveTurn({ active, awaitingAck, agents, coordinator, onAction, onPin }:
   return (
     <>
       {parts.map((part) => (
-        <AgentBubble key={part.id} agent={partSpeaker(part.id, agents)} text={part.content} agents={agents} onAction={onAction} onPin={onPin} />
+        <AgentBubble
+          key={part.id}
+          agent={partSpeaker(part.id, agents)}
+          text={part.content}
+          agents={agents}
+          onAction={onAction}
+          onPin={onPin}
+          memory={(part as { _meta?: { memory?: ChatMemory } })._meta?.memory}
+        />
       ))}
       {parts.length === 0 && (
         <article className="message message-agent message-live" data-testid="message-live">

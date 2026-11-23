@@ -6,20 +6,26 @@ import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } fro
 import { Supervisor } from "./supervisor.ts";
 import { RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
+import { MemoryService } from "./memory.ts";
+import { Mem0Index } from "./mem0.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Envelope, EntryId, ErrorCode, FeedItem,
-  Health, Input, Page, Role, Room, RoomId, Run, Scope, ServerEvent, Session, Source, Task, Trigger, Workspace,
-  WorkspaceId,
+  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Consolidation, Envelope, EntryId,
+  ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
+  Source, Task, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
 const ledger = new Ledger(cfg, cfg.dbPath);
 const provider = makeProvider(cfg);
-const chatService = new ChatService(ledger, provider);
+const memory = new MemoryService(ledger, {
+  provider,
+  semantic: cfg.mem0 ? new Mem0Index(cfg.mem0) : undefined,
+});
+const chatService = new ChatService(ledger, provider, memory);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
 const ambient = new AmbientLoop(ledger, supervisor, provider);
@@ -608,6 +614,117 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     });
     flush();
     return json(entry, 201);
+  }
+
+  // ───────── memory: notes, recall, consolidation ─────────
+
+  if (path === "/v1/notes" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
+    if (!workspace) return apiError("bad_request", "workspace is required", 400);
+    const status = (url.searchParams.get("status") ?? undefined) as Note["status"] | undefined;
+    const pathFilter = url.searchParams.get("path") ?? undefined;
+    return json(ledger.listNotes({ workspace, status, path: pathFilter }));
+  }
+
+  const noteVersionsMatch = /^\/v1\/notes\/([^/:]+)\/versions$/.exec(path);
+  if (noteVersionsMatch && method === "GET") {
+    const id = decodeURIComponent(noteVersionsMatch[1]!) as Note["id"];
+    if (!ledger.note(id)) return apiError("not_found", "Note not found", 404);
+    return json(ledger.noteVersions(id));
+  }
+
+  const noteRetireMatch = /^\/v1\/notes\/([^/:]+):retire$/.exec(path);
+  if (noteRetireMatch && method === "POST") {
+    const id = decodeURIComponent(noteRetireMatch[1]!) as Note["id"];
+    const body = await readBody(req);
+    const note = ledger.retireNote(id, typeof body?.reason === "string" ? body.reason : undefined);
+    if (!note) return apiError("not_found", "Note not found", 404);
+    flush();
+    return json(note);
+  }
+
+  const noteMatch = /^\/v1\/notes\/([^/:]+)$/.exec(path);
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1]!) as Note["id"];
+    if (method === "GET") {
+      const note = ledger.note(id);
+      return note ? json(note) : apiError("not_found", "Note not found", 404);
+    }
+    if (method === "PUT") {
+      const body = await readBody(req);
+      if (!body || typeof body.workspace !== "string" || typeof body.path !== "string" || typeof body.text !== "string") {
+        return apiError("bad_request", "workspace, path and text are required", 400);
+      }
+      const current = ledger.note(id);
+      if (body.ifSha256 && current && body.ifSha256 !== current.sha256) {
+        return apiError("precondition_failed", "Note changed since it was read", 412);
+      }
+      const note = ledger.upsertNote({
+        id,
+        workspace: body.workspace as WorkspaceId,
+        path: body.path,
+        scope: (body.scope as Scope) ?? current?.scope ?? { kind: "workspace" },
+        pinned: body.pinned === undefined ? current?.pinned ?? false : Boolean(body.pinned),
+        text: body.text,
+        cites: Array.isArray(body.cites) ? body.cites.filter((cite): cite is EntryId => typeof cite === "string") : current?.cites ?? [],
+        status: "active",
+        writtenBy: { kind: "owner" },
+      });
+      flush();
+      return json(note);
+    }
+  }
+
+  if (path === "/v1/recall" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || typeof body.query !== "string") {
+      return apiError("bad_request", "workspace and query are required", 400);
+    }
+    const hits: RecallHit[] = memory.recall(body.workspace as WorkspaceId, body.query, {
+      limit: Number(body.limit ?? 12) || 12,
+      scope: body.scope as Scope | undefined,
+    });
+    return json(hits);
+  }
+
+  if (path === "/v1/consolidations" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
+    if (!workspace) return apiError("bad_request", "workspace is required", 400);
+    const state = (url.searchParams.get("state") ?? undefined) as Consolidation["state"] | undefined;
+    return json(ledger.listConsolidations({ workspace, state }));
+  }
+  if (path === "/v1/consolidations" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string") return apiError("bad_request", "workspace is required", 400);
+    const consolidation = await memory.dream(body.workspace as WorkspaceId, "manual", { autoAdopt: true });
+    flush();
+    return json(consolidation, 201);
+  }
+
+  const consolidationAdoptMatch = /^\/v1\/consolidations\/([^/:]+):adopt$/.exec(path);
+  if (consolidationAdoptMatch && method === "POST") {
+    const result = memory.adopt(decodeURIComponent(consolidationAdoptMatch[1]!) as Consolidation["id"]);
+    if (!result) return apiError("not_found", "Consolidation not found", 404);
+    flush();
+    return json(result);
+  }
+
+  const consolidationRejectMatch = /^\/v1\/consolidations\/([^/:]+):reject$/.exec(path);
+  if (consolidationRejectMatch && method === "POST") {
+    const body = await readBody(req);
+    const consolidation = memory.reject(
+      decodeURIComponent(consolidationRejectMatch[1]!) as Consolidation["id"],
+      typeof body?.reason === "string" ? body.reason : "rejected by owner",
+    );
+    if (!consolidation) return apiError("not_found", "Consolidation not found", 404);
+    flush();
+    return json(consolidation);
+  }
+
+  const consolidationMatch = /^\/v1\/consolidations\/([^/:]+)$/.exec(path);
+  if (consolidationMatch && method === "GET") {
+    const consolidation = ledger.getConsolidation(decodeURIComponent(consolidationMatch[1]!) as Consolidation["id"]);
+    return consolidation ? json(consolidation) : apiError("not_found", "Consolidation not found", 404);
   }
 
   if (path === "/v1/stream" && method === "GET") return sse(req, url);

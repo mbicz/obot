@@ -658,6 +658,7 @@ export class Ahp {
           kind: ResponsePartKind.Markdown as const,
           id: `part_${reply.from}_${reply.id}`,
           content: reply.text,
+          ...(reply.memory ? { _meta: { memory: reply.memory } } : {}),
         });
         cursor++;
       }
@@ -761,6 +762,9 @@ export class Ahp {
                 kind: ResponsePartKind.Markdown,
                 id: `part_${event.item.agent}_${replyId}`,
                 content: event.item.text,
+                ...(this.ledger.messageById(replyId)?.memory
+                  ? { _meta: { memory: this.ledger.messageById(replyId)!.memory } }
+                  : {}),
               },
             },
           },

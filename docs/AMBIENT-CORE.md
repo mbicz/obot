@@ -298,6 +298,24 @@ disconnect between `chat/responsePart` and `chat/turnComplete` cannot skip the
 completion. Failures are ephemeral and not replayed. `createSession`, `createChat`, `completions`,
 `dispose*`, resources, terminals, automations and OAuth remain later slices.
 
+## Memory and dreaming
+
+Memory is a projection over the ledger, not a static prompt prefix.
+
+- `app/server/memory.ts` owns notes, the dream cycle, retrieval and owner
+  commands. `app/server/mem0.ts` is an optional semantic index; the ledger is
+  still the source of truth.
+- `remember` writes a pinned owner note and cites the owner entry. `forget`
+  retires the matching note. `dream` stages a consolidation over entries since
+  the last window; every upsert cites ledger entries, and omitted notes carry
+  forward. Pinned owner notes are never dropped.
+- Consolidation adoption is conditional on the live notes digest. A changed
+  digest marks the consolidation `stale` instead of overwriting newer notes.
+- `MemoryService.inject` retrieves notes and recent entries per turn and sends
+  them as a separate system message after the stable prefix. The reply stores the
+  trace on `ChatMessage.memory`.
+- Migration v12 adds `entries.memory`, `note_versions` and `consolidations`.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -359,7 +377,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 45 tests pass, 252 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 49 tests pass, 273 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -383,7 +401,7 @@ Measured results on 2026-11-20:
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 49 checks. It
+- `app/studio` gate: VERIFIED, 54 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
@@ -393,7 +411,7 @@ Measured results on 2026-11-20:
   reset it to the default profile, create a bot, save an explicit event subscription, save
   injected skills in the manifest, create a child, and create a schedule and task through
   the Management API.
-- Contract: typecheck, check (80 requirements / 143 operations), generated-file check, and
+- Contract: typecheck, check (80 requirements / 143 operations, 180 schemas), generated-file check, and
   Redocly lint pass.
 
 Real external checks:

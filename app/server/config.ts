@@ -22,6 +22,8 @@ export interface Config {
   cliAllow: string[];
   envAllow: string[];
   actionCommand?: string[];
+  /** Optional semantic memory index (mem0 or a compatible REST service). */
+  mem0?: { url: string; key?: string };
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -116,5 +118,8 @@ export function loadConfig(): Config {
     cliAllow: list(process.env.OBOT_CLI_ALLOW, ["opencode", "codex", "claude", "bun", "node"]),
     envAllow: list(process.env.OBOT_ENV_ALLOW, ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,
+    mem0: process.env.OBOT_MEM0_URL
+      ? { url: process.env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: process.env.OBOT_MEM0_KEY }
+      : undefined,
   };
 }
