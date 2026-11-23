@@ -44,6 +44,9 @@ bun run bundle
 assembles `release/obot.app` around the local Electron runtime. It also creates
 `release/obot.dmg` and ad-hoc signs the app for local use.
 
+The repository contains source only. `app/desktop/build/` and
+`app/desktop/release/` are generated locally and gitignored; do not commit them.
+
 The packaged app reads the same environment variables as the development shell.
 It runs `Contents/Resources/build/obot-server` and `obot-studio`; the Studio assets
 live next to them and are passed through `OBOT_STUDIO_DIST`.

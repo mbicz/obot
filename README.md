@@ -10,7 +10,25 @@ rooms. The ledger is the truth.
 
 ## Quick start
 
-### Desktop app
+### Desktop app (from source)
+
+Run the Electron shell directly against the source tree:
+
+```sh
+bun install
+bun run --cwd app/studio build
+cd app/desktop
+bun install
+bun run start
+```
+
+If you launch from outside the repository, point it at the source root:
+
+```sh
+OBOT_ROOT="$(git -C /path/to/obot rev-parse --show-toplevel)" bun run start
+```
+
+Build a local distributable bundle (the repo does **not** contain built binaries):
 
 ```sh
 cd app/desktop
@@ -20,9 +38,10 @@ open release/obot.app
 ```
 
 `bun run bundle` builds the Studio, compiles the server and Studio into standalone
-Bun binaries, assembles `obot.app`, and creates `release/obot.dmg`. The app starts
-its own local server and opens the Studio in a native window. Data lives in the
-Electron user data directory unless `OBOT_DB` is set.
+Bun binaries, assembles `app/desktop/release/obot.app`, and creates
+`app/desktop/release/obot.dmg`. Both paths are gitignored. The app starts its own
+local server and opens the Studio in a native window. Data lives in the Electron
+user data directory unless `OBOT_DB` is set.
 
 ### Docker
 
