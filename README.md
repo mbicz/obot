@@ -12,6 +12,7 @@ The two wire APIs share one ledger: **Management** `/v1` (REST/OpenAPI) creates 
 
 | Start here | |
 |---|---|
+| [`docs/PITCH.md`](docs/PITCH.md) | the one-liner, problem, product, moat and status |
 | [`docs/DEMO.md`](docs/DEMO.md) | the five-minute YC demo script |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, user-story and technology comparison, next paths |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | the implemented core vertical: ports/adapters, durable invariants, inference paths, configuration, running, verification, gaps |
