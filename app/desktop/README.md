@@ -33,6 +33,20 @@ stops the child server and Studio processes.
 
 ## Packaging
 
-`electron-builder` is not configured yet. The shell is intentionally thin: the
-backend and Studio remain the product surfaces, and the desktop package only
-provides process lifecycle and a window.
+```sh
+cd app/desktop
+bun install
+bun run bundle
+```
+
+`bundle.sh` builds the Studio, compiles `app/server/index.ts` and
+`app/studio/serve.ts` into standalone Bun binaries, copies the Studio assets, and
+assembles `release/obot.app` around the local Electron runtime. It also creates
+`release/obot.dmg` and ad-hoc signs the app for local use.
+
+The packaged app reads the same environment variables as the development shell.
+It runs `Contents/Resources/build/obot-server` and `obot-studio`; the Studio assets
+live next to them and are passed through `OBOT_STUDIO_DIST`.
+
+The shell is intentionally thin: the backend and Studio remain the product
+surfaces, and the desktop package only provides process lifecycle and a window.

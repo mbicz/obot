@@ -41,22 +41,28 @@ async function waitFor(url, timeoutMs = 30_000) {
 
 async function boot() {
   const bun = process.env.OBOT_BUN || "bun";
+  const packaged = app.isPackaged;
+  const bundleDir = packaged ? join(process.resourcesPath, "build") : undefined;
   const serverEntry = join(root, "app", "server", "index.ts");
   const studioDir = join(root, "app", "studio");
-  if (!existsSync(serverEntry) || !existsSync(join(studioDir, "serve.ts"))) {
+  if (!packaged && (!existsSync(serverEntry) || !existsSync(join(studioDir, "serve.ts")))) {
     throw new Error(`obot root not found at ${root}. Set OBOT_ROOT to the repository root.`);
   }
+  if (packaged && (!existsSync(join(bundleDir, "obot-server")) || !existsSync(join(bundleDir, "obot-studio")))) {
+    throw new Error(`bundled obot runtime not found at ${bundleDir}`);
+  }
 
-  start(bun, ["server/index.ts"], join(root, "app"), {
+  start(packaged ? join(bundleDir, "obot-server") : bun, packaged ? [] : ["server/index.ts"], packaged ? bundleDir : join(root, "app"), {
     OBOT_HOST: "127.0.0.1",
     OBOT_PORT: String(serverPort),
     OBOT_DB: dbPath,
     OBOT_RUNTIME: process.env.OBOT_RUNTIME || "completion",
   });
-  start(bun, ["serve.ts"], studioDir, {
+  start(packaged ? join(bundleDir, "obot-studio") : bun, packaged ? [] : ["serve.ts"], packaged ? bundleDir : studioDir, {
     OBOT_STUDIO_HOST: "127.0.0.1",
     OBOT_STUDIO_PORT: String(studioPort),
     OBOT_API: `http://127.0.0.1:${serverPort}`,
+    OBOT_STUDIO_DIST: packaged ? join(bundleDir, "dist") : undefined,
   });
 
   await waitFor(`http://127.0.0.1:${serverPort}/v1/health`);

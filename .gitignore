@@ -1,5 +1,7 @@
 node_modules/
 app/studio/dist/
+app/desktop/build/
+app/desktop/release/
 /.artifacts/
 *.sqlite
 *.sqlite-*

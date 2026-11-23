@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { pathToFileURL } from "node:url";
 
 /**
  * Studio static server + same-origin proxy.
@@ -18,7 +19,9 @@ const contentTypes: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-const dist = new URL("./dist/", import.meta.url);
+const dist = process.env.OBOT_STUDIO_DIST
+  ? pathToFileURL(`${process.env.OBOT_STUDIO_DIST.replace(/\/+$/, "")}/`)
+  : new URL("./dist/", import.meta.url);
 const port = Number(Bun.env.OBOT_STUDIO_PORT ?? 5174);
 const host = Bun.env.OBOT_STUDIO_HOST ?? "127.0.0.1";
 const backend = (Bun.env.OBOT_API ?? "http://127.0.0.1:8787").replace(/\/+$/, "");
