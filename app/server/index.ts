@@ -1,7 +1,7 @@
 import { loadConfig } from "./config.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
-import { makeProvider } from "./providers.ts";
+import { makeProviders } from "./providers.ts";
 import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
 import { Supervisor } from "./supervisor.ts";
 import { RuntimeRegistry } from "./runtime.ts";
@@ -22,9 +22,11 @@ import type {
 
 const cfg = loadConfig();
 const ledger = new Ledger(cfg, cfg.dbPath);
-const provider = makeProvider(cfg);
+const providers = makeProviders(cfg);
+const provider = providers.brain;
+const smallProvider = providers.small;
 const memory = new MemoryService(ledger, {
-  provider,
+  provider: smallProvider,
   semantic: cfg.mem0 ? new Mem0Index(cfg.mem0) : undefined,
 });
 
@@ -41,7 +43,7 @@ if (cfg.dreamMs > 0) {
 const chatService = new ChatService(ledger, provider, memory);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
-const ambient = new AmbientLoop(ledger, supervisor, provider);
+const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
 chatService.onHandoff = (task) => {
   void supervisor.startTask(task, "start").catch((error) => console.error(`[chat] handoff ${task.id} failed`, error)).finally(flush);
 };
@@ -312,7 +314,7 @@ function health(): Health {
         id: provider.id,
         status: "ok",
         since: bootAt,
-        detail: `provider=${provider.id} model=${cfg.litellm.model}`,
+        detail: `provider=${provider.id} small=${smallProvider.id} model=${cfg.litellm.model}`,
       },
       { kind: "outbox", id: "events", status: "ok", since: bootAt, detail: `seq=${ledger.latestSeq()}` },
     ],
@@ -467,6 +469,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       name: "obot control plane",
       version: "0.2.0",
       provider: provider.id,
+      smallProvider: smallProvider.id,
       model: cfg.litellm.model,
       runtime: cfg.runtimeDefault,
       api: "/v1",
@@ -1706,7 +1709,7 @@ const server = Bun.serve({
   fetch: route,
   websocket: ahp.websocket,
 });
-console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
+console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} small=${smallProvider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
 
 const loopTimer = setInterval(() => {
   void (async () => {
@@ -1726,6 +1729,7 @@ const shutdown = async (): Promise<void> => {
   server.stop(true);
   await supervisor.close();
   await provider.close();
+  if (smallProvider !== provider) await smallProvider.close();
   ledger.close();
   process.exit(0);
 };

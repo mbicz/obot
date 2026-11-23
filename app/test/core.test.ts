@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../server/config.ts";
 import type { InferenceProvider } from "../server/providers.ts";
+import { LocalProvider, makeProviders } from "../server/providers.ts";
 import { Ledger, cronNext, newId } from "../server/ledger.ts";
 import { Supervisor } from "../server/supervisor.ts";
 import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry } from "../server/runtime.ts";
@@ -32,9 +33,12 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     host: "127.0.0.1",
     dbPath: join(dir, "obot.db"),
     provider: "litellm",
+    smallProvider: "litellm",
     litellm: { base: "http://127.0.0.1:1", model: "test-model", key: "test-key" },
+    local: { base: "http://127.0.0.1:8080", model: "local", key: "" },
     acpModel: "test-model",
     runtimeDefault: "fake",
+    cliPreset: "opencode",
     supervisorTickMs: 20,
     watchdogMs: 60_000,
     leaseMs: 60_000,
@@ -569,6 +573,53 @@ describe("CLI shell-out runtime", () => {
     const handle = await runtime.open(spec, ctx);
     await expect(runtime.prompt(spec, handle, "SLEEP", ctx)).rejects.toThrow(/cli_exit_/);
     expect(handle.transcript.some((e) => e.kind === "timeout")).toBe(true);
+  });
+});
+
+describe("provider roles", () => {
+  test("a local OpenAI-compatible runtime serves the small role without a key", async () => {
+    const requests: Array<{ model?: string; auth?: string }> = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const body = (await req.json()) as { model?: string };
+        requests.push({ model: body.model, auth: req.headers.get("authorization") ?? undefined });
+        return Response.json({ choices: [{ message: { content: "local answer" } }] });
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "obot-provider-"));
+    const cfg = config(dir, {
+      provider: "local",
+      smallProvider: "local",
+      local: { base: `http://127.0.0.1:${server.port}`, model: "qwen2.5-1.5b", key: "" },
+    });
+    const providers = makeProviders(cfg);
+    expect(providers.brain).toBeInstanceOf(LocalProvider);
+    expect(providers.small).toBe(providers.brain);
+    const reply = await providers.small.reply([{ role: "user", text: "route this" }]);
+    expect(reply.text).toBe("local answer");
+    expect(requests[0]?.model).toBe("qwen2.5-1.5b");
+    expect(requests[0]?.auth).toBeUndefined();
+    await providers.brain.close();
+    server.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("a distinct small model on the same gateway gets its own instance", () => {
+    const dir = mkdtempSync(join(tmpdir(), "obot-provider-"));
+    const cfg = config(dir, { smallModel: "tiny-model" });
+    const providers = makeProviders(cfg);
+    expect(providers.small).not.toBe(providers.brain);
+    expect(providers.small.label).toContain("tiny-model");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("an ACP brain is reused for the small role instead of spawning twice", () => {
+    const dir = mkdtempSync(join(tmpdir(), "obot-provider-"));
+    const cfg = config(dir, { provider: "acp", smallProvider: "acp" });
+    const providers = makeProviders(cfg);
+    expect(providers.small).toBe(providers.brain);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

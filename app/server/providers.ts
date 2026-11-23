@@ -1,3 +1,4 @@
+import { CLI_PRESETS, normalizeCliOutput } from "./cli.ts";
 import type { Config, ProviderId } from "./config.ts";
 
 export interface Turn {
@@ -37,12 +38,22 @@ export const COORDINATOR_SOUL = [
   "If you do not know, say so plainly.",
 ].join(" ");
 
-export class LitellmProvider implements InferenceProvider {
-  readonly id = "litellm" as const;
+/**
+ * OpenAI-compatible chat completions. LiteLLM, llama.cpp's `llama-server`,
+ * Ollama, LM Studio and most local runtimes speak this exact wire shape, so one
+ * transport serves both a remote gateway and a bundled small model.
+ */
+export class OpenAiCompatibleProvider implements InferenceProvider {
   readonly label: string;
 
-  constructor(private readonly cfg: Config) {
-    this.label = `${cfg.litellm.model} @ ${cfg.litellm.base}`;
+  constructor(
+    readonly id: ProviderId,
+    private readonly base: string,
+    private readonly model: string,
+    private readonly key: string,
+    label?: string,
+  ) {
+    this.label = label ?? `${model} @ ${base}`;
   }
 
   async reply(turns: Turn[], options: ReplyOptions = {}): Promise<Reply> {
@@ -53,14 +64,14 @@ export class LitellmProvider implements InferenceProvider {
     options.signal?.addEventListener("abort", onAbort, { once: true });
     const stream = Boolean(options.onDelta);
     try {
-      const res = await fetch(`${this.cfg.litellm.base}/chat/completions`, {
+      const res = await fetch(`${this.base}/chat/completions`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: `Bearer ${this.cfg.litellm.key}`,
+          ...(this.key ? { authorization: `Bearer ${this.key}` } : {}),
         },
         body: JSON.stringify({
-          model: this.cfg.litellm.model,
+          model: this.model,
           messages: turns.map((t) => ({ role: t.role, content: t.text })),
           max_tokens: 900,
           temperature: 0.4,
@@ -68,7 +79,7 @@ export class LitellmProvider implements InferenceProvider {
         }),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`litellm ${res.status}: ${(await res.text()).slice(0, 500)}`);
+      if (!res.ok) throw new Error(`${this.id} ${res.status}: ${(await res.text()).slice(0, 500)}`);
 
       if (stream && res.body && (res.headers.get("content-type") ?? "").includes("text/event-stream")) {
         const reader = res.body.getReader();
@@ -117,6 +128,24 @@ export class LitellmProvider implements InferenceProvider {
   }
 
   async close(): Promise<void> {}
+}
+
+/** The configured brain model: a LiteLLM gateway in front of any upstream. */
+export class LitellmProvider extends OpenAiCompatibleProvider {
+  constructor(cfg: Config, model = cfg.litellm.model) {
+    super("litellm", cfg.litellm.base, model, cfg.litellm.key);
+  }
+}
+
+/**
+ * A local OpenAI-compatible runtime: llama.cpp (`llama-server`), Ollama, LM Studio
+ * or vLLM. No key by default. This is the small-model slot for routing, dreaming
+ * and any other inference that does not need the big brain.
+ */
+export class LocalProvider extends OpenAiCompatibleProvider {
+  constructor(cfg: Config, model = cfg.local.model) {
+    super("local", cfg.local.base, model, cfg.local.key, `local ${model} @ ${cfg.local.base}`);
+  }
 }
 
 interface AcpRunnerLike {
@@ -180,6 +209,96 @@ export class AcpProvider implements InferenceProvider {
   }
 }
 
-export function makeProvider(cfg: Config): InferenceProvider {
-  return cfg.provider === "acp" ? new AcpProvider(cfg) : new LitellmProvider(cfg);
+/**
+ * CLI harness as an inference provider. This is the escape hatch for a harness
+ * that only exposes `claude -p`, `codex exec` or `opencode run` and has no ACP
+ * server. The prompt is one argv-only child process; output is normalized from
+ * the harness's JSON wrapper.
+ */
+export class CliProvider implements InferenceProvider {
+  readonly id = "cli" as const;
+  readonly label: string;
+
+  constructor(private readonly cfg: Config) {
+    this.label = `${cfg.cliPreset} cli`;
+  }
+
+  async reply(turns: Turn[], options: ReplyOptions = {}): Promise<Reply> {
+    if (options.signal?.aborted) throw new Error("turn cancelled");
+    const preset = CLI_PRESETS[this.cfg.cliPreset] ?? CLI_PRESETS.opencode;
+    const prompt = turns
+      .map((t) => `${t.role === "system" ? "Instructions" : t.role === "user" ? "Owner" : "Assistant"}: ${t.text}`)
+      .join("\n\n");
+    const started = Date.now();
+    const argv = preset.command.map((arg) => arg.replaceAll("{prompt}", prompt));
+    const mode = preset.prompt;
+
+    const proc = Bun.spawn(argv, {
+      cwd: this.cfg.workspaceRoot,
+      env: { ...process.env },
+      stdin: mode === "stdin" ? "pipe" : "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (mode === "stdin" && proc.stdin) {
+      proc.stdin.write(prompt);
+      proc.stdin.end();
+    }
+
+    const timeoutMs = preset.timeoutMs ?? 120_000;
+    const timer = setTimeout(() => proc.kill(), timeoutMs);
+    const onAbort = () => proc.kill();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      if (code !== 0) throw new Error(`cli_exit_${code}: ${stderr.slice(0, 500)}`);
+      const text = normalizeCliOutput(stdout, preset.name);
+      if (!text.trim()) throw new Error(`cli returned an empty turn (${preset.name})`);
+      return { text, ms: Date.now() - started };
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  async close(): Promise<void> {}
 }
+
+export type ProviderRole = "brain" | "small";
+
+/**
+ * Which model a role gets. The brain owns conversation and task execution; the
+ * small role owns routing and dreaming, where a 1–4B local model is enough.
+ */
+export function makeProvider(cfg: Config, role: ProviderRole = "brain"): InferenceProvider {
+  const kind = role === "small" ? cfg.smallProvider : cfg.provider;
+  switch (kind) {
+    case "acp":
+      return new AcpProvider(cfg);
+    case "cli":
+      return new CliProvider(cfg);
+    case "local":
+      return new LocalProvider(cfg, role === "small" ? cfg.smallModel ?? cfg.local.model : cfg.local.model);
+    default:
+      return new LitellmProvider(cfg, role === "small" ? cfg.smallModel ?? cfg.litellm.model : cfg.litellm.model);
+  }
+}
+
+/**
+ * Build both slots. When the small role resolves to the same provider and model
+ * as the brain, the brain instance is reused so an ACP or CLI process is not
+ * spawned twice.
+ */
+export function makeProviders(cfg: Config): { brain: InferenceProvider; small: InferenceProvider } {
+  const brain = makeProvider(cfg, "brain");
+  const sameKind = cfg.smallProvider === cfg.provider;
+  const sameModel = (cfg.smallModel ?? "") === "";
+  const processBacked = cfg.provider === "acp" || cfg.provider === "cli";
+  const reuse = sameKind && (processBacked || sameModel);
+  return { brain, small: reuse ? brain : makeProvider(cfg, "small") };
+}
+

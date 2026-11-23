@@ -41,7 +41,7 @@ export function defaultChoices(cfg: Config): AnyRuntimeChoice[] {
         },
       }];
     case "cli": {
-      const preset = CLI_PRESETS.opencode!;
+      const preset = CLI_PRESETS[cfg.cliPreset] ?? CLI_PRESETS.opencode;
       return [{
         kind: "cli",
         runner: "local",

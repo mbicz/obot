@@ -1,24 +1,24 @@
-ts=2026-11-23T17:14:17.857Z
+ts=2026-11-23T20:27:55.525Z
 verdict=VERIFIED
 checks=64
 PASS backend health — components=5
-PASS provider is litellm — provider=litellm model=deepseek-v4.1-flash-1017
-PASS model is the configured local model — provider=litellm model=deepseek-v4.1-flash-1017
+PASS provider is litellm — provider=litellm small=litellm model=deepseek-v4.1-flash-1017
+PASS model is the configured local model — provider=litellm small=litellm model=deepseek-v4.1-flash-1017
 PASS web index served by separate process
 PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_6142e6a58b0c45b99ae5
-PASS coordinator agent assigned — agt_coord_6142e6a58b0c45b99ae5
+PASS workspace created — ws_0883c3153ba64f0e9736
+PASS coordinator agent assigned — agt_coord_0883c3153ba64f0e9736
 PASS bootstrap creates a demo workspace — 3 agents
 PASS demo workspace has rooms, tasks and memories
 PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_6142e6a58b0c45b99ae5
-PASS reply contains the real model's answer — OBOT-E2E-G3H25AZH
+PASS reply is from the coordinator, not an echo — agt_coord_0883c3153ba64f0e9736
+PASS reply contains the real model's answer — OBOT-E2E-NG6H9XRD
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
@@ -31,19 +31,19 @@ PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-9W4J9A
-PASS event source created — src_b0fbf82c665f43f9a2f5
+PASS CLI client works against the same API — rc=0 out=CLI-9YKYJJ
+PASS event source created — src_01c7f86fe1ad42609d4d
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_a1d0f3f7db3447c4b47a
+PASS subscribed event bot created — agt_614a290efa0a48be9eaa
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_g3h25azh","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_ea369e24b2084e01b3a7"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_ng6h9xrd","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_5f1c8bed0f43468198bc"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — webhook signature mismatch
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_41c8ce6458f9412db6ab"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_00a0d603dff54f4cb78d"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_c2a4e3b699044eaa9441"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_29f710c2acf9426585f7"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS ledger observation is appended
@@ -63,5 +63,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-G3H25AZH
+PASS ACP provider answers end to end — OBOT-ACP-NG6H9XRD
 PASS ACP path sends no greeting — count=2

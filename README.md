@@ -84,7 +84,8 @@ workspace or starts empty.
 - **Evidence, not claims.** A completion contract is verified by an owner answer
   or a task-scoped observation.
 - **Open by construction.** Management REST `/v1`, AHP `/ahp`, MCP, CloudEvents,
-  ACP downstream. SQLite on your machine. Bring any ACP runtime.
+  ACP downstream. SQLite on your machine. Bring any ACP runtime — or a CLI
+  harness, or a local model for routing.
 
 ## The five-minute demo
 
@@ -132,11 +133,36 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_DB` | `~/.local/share/obot/obot.db` | SQLite ledger |
 | `OBOT_TOKEN` | unset | Bearer token; also accepted as a query token |
 | `OBOT_AUTH` | unset | Set to `required` to reject unauthenticated requests |
-| `OBOT_PROVIDER` | `litellm` | Chat provider: `litellm` or `acp` |
+| `OBOT_PROVIDER` | `litellm` | Brain provider: `litellm`, `acp`, `cli` or `local` |
+| `OBOT_SMALL_PROVIDER` | brain provider | Small role (router + dreaming): same four kinds |
+| `OBOT_SMALL_MODEL` | brain model | Model override for the small role |
 | `OBOT_MODEL` | `deepseek-v4.1-flash-1017` | LiteLLM model |
+| `OBOT_LOCAL_BASE` / `OBOT_LOCAL_MODEL` | `http://127.0.0.1:8080` / `local` | Local OpenAI-compatible runtime |
+| `OBOT_CLI` | `opencode` | CLI harness: `opencode`, `codex` or `claude` |
 | `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
+
+### Any inference, anywhere
+
+The brain and the small role (routing and dreaming) are separate. Run both on
+ACP, both on a CLI harness, or split them — a large ACP brain with a local
+1–4B model doing routing:
+
+```sh
+# llama.cpp serving an OpenAI-compatible endpoint
+llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf --port 8080
+
+OBOT_PROVIDER=acp \
+OBOT_SMALL_PROVIDER=local \
+OBOT_LOCAL_BASE=http://127.0.0.1:8080 \
+OBOT_LOCAL_MODEL=qwen2.5-1.5b-instruct \
+bun run --cwd app server
+```
+
+Harnesses without ACP work through `OBOT_PROVIDER=cli` (`claude -p`, `codex
+exec`, `opencode run`). The transport is OpenAI-compatible, so Ollama, LM Studio
+and vLLM drop in unchanged. No model weights are committed to this repo.
 
 Owner tokens are minted in **Settings → Security** and shown once. Webhook
 ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.

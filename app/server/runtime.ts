@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run, RuntimeChoice, RuntimeInfo, Session, TaskId } from "../../contract/index.ts";
 import { AcpRunner } from "../../spikes/outer-loop/src/acp-runner.ts";
+import { CLI_PRESETS, normalizeCliOutput, type CliPreset } from "./cli.ts";
 import type { Config } from "./config.ts";
 import type { InferenceProvider } from "./providers.ts";
+
+export { CLI_PRESETS };
+export type { CliPreset, CliPresetName } from "./cli.ts";
 
 export interface TranscriptEvent {
   kind: string;
@@ -217,47 +221,6 @@ export class DirectAcpRuntime implements RuntimeAdapter {
   }
 }
 
-export interface CliPreset {
-  name: string;
-  command: string[];
-  prompt: "stdin" | "arg" | "file";
-  resume?: string[];
-  sessionPattern?: string;
-  timeoutMs?: number;
-  note: string;
-}
-
-/** Documented presets. Each is argv-only; no shell interpolation anywhere. */
-export const CLI_PRESETS: Record<string, CliPreset> = {
-  opencode: {
-    name: "opencode",
-    command: ["opencode", "run", "--model", "gx10-litellm/deepseek-v4.1-flash-1017", "--format", "json", "{prompt}"],
-    prompt: "arg",
-    resume: ["opencode", "run", "--session", "{session}", "--model", "gx10-litellm/deepseek-v4.1-flash-1017", "--format", "json", "{prompt}"],
-    sessionPattern: "\"(?:sessionID|session_id|id)\"\\s*:\\s*\"([^\"]+)\"",
-    timeoutMs: 180_000,
-    note: "tested against the local DeepSeek model; verify the CLI's JSON/session fields per version",
-  },
-  codex: {
-    name: "codex",
-    command: ["codex", "exec", "--json", "--model", "gx10-litellm/deepseek-v4.1-flash-1017", "-"],
-    prompt: "stdin",
-    resume: ["codex", "exec", "resume", "{session}", "--json", "-"],
-    sessionPattern: "\"session_id\"\\s*:\\s*\"([^\"]+)\"",
-    timeoutMs: 180_000,
-    note: "untested against this host; codex resume syntax varies by version",
-  },
-  claude: {
-    name: "claude",
-    command: ["claude", "-p", "--output-format", "json"],
-    prompt: "stdin",
-    resume: ["claude", "-p", "--resume", "{session}", "--output-format", "json"],
-    sessionPattern: "\"session_id\"\\s*:\\s*\"([^\"]+)\"",
-    timeoutMs: 180_000,
-    note: "untested against this host",
-  },
-};
-
 /**
  * CLI shell-out runtime. Every prompt is one argv-only child process. The session locator
  * is parsed from output and persisted by the supervisor; a later shell-out can resume it.
@@ -368,7 +331,8 @@ export class CliRuntime implements RuntimeAdapter {
       if (found?.[1]) handle.locator = found[1];
     }
     if (code !== 0) throw new Error(`cli_exit_${code}: ${stderr.slice(0, 500)}`);
-    return { text: stdout, stopReason: "end_turn", transcript: [...handle.transcript] };
+    const assistantText = normalizeCliOutput(stdout, basename(argv[0]!));
+    return { text: assistantText, stopReason: "end_turn", transcript: [...handle.transcript] };
   }
 
   async cancel(): Promise<void> {}

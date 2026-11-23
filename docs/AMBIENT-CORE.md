@@ -344,9 +344,14 @@ Memory is a projection over the ledger, not a static prompt prefix.
 | `OBOT_AUTH` | unset | Set to `required` to reject requests without a token |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
-| `OBOT_PROVIDER` | `litellm` | Chat provider: `litellm` or `acp` |
+| `OBOT_PROVIDER` | `litellm` | Brain provider: `litellm`, `acp`, `cli` or `local` |
+| `OBOT_SMALL_PROVIDER` | brain provider | Small role (router + dreaming): same four kinds |
+| `OBOT_SMALL_MODEL` | brain model | Model override for the small role |
 | `OBOT_MODEL` | `deepseek-v4.1-flash-1017` | LiteLLM model |
 | `OBOT_LITELLM_BASE` / `OBOT_LITELLM_KEY` | discovered | LiteLLM endpoint and credential |
+| `OBOT_LOCAL_BASE` | `http://127.0.0.1:8080` | Local OpenAI-compatible runtime (llama.cpp, Ollama, LM Studio) |
+| `OBOT_LOCAL_MODEL` | `local` | Model name sent to the local runtime |
+| `OBOT_CLI` | `opencode` | CLI harness preset: `opencode`, `codex` or `claude` |
 | `OBOT_ACP_MODEL` | `<provider>/<model>` | Model for ACP/CLI runtimes |
 | `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
 | `OBOT_SUPERVISOR_MS` | `1000` | Supervisor + ambient tick |

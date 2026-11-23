@@ -1,19 +1,29 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CLI_PRESETS, type CliPresetName } from "./cli.ts";
 
-export type ProviderId = "litellm" | "acp";
+export type ProviderId = "litellm" | "acp" | "cli" | "local";
 export type RuntimeKind = "fake" | "completion" | "acp" | "cli";
 
 export interface Config {
   port: number;
   host: string;
   dbPath: string;
+  /** The brain: conversation and task execution. */
   provider: ProviderId;
+  /** The small role: routing and dreaming. Defaults to the brain provider. */
+  smallProvider: ProviderId;
+  /** Overrides the model for the small role when it shares a provider kind. */
+  smallModel?: string;
   token?: string;
   litellm: { base: string; model: string; key: string };
+  /** A local OpenAI-compatible runtime such as llama.cpp's `llama-server`. */
+  local: { base: string; model: string; key: string };
   acpModel: string;
   runtimeDefault: RuntimeKind;
+  /** CLI harness used by the CLI provider and the CLI task runtime. */
+  cliPreset: CliPresetName;
   supervisorTickMs: number;
   watchdogMs: number;
   leaseMs: number;
@@ -84,21 +94,42 @@ export function loadConfig(): Config {
   }
 
   base = (base ?? "").replace(/\/+$/, "");
-  if (!base || !key) {
-    throw new Error(
-      `No LiteLLM endpoint for ${model}. Set OBOT_LITELLM_BASE and OBOT_LITELLM_KEY, or configure ${model} in ${cfgPath}.`,
-    );
-  }
 
   const provider = (process.env.OBOT_PROVIDER ?? "litellm") as ProviderId;
-  if (provider !== "litellm" && provider !== "acp") {
-    throw new Error("OBOT_PROVIDER must be 'litellm' or 'acp'");
+  if (!["litellm", "acp", "cli", "local"].includes(provider)) {
+    throw new Error("OBOT_PROVIDER must be 'litellm', 'acp', 'cli' or 'local'");
+  }
+
+  const smallProvider = (process.env.OBOT_SMALL_PROVIDER ?? provider) as ProviderId;
+  if (!["litellm", "acp", "cli", "local"].includes(smallProvider)) {
+    throw new Error("OBOT_SMALL_PROVIDER must be 'litellm', 'acp', 'cli' or 'local'");
   }
 
   const runtimeDefault = (process.env.OBOT_RUNTIME ?? "completion") as RuntimeKind;
   if (!["fake", "completion", "acp", "cli"].includes(runtimeDefault)) {
     throw new Error("OBOT_RUNTIME must be 'fake', 'completion', 'acp' or 'cli'");
   }
+
+  const local = {
+    base: (process.env.OBOT_LOCAL_BASE ?? "http://127.0.0.1:8080").replace(/\/+$/, ""),
+    model: process.env.OBOT_LOCAL_MODEL ?? "local",
+    key: process.env.OBOT_LOCAL_KEY ?? "",
+  };
+
+  // Only the LiteLLM slots and the completion runtime need a gateway endpoint.
+  // A CLI harness, ACP, or a local runtime does not.
+  const needsLitellm = provider === "litellm" || smallProvider === "litellm" || runtimeDefault === "completion";
+  if (needsLitellm && (!base || !key)) {
+    throw new Error(
+      `No LiteLLM endpoint for ${model}. Set OBOT_LITELLM_BASE and OBOT_LITELLM_KEY, or configure ${model} in ${cfgPath}.`,
+    );
+  }
+
+  const cliPreset = (process.env.OBOT_CLI ?? process.env.OBOT_CLI_PRESET ?? "opencode") as CliPresetName;
+  if (!(cliPreset in CLI_PRESETS)) {
+    throw new Error("OBOT_CLI must be 'opencode', 'codex' or 'claude'");
+  }
+  key = key ?? "";
 
   const list = (value: string | undefined, fallback: string[]): string[] =>
     value === undefined ? fallback : value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -110,10 +141,14 @@ export function loadConfig(): Config {
     host: process.env.OBOT_HOST ?? "127.0.0.1",
     dbPath: process.env.OBOT_DB ?? join(home, ".local/share/obot/obot.db"),
     provider,
+    smallProvider,
+    smallModel: process.env.OBOT_SMALL_MODEL || undefined,
     token: process.env.OBOT_TOKEN || undefined,
     litellm: { base, model, key },
+    local,
     acpModel: process.env.OBOT_ACP_MODEL ?? `${providerKey}/${model}`,
     runtimeDefault,
+    cliPreset,
     supervisorTickMs: Number(process.env.OBOT_SUPERVISOR_MS ?? 1000),
     watchdogMs: Number(process.env.OBOT_WATCHDOG_MS ?? 300_000),
     leaseMs: Number(process.env.OBOT_LEASE_MS ?? 60_000),
