@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>obot — agents that remember the work</title>
+  <meta name="description" content="obot is a self-hosted control plane for a team of ambient agents. Rooms, durable tasks, memory that survives sessions, and open protocols." />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #08080a;
+      --surface: #111114;
+      --surface-hi: #17171c;
+      --text: #f2f2f5;
+      --muted: #9a9aa6;
+      --faint: #6b6b77;
+      --signal: #79e0b4;
+      --line: rgba(255,255,255,.09);
+      --line-strong: rgba(255,255,255,.16);
+      --sans: "Inter", "Helvetica Neue", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); background: rgba(8,8,10,.78); border-bottom: 1px solid var(--line); }
+    nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.02em; }
+    .mark { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--signal); font-size: 14px; }
+    .nav-links { display: flex; gap: 22px; font-size: 13px; color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 9px; border: 1px solid var(--line-strong); font-size: 13px; color: var(--text); background: transparent; cursor: pointer; }
+    .btn.primary { background: var(--text); color: #08080a; border-color: var(--text); font-weight: 600; }
+    .btn.small { padding: 7px 12px; font-size: 12px; }
+    .hero { padding: 92px 0 70px; display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: center; }
+    .eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: .16em; color: var(--signal); margin-bottom: 16px; }
+    h1 { font-size: clamp(42px, 6vw, 72px); line-height: 1.02; letter-spacing: -.045em; font-weight: 600; }
+    h1 em { font-family: var(--serif); font-style: italic; font-weight: 400; color: var(--signal); }
+    .lede { margin-top: 22px; font-size: 17px; color: var(--muted); max-width: 560px; }
+    .hero-actions { display: flex; gap: 10px; margin-top: 28px; flex-wrap: wrap; }
+    .hero-note { margin-top: 16px; font-size: 12px; color: var(--faint); }
+    .hero-note code { font-family: var(--mono); font-size: 11px; }
+    .mock { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
+    .mock-top { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--faint); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+    .mock-body { display: grid; grid-template-columns: 1fr 150px; min-height: 340px; }
+    .mock-room { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 92%; }
+    .msg.owner { align-self: flex-end; }
+    .msg .who { font-size: 10px; color: var(--faint); margin-bottom: 4px; }
+    .bubble { padding: 9px 12px; border-radius: 10px; background: var(--surface-hi); border: 1px solid var(--line); font-size: 12.5px; }
+    .msg.owner .bubble { background: rgba(121,224,180,.10); border-color: rgba(121,224,180,.24); }
+    .meta { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 9.5px; color: var(--faint); }
+    .badge { padding: 2px 7px; border: 1px solid rgba(121,224,180,.28); border-radius: 999px; color: var(--signal); font-size: 9px; }
+    .mock-rail { border-left: 1px solid var(--line); padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+    .rail-title { font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--faint); }
+    .person { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+    .avatar { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-hi); border: 1px solid var(--line-strong); font-size: 9px; color: var(--signal); }
+    .person span { color: var(--muted); font-size: 10px; }
+    .composer { margin-top: auto; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-size: 11px; color: var(--faint); }
+    section { padding: 74px 0; border-top: 1px solid var(--line); }
+    .section-head { max-width: 680px; margin-bottom: 34px; }
+    h2 { font-size: clamp(28px, 3.4vw, 40px); letter-spacing: -.03em; font-weight: 600; }
+    .section-head p { margin-top: 12px; color: var(--muted); font-size: 15px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .card h3 { font-size: 14px; margin-bottom: 8px; }
+    .card p { font-size: 12.5px; color: var(--muted); }
+    .card .tag { display: inline-block; margin-bottom: 10px; font-size: 9.5px; text-transform: uppercase; letter-spacing: .12em; color: var(--signal); }
+    .arch { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; align-items: stretch; }
+    .arch .node { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; }
+    .arch .node strong { display: block; font-size: 12px; margin-bottom: 4px; }
+    .arch .node span { color: var(--muted); font-size: 10.5px; }
+    .arch .arrow { display: grid; place-items: center; color: var(--faint); font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--faint); font-weight: 500; }
+    td:first-child { color: var(--text); }
+    td { color: var(--muted); }
+    .yes { color: var(--signal); }
+    .partial { color: #e8c27a; }
+    .no { color: var(--faint); }
+    .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow-x: auto; }
+    pre b { color: var(--signal); font-weight: 500; }
+    .cta { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px; background: linear-gradient(120deg, rgba(121,224,180,.10), var(--surface)); border: 1px solid rgba(121,224,180,.24); border-radius: 14px; }
+    .cta h2 { font-size: 26px; }
+    .cta p { margin-top: 6px; color: var(--muted); font-size: 13px; }
+    footer { padding: 28px 0 46px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11.5px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; padding-top: 60px; }
+      .grid { grid-template-columns: 1fr 1fr; }
+      .arch { grid-template-columns: 1fr; }
+      .arch .arrow { display: none; }
+      .quick { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } .cta { flex-direction: column; align-items: flex-start; } }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="wrap">
+      <a class="brand" href="#"><span class="mark">⬡</span> obot</a>
+      <div class="nav-links">
+        <a href="#product">Product</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#compare">Compare</a>
+        <a href="#start">Quickstart</a>
+        <a href="https://github.com/mbicz/obot">GitHub</a>
+      </div>
+      <a class="btn small primary" href="http://localhost:5174">Open the demo</a>
+    </div>
+  </nav>
+
+  <div class="wrap">
+    <section class="hero" style="border-top:0">
+      <div>
+        <div class="eyebrow">Self-hosted control plane for ambient agents</div>
+        <h1>Your agents, in a room that <em>remembers</em>.</h1>
+        <p class="lede">
+          obot turns events, schedules and mentions into durable tasks, runs them on
+          ACP agents you control, and keeps memory outside every session. You talk to
+          a team in rooms. The ledger is the truth.
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="http://localhost:5174">Try the demo</a>
+          <a class="btn" href="https://github.com/mbicz/obot">Read the code</a>
+        </div>
+        <p class="hero-note">One process · SQLite · REST <code>/v1</code> · AHP <code>/ahp</code> · MCP · CloudEvents · ACP</p>
+      </div>
+      <div class="mock" aria-label="obot room mockup">
+        <div class="mock-top"><span class="dot"></span> Launch · 3 bots · Live</div>
+        <div class="mock-body">
+          <div class="mock-room">
+            <div class="msg owner">
+              <div class="who">You</div>
+              <div class="bubble">Give me the launch status and the one thing you need from me.</div>
+            </div>
+            <div class="msg">
+              <div class="who">Ava · @ava</div>
+              <div class="bubble">Launch is Friday; the deploy target is staging. Milo has the checklist ready and needs your approval. Nia is drafting the launch email.</div>
+              <div class="meta"><span class="badge">2 memories</span><span>just now</span></div>
+            </div>
+            <div class="msg owner">
+              <div class="who">You</div>
+              <div class="bubble">Always use staging for the demo deploy.</div>
+            </div>
+            <div class="msg">
+              <div class="who">Ava · @ava</div>
+              <div class="bubble">Kept. I will use staging and keep that pinned across sessions.</div>
+              <div class="meta"><span class="badge">remembered</span><span>just now</span></div>
+            </div>
+            <div class="composer">Message Ava…</div>
+          </div>
+          <div class="mock-rail">
+            <div class="rail-title">In this room</div>
+            <div class="person"><span class="avatar">A</span><div><strong>Ava</strong><br /><span>coordinator</span></div></div>
+            <div class="person"><span class="avatar">M</span><div><strong>Milo</strong><br /><span>operator</span></div></div>
+            <div class="person"><span class="avatar">N</span><div><strong>Nia</strong><br /><span>engineer</span></div></div>
+            <div class="rail-title" style="margin-top:10px">Needs you</div>
+            <div class="person" style="align-items:flex-start"><span class="avatar">!</span><div><strong>Approve checklist</strong><br /><span>launch gate</span></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="product">
+      <div class="section-head">
+        <h2>What changes when the room remembers</h2>
+        <p>Most agent tools forget between sessions and turn you into the scheduler. obot keeps the outcome, the context and the evidence in one durable ledger.</p>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="tag">Memory</div><h3>Remember without a command</h3><p>“remember”, “always”, “never”, preferences and frustration become pinned facts. A background dream cycle merges them, cites the ledger and never drops what you pinned.</p></div>
+        <div class="card"><div class="tag">Rooms</div><h3>Project rooms and DMs</h3><p>A bot joins a room only when added. Every workspace starts with a coordinator-only Lobby. Mention a bot or let the room lead answer.</p></div>
+        <div class="card"><div class="tag">Ambient</div><h3>Wakes on time and events</h3><p>Time, webhooks, CloudEvents and MCP push normalize into one envelope. Subscriptions decide which bot wakes, before a model call.</p></div>
+        <div class="card"><div class="tag">Work</div><h3>Durable tasks and loops</h3><p>A task survives restarts. Runs are leased and fenced. Every run ends with one typed disposition. Loops stop at a budget and ask you.</p></div>
+        <div class="card"><div class="tag">Trust</div><h3>Evidence, not claims</h3><p>A completion contract is verified by an owner answer or a task-scoped observation. CI and PR adapters write evidence through the same ledger.</p></div>
+        <div class="card"><div class="tag">Open</div><h3>No proprietary client</h3><p>Management REST, AHP 1.1, MCP, CloudEvents and ACP downstream. SQLite on your machine. Bring any ACP runtime.</p></div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="section-head">
+        <h2>One ledger, two wire APIs</h2>
+        <p>The Studio and every client are projections. Agents are projections. The ledger is the source of truth.</p>
+      </div>
+      <div class="arch">
+        <div class="node"><strong>Sources</strong><span>webhooks · CloudEvents · MCP · schedules · rooms</span></div>
+        <div class="arrow">→</div>
+        <div class="node"><strong>Ambient loop</strong><span>allowlists · CEL subscriptions · router · dispositions</span></div>
+        <div class="arrow">→</div>
+        <div class="node"><strong>Tasks &amp; runs</strong><span>leases · fences · recovery · typed dispositions</span></div>
+      </div>
+      <div class="arch" style="margin-top:10px">
+        <div class="node"><strong>Ledger</strong><span>entries · notes · consolidations · attention</span></div>
+        <div class="arrow">↔</div>
+        <div class="node"><strong>Management REST</strong><span><code>/v1</code> · OpenAPI · idempotency</span></div>
+        <div class="arrow">↔</div>
+        <div class="node"><strong>AHP</strong><span><code>/ahp</code> · rooms · turns · cancel/steer</span></div>
+        <div class="arrow">↔</div>
+        <div class="node"><strong>Studio</strong><span>rooms · memory · needs you · tasks</span></div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="section-head">
+        <h2>How it stacks up</h2>
+        <p>Honest comparison against the systems obot borrowed from. Status is relative to the public product notes; none of them were independently tested here.</p>
+      </div>
+      <table>
+        <thead><tr><th>Dimension</th><th>obot</th><th>DeepSeek dsh</th><th>OpenBot</th><th>Grok Bot</th></tr></thead>
+        <tbody>
+          <tr><td>Shared rooms and DMs</td><td class="yes">yes</td><td class="no">single agent</td><td class="yes">rooms</td><td class="partial">one conversation</td></tr>
+          <tr><td>Durable truth</td><td class="yes">SQLite ledger</td><td class="partial">internal</td><td class="partial">service</td><td class="no">proprietary</td></tr>
+          <tr><td>Memory / dreaming</td><td class="partial">notes + dream + injection</td><td class="yes">recall chain</td><td class="partial">8 KiB</td><td class="partial">shared facts</td></tr>
+          <tr><td>Ambient wakes</td><td class="partial">generic intake, adapters missing</td><td class="yes">source → ticket</td><td class="yes">triggers</td><td class="yes">routines</td></tr>
+          <tr><td>Steer / interrupt</td><td class="partial">abort + corrected turn</td><td class="partial">batch routing</td><td class="yes">FIFO queue</td><td class="partial">unknown</td></tr>
+          <tr><td>Open protocols</td><td class="yes">REST, AHP, MCP, CloudEvents, ACP</td><td class="partial">internal</td><td class="no">proprietary</td><td class="no">proprietary</td></tr>
+          <tr><td>Self-hosted</td><td class="yes">one process + SQLite</td><td class="yes">single repo</td><td class="no">hosted</td><td class="no">hosted</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="start">
+      <div class="section-head">
+        <h2>Run it in one process</h2>
+        <p>Bun, SQLite and the Studio. No vector database required; mem0 is optional.</p>
+      </div>
+      <div class="quick">
+        <pre><b>bun install</b>
+<b>bun run --cwd app/studio build</b>
+OBOT_PORT=8787 <b>bun run --cwd app server</b>
+OBOT_STUDIO_PORT=5174 <b>bun run --cwd app/studio serve</b></pre>
+        <pre><b>docker compose up</b>
+# Management API  http://localhost:8787/v1
+# Studio          http://localhost:5174
+# Landing page    http://localhost:5175</pre>
+      </div>
+    </section>
+
+    <section style="border-top:0;padding-top:0">
+      <div class="cta">
+        <div><h2>See the room remember.</h2><p>Load the seeded Acme Launch workspace and ask for the status.</p></div>
+        <a class="btn primary" href="http://localhost:5174">Open the demo</a>
+      </div>
+    </section>
+  </div>
+
+  <footer class="wrap">
+    <span>obot · self-hosted ambient agents</span>
+    <span>REST /v1 · AHP /ahp · MCP · CloudEvents · ACP</span>
+  </footer>
+</body>
+</html>

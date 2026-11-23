@@ -1,0 +1,20 @@
+services:
+  obot:
+    build: .
+    ports:
+      - "8787:8787"
+      - "5174:5174"
+      - "5175:5175"
+    environment:
+      OBOT_RUNTIME: completion
+      OBOT_DB: /data/obot.db
+      # Set OBOT_AUTH=required and a token to lock the API down.
+      # OBOT_AUTH: required
+      # OBOT_TOKEN: change-me
+      # OBOT_MEM0_URL: http://mem0:8000
+    volumes:
+      - obot-data:/data
+    restart: unless-stopped
+
+volumes:
+  obot-data:

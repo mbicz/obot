@@ -10,7 +10,9 @@ import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry } from "../s
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
-import { MemoryService } from "../server/memory.ts";
+import { MemoryService, inferMemory } from "../server/memory.ts";
+import { seedDemo } from "../server/demo.ts";
+import { normalizeSourceEvent } from "../server/sources.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
 import type { Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
@@ -37,6 +39,8 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     watchdogMs: 60_000,
     leaseMs: 60_000,
     maxConcurrentRuns: 2,
+    dreamMs: 0,
+    authRequired: false,
     workspaceRoot: dir,
     cliAllow: ["bun"],
     envAllow: ["PATH", "HOME", "LANG", "TERM", "USER"],
@@ -108,15 +112,29 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens"]) {
       expect(names).toContain(name);
     }
+  });
+
+  test("owner tokens are hashed, resolvable and revocable", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const { token, secret } = ledger.createToken({
+      name: "owner", kind: "owner", scopes: ["admin"], workspaces: "*",
+    });
+    expect(secret.startsWith("obot_")).toBe(true);
+    expect(ledger.tokenBySecret(secret)?.id).toBe(token.id);
+    expect(ledger.tokenBySecret("wrong")).toBeUndefined();
+    expect(ledger.revokeToken(token.id)).toBe(true);
+    expect(ledger.tokenBySecret(secret)).toBeUndefined();
+    expect(ledger.listTokens().data[0]?.id).toBe(token.id);
   });
 
   test("at most one live run per task and stale fences are rejected", () => {
@@ -601,6 +619,26 @@ describe("memory and dreaming", () => {
     expect(reply.memory?.bytes).toBeGreaterThan(0);
   });
 
+  test("ordinary language infers a durable memory without a command prefix", async () => {
+    expect(inferMemory("always use staging for the demo deploy")?.reason).toBe("preference");
+    expect(inferMemory("I already told you the deploy target is staging")?.reason).toBe("frustration");
+    expect(inferMemory("what is the deploy target?")).toBeUndefined();
+
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger, { provider });
+    const chat = new ChatService(ledger, provider, memory);
+    const ws = ledger.createWorkspace("Inferred memory", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+
+    await chat.submit({
+      id: "in_always", workspace: ws.id, room: lobby.id,
+      text: "always use staging for the demo deploy", via: "api",
+    });
+    const notes = ledger.listNotes({ workspace: ws.id }).data;
+    expect(notes.some((note) => note.text.toLowerCase().includes("staging") && note.pinned)).toBe(true);
+  });
+
   test("recall returns notes and ledger entries with scores", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
@@ -613,6 +651,77 @@ describe("memory and dreaming", () => {
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]!.kind === "note" || hits[0]!.kind === "observation").toBe(true);
     expect(hits[0]!.score).toBeGreaterThan(0);
+  });
+});
+
+describe("source normalization", () => {
+  const source = {
+    id: "src_test" as never,
+    workspace: "ws_test" as never,
+    kind: "github" as const,
+    credential: "none",
+    config: {},
+    allow: ["alice"],
+    bots: [],
+    state: "active" as const,
+  };
+
+  test("GitHub pull requests, issues and checks become envelopes", () => {
+    const pr = normalizeSourceEvent(source, {
+      action: "opened",
+      repository: { full_name: "acme/launch" },
+      pull_request: { number: 42, title: "Add the launch page", html_url: "https://github.com/acme/launch/pull/42" },
+    });
+    expect(pr?.kind).toBe("pull_request");
+    expect(pr?.text).toContain("PR #42 opened");
+    expect(pr?.where).toBe("acme/launch");
+
+    const issue = normalizeSourceEvent(source, {
+      action: "labeled",
+      repository: { full_name: "acme/launch" },
+      issue: { number: 7, title: "Login is broken" },
+    });
+    expect(issue?.kind).toBe("issue");
+    expect(issue?.text).toContain("Issue #7 labeled");
+
+    const check = normalizeSourceEvent(source, {
+      repository: { full_name: "acme/launch" },
+      check_run: { name: "build", conclusion: "success" },
+    });
+    expect(check?.kind).toBe("ci");
+    expect(check?.text).toContain("build success");
+  });
+
+  test("Slack messages and Linear issues normalize", () => {
+    const slack = normalizeSourceEvent({ ...source, kind: "slack-socket" }, {
+      type: "event_callback",
+      event: { type: "message", text: "deploy is green", user: "U123", channel: "C9" },
+    });
+    expect(slack?.kind).toBe("message");
+    expect(slack?.actor?.id).toBe("U123");
+
+    const linear = normalizeSourceEvent({ ...source, kind: "linear" }, {
+      data: { identifier: "ENG-12", title: "Ship the launch", url: "https://linear.app/acme/issue/ENG-12" },
+    });
+    expect(linear?.kind).toBe("issue");
+    expect(linear?.text).toContain("ENG-12");
+  });
+});
+
+describe("demo seed", () => {
+  test("a seeded workspace has a team, rooms, tasks and memories", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const seed = seedDemo(ledger, memory, "Demo Co");
+    expect(seed.workspace.name).toBe("Demo Co");
+    expect(seed.agents.map((agent) => agent.name)).toEqual(expect.arrayContaining(["Ava", "Milo", "Nia"]));
+    expect(seed.rooms.some((room) => room.name === "Launch")).toBe(true);
+    expect(seed.rooms.some((room) => room.kind === "dm")).toBe(true);
+    expect(seed.tasks.length).toBeGreaterThanOrEqual(2);
+    expect(seed.notes.length).toBe(3);
+    expect(ledger.listAttention({ workspace: seed.workspace.id, state: "open" }).data.length).toBeGreaterThan(0);
+    expect(ledger.listTriggers({ workspace: seed.workspace.id }).data.some((trigger) => trigger.kind === "schedule")).toBe(true);
   });
 });
 

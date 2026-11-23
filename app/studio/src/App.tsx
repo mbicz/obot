@@ -10,14 +10,17 @@ import { TasksPage } from "./pages/Tasks.tsx";
 import { SchedulesPage } from "./pages/Schedules.tsx";
 import { AgentsPage } from "./pages/Agents.tsx";
 import { MemoryPage } from "./pages/Memory.tsx";
+import { FeedPage } from "./pages/Feed.tsx";
+import { WelcomePage } from "./pages/Welcome.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
 
-type Page = "room" | "agents" | "memory" | "attention" | "tasks" | "schedules" | "settings";
+type Page = "room" | "agents" | "memory" | "activity" | "attention" | "tasks" | "schedules" | "settings";
 
 const NAV: Array<{ id: Page; label: string; hint: string; icon: Parameters<typeof Icon>[0]["name"] }> = [
   { id: "room", label: "Room", hint: "One conversation, every bot", icon: "room" },
   { id: "agents", label: "Bots", hint: "People, profiles and what wakes them", icon: "bot" },
   { id: "memory", label: "Memory", hint: "Facts, citations and the dream cycle", icon: "memory" },
+  { id: "activity", label: "Activity", hint: "Typed results from your agents", icon: "activity" },
   { id: "attention", label: "Needs you", hint: "Owner decisions", icon: "attention" },
   { id: "tasks", label: "Tasks", hint: "Durable work and loops", icon: "task" },
   { id: "schedules", label: "Schedules", hint: "Time-based wakes and checks", icon: "clock" },
@@ -34,6 +37,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const api = useMemo(() => new ApiClient(apiBase, wsToken()), [apiBase]);
   const sessionUrl = ahpUrl ?? defaultAhpUrl(apiBase);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
   const [workspaceId, setWorkspaceId] = useState<string>(initialWorkspaceId ?? "");
   const [page, setPage] = useState<Page>("room");
   const [taskFocus, setTaskFocus] = useState<Task["id"]>();
@@ -57,6 +61,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const loadWorkspaces = async () => {
     const result = await api.workspaces();
     setWorkspaces(result.data);
+    setWorkspacesLoaded(true);
     setWorkspaceId((current) => result.data.some((workspace) => workspace.id === current) ? current : result.data[0]?.id ?? "");
   };
   const workspacePolling = usePolling(loadWorkspaces, 15_000, [api]);
@@ -153,6 +158,19 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const model = runner?.detail?.match(/model=(\S+)/)?.[1] ?? "model —";
   const current = NAV.find((item) => item.id === page)!;
 
+  if (workspacesLoaded && workspaces.length === 0 && !bootError) {
+    return (
+      <WelcomePage
+        api={api}
+        onReady={(created) => {
+          setWorkspaces([created]);
+          setWorkspaceId(created.id);
+          setPage("room");
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <div className="ambient" aria-hidden="true"><i /><i /><i /></div>
@@ -238,6 +256,17 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           )}
           {workspace && page === "memory" && (
             <MemoryPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />
+          )}
+          {workspace && page === "activity" && (
+            <FeedPage
+              api={api}
+              workspace={workspace}
+              onOpenTask={openTask}
+              onAnswerAttention={async (attention, option) => {
+                await api.answerAttention(attention, { text: option, option });
+                refresh();
+              }}
+            />
           )}
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}

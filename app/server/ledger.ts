@@ -7,7 +7,7 @@ import type {
   Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId,
   FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
   Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, SubscriptionId, Task, TaskId, TaskState, ThreadKey,
-  Trigger, TriggerId, Workspace, WorkspaceId,
+  Token, TokenId, TokenScope, Trigger, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -254,6 +254,19 @@ interface NoteRow {
   written_by: string;
   sha256: string;
   updated_at: string;
+}
+
+interface TokenRow {
+  id: string;
+  name: string;
+  kind: string;
+  scopes: string;
+  workspaces: string;
+  secret_hash: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
 }
 
 interface ConsolidationRow {
@@ -1635,6 +1648,64 @@ export class Ledger {
       id,
     );
     return this.getConsolidation(id);
+  }
+
+  // ───────── tokens ─────────
+
+  private toToken(r: TokenRow): Token {
+    return {
+      id: r.id as TokenId,
+      name: r.name,
+      kind: r.kind as Token["kind"],
+      scopes: parse<TokenScope[]>(r.scopes, []),
+      workspaces: parse<Token["workspaces"]>(r.workspaces, "*"),
+      createdAt: r.created_at,
+      expiresAt: r.expires_at ?? undefined,
+      lastUsedAt: r.last_used_at ?? undefined,
+    };
+  }
+
+  createToken(input: {
+    name: string;
+    kind: Token["kind"];
+    scopes: TokenScope[];
+    workspaces: Token["workspaces"];
+    expiresAt?: string;
+  }): { token: Token; secret: string } {
+    const id = newId("tok") as TokenId;
+    const secret = `obot_${crypto.randomUUID().replace(/-/g, "")}`;
+    const at = now();
+    this.db.query(
+      `INSERT INTO tokens (id,name,kind,scopes,workspaces,secret_hash,created_at,expires_at,revoked_at,last_used_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.name, input.kind, JSON.stringify(input.scopes), JSON.stringify(input.workspaces),
+      hash(secret), at, input.expiresAt ?? null, null, null,
+    );
+    return { token: this.token(id)!, secret };
+  }
+
+  listTokens(): Page<Token> {
+    const rows = this.db.query("SELECT * FROM tokens ORDER BY created_at DESC LIMIT 200").all() as TokenRow[];
+    return { data: rows.map((r) => this.toToken(r)) };
+  }
+
+  token(id: TokenId): Token | undefined {
+    const row = this.db.query("SELECT * FROM tokens WHERE id = ?").get(id) as TokenRow | null;
+    return row ? this.toToken(row) : undefined;
+  }
+
+  revokeToken(id: TokenId): boolean {
+    const result = this.db.query("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
+    return result.changes === 1;
+  }
+
+  tokenBySecret(secret: string): Token | undefined {
+    const row = this.db.query("SELECT * FROM tokens WHERE secret_hash = ?").get(hash(secret)) as TokenRow | null;
+    if (!row || row.revoked_at) return undefined;
+    if (row.expires_at && row.expires_at < now()) return undefined;
+    this.db.query("UPDATE tokens SET last_used_at = ? WHERE id = ?").run(now(), row.id);
+    return this.toToken(row);
   }
 
   // ───────── grants & actions ─────────

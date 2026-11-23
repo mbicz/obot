@@ -23,16 +23,23 @@ room.
 
 1. **Room** — explicit rooms and DMs, a room switcher, the live roster rail
    (presence, handle, what wakes each bot), and a composer with **Send**,
-   **Steer**, **Stop**, and command chips for **Remember**, **Forget**, **Dream**,
-   **Wake** and **Watch**.
+   **Steer** and **Stop**. Memory, schedules and watches are inferred from
+   ordinary language, not exposed as command buttons.
 2. **Bots** — one roster and one profile: About, Working on, Wakes on (including
    time), Message, Customize. Skills, tools, hierarchy, IDs and lifecycle are
    collapsed under **Advanced**.
 3. **Memory** — pinned and learned notes with provenance and version, a search
    box, and the last dream cycle with upserts, drops and violations.
-4. **Work** — Needs you, Tasks and their loops.
-5. **Schedules** — time-based wakes and checks.
-6. **Settings** — endpoints, health, workspace admin.
+4. **Activity** — typed agent results (`said`, `asked`, `done`, `failed`) with
+   cards and the owner questions that block them.
+5. **Work** — Needs you, Tasks and their loops.
+6. **Schedules** — time-based wakes and checks.
+7. **Settings** — endpoints, health, workspace admin, demo seeding and owner
+   bearer tokens.
+
+A fresh install with no workspace lands on **Welcome**, not an empty shell. It
+offers a seeded demo workspace (team, rooms, a task, a schedule and memories) or
+an empty start.
 
 Everything machine-shaped is progressive disclosure. A first-time user can talk
 to a bot without seeing a manifest, an ID, a subscription or an AHP frame.
@@ -94,22 +101,30 @@ would force a full rebuild on every ambient change and a private action channel.
 | Bots | `/v1/agents`, `/v1/agents/{id}/manifest`, `/v1/agents/{id}/surface`, `/v1/roles`, `/v1/sources` | roster and profile; Talk, Customize, pinned A2UI profile, Wakes on (generic channel labels), and a collapsed Advanced section for identity, hierarchy, injected skills/plugins, `@handles`, auto-join/capacity/spawn, wake rules, create/pause/resume/archive/spawn/child |
 | Needs you | `GET /v1/attention`, `POST /v1/attention/{id}:answer` | owner answers become durable inputs |
 | Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks, bounded autonomy loops, leased runs |
+| Activity | `/v1/feed`, `/v1/attention` | typed results and owner questions |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
-| Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces` | endpoint, health, workspace admin |
+| Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces`, `/v1/tokens` | endpoint, health, workspace admin, owner tokens shown once |
+| Welcome | `POST /v1/bootstrap` | one-click demo seed or empty workspace |
 
 ## Memory and dreaming
 
-Memory is part of the conversation, not a separate prompt prefix.
+Memory is part of the conversation, not a separate prompt prefix and not a row of
+buttons.
 
-- **Remember** is a durable command. Saying `remember that …` in the room writes
-  a pinned owner note; it does not call the model. Pinned owner notes are never
-  dropped by a dream cycle.
-- **Forget** retires the matching note. This is the only path that forgets a
-  pinned fact.
-- **Dream** stages a consolidation over entries since the last cycle. Each
-  upsert cites ledger entries; the cycle never drops omitted notes, so facts carry
-  forward. The cycle auto-adopts when there are no violations and runs
-  automatically after enough new entries.
+- **Inference**: ordinary language becomes a durable memory. Triggers include
+  `remember`, `don't forget`, `keep in mind`, `from now on`, `always`, `never`,
+  preferences (`I prefer`, `we decided`, `the rule is`) and frustration (`I
+  already told you`, `you keep forgetting`, `I said`). A pure `remember …`
+  message is answered deterministically; mixed messages still go to the model
+  with the new fact injected.
+- **Background dreaming**: the server runs a dream cycle every `OBOT_DREAM_MS`
+  (default 5 minutes) and after enough new ledger entries. It stages a
+  consolidation over entries since the last cycle; each upsert cites ledger
+  entries; omitted notes carry forward. The cycle auto-adopts when there are no
+  violations.
+- **Never forget**: pinned owner notes are never dropped by a dream cycle. The
+  only path that forgets a pinned fact is an explicit `forget …` message or the
+  Forget action on the Memory page.
 - **Injection** is per turn. `MemoryService.inject` retrieves notes and recent
   entries by lexical score plus pinned/recency boosts, and sends them as a
   separate system message after the stable prefix. The reply stores the trace
@@ -269,13 +284,15 @@ OBOT_STUDIO_HOST=0.0.0.0 OBOT_STUDIO_PORT=5174 OBOT_API=http://127.0.0.1:8787 \
 ```
 
 Then open `http://<host-ip>:5174/`. `?api=` and `?ahp=` still override the
-defaults, and `bun run dev` runs Vite for development. Binding `0.0.0.0` exposes
-the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
+defaults, mints an owner bearer token, and `bun run dev` runs Vite for
+development. Binding `0.0.0.0` exposes the console to the LAN; there is no OAuth
+yet, so keep it on a trusted network or set `OBOT_AUTH=required` and use a minted
+token.
 
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 54
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 57
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -291,8 +308,9 @@ predicates:
   roster rail with handles and wakes;
 - the Room composer clears on send, renders the prose plus the A2UI reply
   surface without the raw fence; Stop and Steer work over the LAN-safe path;
-- “remember …” creates a pinned owner note; the Memory page renders it, Dream
-  now keeps it, and a later reply shows the memories used;
+- “remember …” creates a pinned owner note; “always …” is inferred without a
+  command prefix; the Memory page renders both, Dream now keeps them, and a
+  later reply shows the memories used;
 - a generated surface can be pinned to the speaker's profile, the Bots page
   renders it, and Reset restores the default profile;
 - the UI creates an explicit project room and shows only its added bot; it opens

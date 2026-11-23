@@ -33,6 +33,10 @@
       "description": "Needs-you lane"
     },
     {
+      "name": "bootstrap",
+      "description": "Onboarding and demo seed"
+    },
+    {
       "name": "config",
       "description": "Git-backed configuration"
     },
@@ -827,6 +831,127 @@
         "x-obot-requirements": [
           "IDN-6",
           "IDN-3"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/bootstrap": {
+      "post": {
+        "operationId": "post_bootstrap",
+        "summary": "Create a workspace and, optionally, a seeded demo team, rooms, tasks and memories",
+        "description": "Create a workspace and, optionally, a seeded demo team, rooms, tasks and memories.",
+        "tags": [
+          "bootstrap"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "demo": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "$ref": "#/components/schemas/Workspace"
+                    },
+                    "rooms": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Room"
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Agent"
+                      }
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Task"
+                      }
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Note"
+                      }
+                    }
+                  },
+                  "required": [
+                    "workspace",
+                    "rooms",
+                    "agents",
+                    "tasks",
+                    "notes"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IDN-1",
+          "HUM-1"
         ],
         "x-obot-scope": "admin",
         "x-obot-rate-class": "write"
@@ -4518,7 +4643,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-11114-11190-api.ts-11108-11191-api.ts-11103-11191-api.ts-11059-11193-api.ts-10919-11194-api.ts-1163-31777-api.ts-0-31824"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-11410-11486-api.ts-11404-11487-api.ts-11399-11487-api.ts-11355-11489-api.ts-11215-11490-api.ts-1163-32073-api.ts-0-32120"
                 }
               }
             }
@@ -8948,7 +9073,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-20379-20422-api.ts-20373-20423-api.ts-20368-20423-api.ts-20306-20425-api.ts-20158-20426-api.ts-1163-31777-api.ts-0-31824"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-20675-20718-api.ts-20669-20719-api.ts-20664-20719-api.ts-20602-20721-api.ts-20454-20722-api.ts-1163-32073-api.ts-0-32120"
                 }
               }
             }
@@ -14285,6 +14410,940 @@
         "type": "string",
         "description": "ISO-8601 duration, e.g. `PT15M`."
       },
+      "Room": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoomId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "room",
+              "dm"
+            ]
+          },
+          "lead": {
+            "$ref": "#/components/schemas/AgentId",
+            "description": "The bot that answers without a mention; for a DM this is the one member."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Explicit membership. The owner is implicit and never stored here."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "name",
+          "kind",
+          "lead",
+          "members",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "An explicit conversation container. A bot is a member only when added; there is no implicit membership. A DM is a room with one agent."
+      },
+      "RoomId": {
+        "$ref": "#/components/schemas/Id_room"
+      },
+      "Id_room": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "Agent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "soul": {
+            "$ref": "#/components/schemas/VersionedText",
+            "description": "Pinned into every brief (stable prefix)."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleId"
+            }
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "read": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Scope"
+                }
+              },
+              "pinnedBudgetBytes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "read",
+              "pinnedBudgetBytes"
+            ]
+          },
+          "identities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "system": {
+                  "type": "string",
+                  "enum": [
+                    "github",
+                    "slack",
+                    "linear",
+                    "email"
+                  ]
+                },
+                "handle": {
+                  "type": "string"
+                },
+                "credential": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "system",
+                "handle",
+                "credential"
+              ]
+            },
+            "description": "Own identities per external system; never shared with another agent."
+          },
+          "parent": {
+            "$ref": "#/components/schemas/AgentId",
+            "description": "The agent that owns this one. Omitted for the primary agent and for top-level siblings; set for a child. The tree is derived from this field."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillId"
+            },
+            "description": "Skill bundles injected into every session of this agent."
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginRef"
+            },
+            "description": "MCP servers and tools injected into every session of this agent."
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSubscription"
+            },
+            "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
+          },
+          "chat": {
+            "$ref": "#/components/schemas/AgentChatConfig",
+            "description": "Participation in the workspace chat room."
+          },
+          "activeHours": {
+            "$ref": "#/components/schemas/ActiveHours"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "archived"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "name",
+          "soul",
+          "roles",
+          "memory",
+          "identities",
+          "skills",
+          "plugins",
+          "subscriptions",
+          "chat",
+          "state"
+        ],
+        "description": "WHO: identity that persists across tasks, roles and runtimes."
+      },
+      "VersionedText": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "version",
+          "sha256"
+        ],
+        "description": "Versioned prose (souls, role instructions, skills)."
+      },
+      "RoleId": {
+        "$ref": "#/components/schemas/Id_role"
+      },
+      "Id_role": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "Scope": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "workspace"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "agent"
+              },
+              "agent": {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            },
+            "required": [
+              "kind",
+              "agent"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "task"
+              },
+              "task": {
+                "$ref": "#/components/schemas/TaskId"
+              }
+            },
+            "required": [
+              "kind",
+              "task"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "person"
+              },
+              "person": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "person"
+            ]
+          }
+        ],
+        "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
+      },
+      "TaskId": {
+        "$ref": "#/components/schemas/Id_task"
+      },
+      "Id_task": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "SkillId": {
+        "$ref": "#/components/schemas/Id_skill"
+      },
+      "Id_skill": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "PluginRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mcp",
+              "tool"
+            ]
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
+          },
+          "url": {
+            "type": "string",
+            "description": "HTTP MCP endpoint."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment variables passed to the server; secret values are references, never literals."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "enabled"
+        ],
+        "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
+      },
+      "PluginId": {
+        "$ref": "#/components/schemas/Id_plg"
+      },
+      "Id_plg": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "AgentSubscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SubscriptionId"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Cel",
+            "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "start",
+              "queue",
+              "observe"
+            ],
+            "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
+          },
+          "handler": {
+            "type": "string",
+            "enum": [
+              "self",
+              "orchestrator"
+            ],
+            "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceId",
+            "description": "Restrict to one source. Omit to accept every source the agent can see."
+          },
+          "role": {
+            "$ref": "#/components/schemas/RoleId",
+            "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
+          },
+          "goal": {
+            "type": "string",
+            "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Advisory labels such as `github.pull_request`; `when` decides."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "when",
+          "mode",
+          "handler",
+          "enabled"
+        ],
+        "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
+      },
+      "SubscriptionId": {
+        "$ref": "#/components/schemas/Id_sub"
+      },
+      "Id_sub": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "Cel": {
+        "type": "string",
+        "description": "CEL expression over a typed variable (see the operation or field that takes it)."
+      },
+      "SourceId": {
+        "$ref": "#/components/schemas/Id_src"
+      },
+      "Id_src": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "AgentChatConfig": {
+        "type": "object",
+        "properties": {
+          "handles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
+          },
+          "autoJoin": {
+            "type": "boolean",
+            "description": "Speak without being mentioned when another agent has just spoken."
+          },
+          "capacity": {
+            "type": "number",
+            "description": "Concurrent chat turns before the agent is at capacity."
+          },
+          "spawnOnCapacity": {
+            "type": "boolean",
+            "description": "Clone this agent for a turn that exceeds capacity."
+          }
+        },
+        "required": [
+          "handles",
+          "autoJoin",
+          "capacity",
+          "spawnOnCapacity"
+        ],
+        "description": "HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin` lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity` bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping the turn."
+      },
+      "ActiveHours": {
+        "type": "object",
+        "properties": {
+          "tz": {
+            "type": "string"
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "e.g. `[\"MON-FRI 08:00-19:00\"]`. Outside them only `urgent` notifications are delivered."
+          }
+        },
+        "required": [
+          "tz",
+          "windows"
+        ]
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "role": {
+            "$ref": "#/components/schemas/RoleId"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "parent": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "template": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/TemplateId"
+              },
+              "step": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "step"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/TaskState"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high",
+              "urgent"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "silent"
+            ],
+            "description": "`silent` tasks produce no feed items until a `done` disposition with a result."
+          },
+          "mandate": {
+            "$ref": "#/components/schemas/Mandate"
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadKey"
+            }
+          },
+          "worktree": {
+            "$ref": "#/components/schemas/Worktree",
+            "description": "Isolated workspace resource: one task ↔ one branch."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "contracts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompletionContract"
+            },
+            "description": "A `done` disposition must satisfy all of these, checked against observations."
+          },
+          "checkpoint": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "nextCheck": {
+            "type": "object",
+            "properties": {
+              "trigger": {
+                "$ref": "#/components/schemas/TriggerId"
+              },
+              "at": {
+                "$ref": "#/components/schemas/Instant"
+              }
+            },
+            "required": [
+              "trigger",
+              "at"
+            ]
+          },
+          "followed": {
+            "type": "boolean",
+            "description": "Owner-facing follow state."
+          },
+          "tainted": {
+            "type": "boolean",
+            "description": "Whether the last run consumed untrusted content (egress auto-allow suspended)."
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "cost": {
+                "$ref": "#/components/schemas/Cost"
+              },
+              "runs": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "cost",
+              "runs"
+            ]
+          },
+          "createdBy": {
+            "type": "object",
+            "properties": {
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "system",
+                  "agent"
+                ]
+              },
+              "entry": {
+                "$ref": "#/components/schemas/EntryId"
+              }
+            },
+            "required": [
+              "trust"
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "agent",
+          "role",
+          "goal",
+          "state",
+          "priority",
+          "visibility",
+          "mandate",
+          "subscriptions",
+          "contracts",
+          "followed",
+          "tainted",
+          "usage",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "WHAT: a durable outcome. Survives any number of runs, sessions and runtimes."
+      },
+      "TemplateId": {
+        "$ref": "#/components/schemas/Id_tpl"
+      },
+      "Id_tpl": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "TaskState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "waiting",
+          "blocked",
+          "in_review",
+          "paused",
+          "done",
+          "cancelled",
+          "failed"
+        ]
+      },
+      "Mandate": {
+        "type": "object",
+        "properties": {
+          "strength": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "inferred"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "description": "Human-readable bound, e.g. \"PR #42 only\"."
+          },
+          "grantedBy": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "policyVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "strength",
+          "scope",
+          "grantedBy",
+          "policyVersion"
+        ]
+      },
+      "EntryId": {
+        "$ref": "#/components/schemas/Id_ent"
+      },
+      "Id_ent": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "ThreadKey": {
+        "type": "string",
+        "description": "Source-defined thread key: `slack:T:C:ts`, `github:o/r:pr:42`, `linear:ENG-12`, `task:task_…`."
+      },
+      "Worktree": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunnerId"
+              },
+              {
+                "type": "string",
+                "const": "local"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "branch",
+          "base",
+          "runner"
+        ]
+      },
+      "RunnerId": {
+        "$ref": "#/components/schemas/Id_rnr"
+      },
+      "Id_rnr": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "CompletionContract": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "ci-green"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "pr-approved"
+              },
+              "minApprovals": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "minApprovals"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "pr-merged"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "owner-ack"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ]
+      },
+      "TriggerId": {
+        "$ref": "#/components/schemas/Id_trg"
+      },
+      "Id_trg": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "Cost": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ]
+      },
+      "Note": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NoteId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "path": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "cites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryId"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "superseded",
+              "retired",
+              "redacted"
+            ]
+          },
+          "writtenBy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "owner"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "consolidation"
+                  },
+                  "consolidation": {
+                    "$ref": "#/components/schemas/ConsolidationId"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "consolidation"
+                ]
+              }
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "path",
+          "scope",
+          "pinned",
+          "version",
+          "text",
+          "cites",
+          "status",
+          "writtenBy",
+          "sha256",
+          "updatedAt"
+        ],
+        "description": "Curated memory. Written only by consolidation or the owner."
+      },
+      "NoteId": {
+        "$ref": "#/components/schemas/Id_note"
+      },
+      "Id_note": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "ConsolidationId": {
+        "$ref": "#/components/schemas/Id_cons"
+      },
+      "Id_cons": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
       "Page_View": {
         "type": "object",
         "properties": {
@@ -14350,10 +15409,6 @@
       "Id_view": {
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "Cel": {
-        "type": "string",
-        "description": "CEL expression over a typed variable (see the operation or field that takes it)."
       },
       "Card": {
         "anyOf": [
@@ -14624,13 +15679,6 @@
         ],
         "description": "Typed card catalog for rendering the feed, views and chat: generative UI without a vendor runtime."
       },
-      "TaskId": {
-        "$ref": "#/components/schemas/Id_task"
-      },
-      "Id_task": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
       "AttentionId": {
         "$ref": "#/components/schemas/Id_att"
       },
@@ -14732,13 +15780,6 @@
         "type": "number",
         "description": "Monotonic ledger position within a workspace; doubles as the SSE event id."
       },
-      "EntryId": {
-        "$ref": "#/components/schemas/Id_ent"
-      },
-      "Id_ent": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
       "ConfigRevision": {
         "type": "object",
         "properties": {
@@ -14838,410 +15879,6 @@
           "data"
         ],
         "description": "Cursor page."
-      },
-      "Agent": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/AgentId"
-          },
-          "workspace": {
-            "$ref": "#/components/schemas/WorkspaceId"
-          },
-          "name": {
-            "type": "string"
-          },
-          "soul": {
-            "$ref": "#/components/schemas/VersionedText",
-            "description": "Pinned into every brief (stable prefix)."
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoleId"
-            }
-          },
-          "memory": {
-            "type": "object",
-            "properties": {
-              "read": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Scope"
-                }
-              },
-              "pinnedBudgetBytes": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "read",
-              "pinnedBudgetBytes"
-            ]
-          },
-          "identities": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "system": {
-                  "type": "string",
-                  "enum": [
-                    "github",
-                    "slack",
-                    "linear",
-                    "email"
-                  ]
-                },
-                "handle": {
-                  "type": "string"
-                },
-                "credential": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "system",
-                "handle",
-                "credential"
-              ]
-            },
-            "description": "Own identities per external system; never shared with another agent."
-          },
-          "parent": {
-            "$ref": "#/components/schemas/AgentId",
-            "description": "The agent that owns this one. Omitted for the primary agent and for top-level siblings; set for a child. The tree is derived from this field."
-          },
-          "skills": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SkillId"
-            },
-            "description": "Skill bundles injected into every session of this agent."
-          },
-          "plugins": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PluginRef"
-            },
-            "description": "MCP servers and tools injected into every session of this agent."
-          },
-          "subscriptions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentSubscription"
-            },
-            "description": "Explicit event subscriptions. Configuration, not prompt convention: the ambient loop evaluates these before any model routing."
-          },
-          "chat": {
-            "$ref": "#/components/schemas/AgentChatConfig",
-            "description": "Participation in the workspace chat room."
-          },
-          "activeHours": {
-            "$ref": "#/components/schemas/ActiveHours"
-          },
-          "budget": {
-            "$ref": "#/components/schemas/Budget"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused",
-              "archived"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "workspace",
-          "name",
-          "soul",
-          "roles",
-          "memory",
-          "identities",
-          "skills",
-          "plugins",
-          "subscriptions",
-          "chat",
-          "state"
-        ],
-        "description": "WHO: identity that persists across tasks, roles and runtimes."
-      },
-      "VersionedText": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "version": {
-            "type": "number"
-          },
-          "sha256": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "text",
-          "version",
-          "sha256"
-        ],
-        "description": "Versioned prose (souls, role instructions, skills)."
-      },
-      "RoleId": {
-        "$ref": "#/components/schemas/Id_role"
-      },
-      "Id_role": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "Scope": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "workspace"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "agent"
-              },
-              "agent": {
-                "$ref": "#/components/schemas/AgentId"
-              }
-            },
-            "required": [
-              "kind",
-              "agent"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "task"
-              },
-              "task": {
-                "$ref": "#/components/schemas/TaskId"
-              }
-            },
-            "required": [
-              "kind",
-              "task"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "person"
-              },
-              "person": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "person"
-            ]
-          }
-        ],
-        "description": "Visibility and ownership boundary for entries, notes and grants. `person` scope holds facts about a human, shared by every agent (Grok Bot \"user facts\")."
-      },
-      "SkillId": {
-        "$ref": "#/components/schemas/Id_skill"
-      },
-      "Id_skill": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "PluginRef": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/PluginId"
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "mcp",
-              "tool"
-            ]
-          },
-          "command": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "stdio command for an MCP server, e.g. `[\"npx\", \"-y\", \"@modelcontextprotocol/server-github\"]`."
-          },
-          "url": {
-            "type": "string",
-            "description": "HTTP MCP endpoint."
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Environment variables passed to the server; secret values are references, never literals."
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "kind",
-          "enabled"
-        ],
-        "description": "A capability injected into an agent's sessions. `mcp` is a server the runtime starts or connects to; `tool` is a named tool already present in the runtime. The manifest API is the protocol; the runtime adapter consumes it."
-      },
-      "PluginId": {
-        "$ref": "#/components/schemas/Id_plg"
-      },
-      "Id_plg": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "AgentSubscription": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/SubscriptionId"
-          },
-          "when": {
-            "$ref": "#/components/schemas/Cel",
-            "description": "CEL over the normalized envelope (`e`). An empty expression matches every event from `source`."
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "start",
-              "queue",
-              "observe"
-            ],
-            "description": "`start` runs a task now; `queue` creates a durable queued task; `observe` records context only."
-          },
-          "handler": {
-            "type": "string",
-            "enum": [
-              "self",
-              "orchestrator"
-            ],
-            "description": "Who handles a match: the subscribed agent (`self`) or the workspace coordinator."
-          },
-          "source": {
-            "$ref": "#/components/schemas/SourceId",
-            "description": "Restrict to one source. Omit to accept every source the agent can see."
-          },
-          "role": {
-            "$ref": "#/components/schemas/RoleId",
-            "description": "Role to execute as. Defaults to the agent's first role or `role_worker`."
-          },
-          "goal": {
-            "type": "string",
-            "description": "Goal template. `${text}`, `${kind}` and `${where}` are substituted. Defaults to the event text."
-          },
-          "kinds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Advisory labels such as `github.pull_request`; `when` decides."
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "when",
-          "mode",
-          "handler",
-          "enabled"
-        ],
-        "description": "WHAT WAKES ONE AGENT. A subscription is the agent's own declaration of interest in a normalized event stream, stored on the agent and evaluated deterministically. `when` is authoritative; `kinds` is only a human label for the UI.\n\nPrecedence in intake: enabled agent subscriptions, then explicit event triggers, then addressed agents, then the decision router. A subscription never authorizes an event; source allowlists still decide who may originate work."
-      },
-      "SubscriptionId": {
-        "$ref": "#/components/schemas/Id_sub"
-      },
-      "Id_sub": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "SourceId": {
-        "$ref": "#/components/schemas/Id_src"
-      },
-      "Id_src": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "AgentChatConfig": {
-        "type": "object",
-        "properties": {
-          "handles": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Lowercase handles usable as `@handle`; always includes the slug of the agent name."
-          },
-          "autoJoin": {
-            "type": "boolean",
-            "description": "Speak without being mentioned when another agent has just spoken."
-          },
-          "capacity": {
-            "type": "number",
-            "description": "Concurrent chat turns before the agent is at capacity."
-          },
-          "spawnOnCapacity": {
-            "type": "boolean",
-            "description": "Clone this agent for a turn that exceeds capacity."
-          }
-        },
-        "required": [
-          "handles",
-          "autoJoin",
-          "capacity",
-          "spawnOnCapacity"
-        ],
-        "description": "HOW AN AGENT TAKES PART IN THE SHARED ROOM. `@handle` routing is explicit; `autoJoin` lets a coordinator pick up an agent-to-agent thread without being mentioned; `capacity` bounds concurrent chat turns, and `spawnOnCapacity` clones the agent instead of dropping the turn."
-      },
-      "ActiveHours": {
-        "type": "object",
-        "properties": {
-          "tz": {
-            "type": "string"
-          },
-          "windows": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "e.g. `[\"MON-FRI 08:00-19:00\"]`. Outside them only `urgent` notifications are delivered."
-          }
-        },
-        "required": [
-          "tz",
-          "windows"
-        ]
       },
       "AgentManifest": {
         "type": "object",
@@ -15716,13 +16353,6 @@
           }
         ]
       },
-      "RunnerId": {
-        "$ref": "#/components/schemas/Id_rnr"
-      },
-      "Id_rnr": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
       "ContextRecipe": {
         "type": "object",
         "properties": {
@@ -15946,20 +16576,6 @@
           "grant",
           "attention",
           "config"
-        ]
-      },
-      "TaskState": {
-        "type": "string",
-        "enum": [
-          "queued",
-          "running",
-          "waiting",
-          "blocked",
-          "in_review",
-          "paused",
-          "done",
-          "cancelled",
-          "failed"
         ]
       },
       "SessionPolicy": {
@@ -16211,13 +16827,6 @@
         ],
         "description": "Reusable task or task tree, including approval gates and completion contracts."
       },
-      "TemplateId": {
-        "$ref": "#/components/schemas/Id_tpl"
-      },
-      "Id_tpl": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
       "TemplateStep": {
         "anyOf": [
           {
@@ -16292,326 +16901,6 @@
               "question"
             ]
           }
-        ]
-      },
-      "CompletionContract": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "ci-green"
-              },
-              "checks": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "pr-approved"
-              },
-              "minApprovals": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "kind",
-              "minApprovals"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "pr-merged"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "owner-ack"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
-        ]
-      },
-      "Task": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "workspace": {
-            "$ref": "#/components/schemas/WorkspaceId"
-          },
-          "agent": {
-            "$ref": "#/components/schemas/AgentId"
-          },
-          "role": {
-            "$ref": "#/components/schemas/RoleId"
-          },
-          "goal": {
-            "type": "string"
-          },
-          "parent": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "template": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "$ref": "#/components/schemas/TemplateId"
-              },
-              "step": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "step"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/TaskState"
-          },
-          "priority": {
-            "type": "string",
-            "enum": [
-              "low",
-              "normal",
-              "high",
-              "urgent"
-            ]
-          },
-          "visibility": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "silent"
-            ],
-            "description": "`silent` tasks produce no feed items until a `done` disposition with a result."
-          },
-          "mandate": {
-            "$ref": "#/components/schemas/Mandate"
-          },
-          "subscriptions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ThreadKey"
-            }
-          },
-          "worktree": {
-            "$ref": "#/components/schemas/Worktree",
-            "description": "Isolated workspace resource: one task ↔ one branch."
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "contracts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CompletionContract"
-            },
-            "description": "A `done` disposition must satisfy all of these, checked against observations."
-          },
-          "checkpoint": {
-            "$ref": "#/components/schemas/EntryId"
-          },
-          "nextCheck": {
-            "type": "object",
-            "properties": {
-              "trigger": {
-                "$ref": "#/components/schemas/TriggerId"
-              },
-              "at": {
-                "$ref": "#/components/schemas/Instant"
-              }
-            },
-            "required": [
-              "trigger",
-              "at"
-            ]
-          },
-          "followed": {
-            "type": "boolean",
-            "description": "Owner-facing follow state."
-          },
-          "tainted": {
-            "type": "boolean",
-            "description": "Whether the last run consumed untrusted content (egress auto-allow suspended)."
-          },
-          "usage": {
-            "type": "object",
-            "properties": {
-              "cost": {
-                "$ref": "#/components/schemas/Cost"
-              },
-              "runs": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "cost",
-              "runs"
-            ]
-          },
-          "createdBy": {
-            "type": "object",
-            "properties": {
-              "trust": {
-                "type": "string",
-                "enum": [
-                  "owner",
-                  "system",
-                  "agent"
-                ]
-              },
-              "entry": {
-                "$ref": "#/components/schemas/EntryId"
-              }
-            },
-            "required": [
-              "trust"
-            ]
-          },
-          "createdAt": {
-            "$ref": "#/components/schemas/Instant"
-          },
-          "updatedAt": {
-            "$ref": "#/components/schemas/Instant"
-          }
-        },
-        "required": [
-          "id",
-          "workspace",
-          "agent",
-          "role",
-          "goal",
-          "state",
-          "priority",
-          "visibility",
-          "mandate",
-          "subscriptions",
-          "contracts",
-          "followed",
-          "tainted",
-          "usage",
-          "createdBy",
-          "createdAt",
-          "updatedAt"
-        ],
-        "description": "WHAT: a durable outcome. Survives any number of runs, sessions and runtimes."
-      },
-      "Mandate": {
-        "type": "object",
-        "properties": {
-          "strength": {
-            "type": "string",
-            "enum": [
-              "explicit",
-              "inferred"
-            ]
-          },
-          "scope": {
-            "type": "string",
-            "description": "Human-readable bound, e.g. \"PR #42 only\"."
-          },
-          "grantedBy": {
-            "$ref": "#/components/schemas/EntryId"
-          },
-          "policyVersion": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "strength",
-          "scope",
-          "grantedBy",
-          "policyVersion"
-        ]
-      },
-      "ThreadKey": {
-        "type": "string",
-        "description": "Source-defined thread key: `slack:T:C:ts`, `github:o/r:pr:42`, `linear:ENG-12`, `task:task_…`."
-      },
-      "Worktree": {
-        "type": "object",
-        "properties": {
-          "repo": {
-            "type": "string"
-          },
-          "branch": {
-            "type": "string"
-          },
-          "base": {
-            "type": "string"
-          },
-          "runner": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunnerId"
-              },
-              {
-                "type": "string",
-                "const": "local"
-              }
-            ]
-          },
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "repo",
-          "branch",
-          "base",
-          "runner"
-        ]
-      },
-      "TriggerId": {
-        "$ref": "#/components/schemas/Id_trg"
-      },
-      "Id_trg": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
-      "Cost": {
-        "type": "object",
-        "properties": {
-          "amount": {
-            "type": "number"
-          },
-          "currency": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "amount",
-          "currency"
         ]
       },
       "Page_Policy": {
@@ -16718,7 +17007,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-11114-11190-api.ts-11108-11191-api.ts-11103-11191-api.ts-11059-11193-api.ts-10919-11194-api.ts-1163-31777-api.ts-0-31824": {
+      "Page_structure-api.ts-11410-11486-api.ts-11404-11487-api.ts-11399-11487-api.ts-11355-11489-api.ts-11215-11490-api.ts-1163-32073-api.ts-0-32120": {
         "type": "object",
         "properties": {
           "data": {
@@ -18396,13 +18685,6 @@
         ],
         "description": "The context a session starts from. Reproducible from durable state alone: same (recipe@v, task, ledger seq, note versions, observations) → same bytes → same id."
       },
-      "NoteId": {
-        "$ref": "#/components/schemas/Id_note"
-      },
-      "Id_note": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
-      },
       "Page_Entry": {
         "type": "object",
         "properties": {
@@ -18524,13 +18806,6 @@
           "sha256"
         ],
         "description": "Append-only ledger record. Never edited; redaction replaces `body` and `digest` with a tombstone and keeps `sha256`."
-      },
-      "RoomId": {
-        "$ref": "#/components/schemas/Id_room"
-      },
-      "Id_room": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
       "Trust": {
         "type": "string",
@@ -18677,7 +18952,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-20379-20422-api.ts-20373-20423-api.ts-20368-20423-api.ts-20306-20425-api.ts-20158-20426-api.ts-1163-31777-api.ts-0-31824": {
+      "Page_structure-api.ts-20675-20718-api.ts-20669-20719-api.ts-20664-20719-api.ts-20602-20721-api.ts-20454-20722-api.ts-1163-32073-api.ts-0-32120": {
         "type": "object",
         "properties": {
           "data": {
@@ -18783,107 +19058,6 @@
           "data"
         ],
         "description": "Cursor page."
-      },
-      "Note": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/NoteId"
-          },
-          "workspace": {
-            "$ref": "#/components/schemas/WorkspaceId"
-          },
-          "path": {
-            "type": "string"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/Scope"
-          },
-          "pinned": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": "number"
-          },
-          "text": {
-            "type": "string"
-          },
-          "cites": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EntryId"
-            }
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "active",
-              "superseded",
-              "retired",
-              "redacted"
-            ]
-          },
-          "writtenBy": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "owner"
-                  }
-                },
-                "required": [
-                  "kind"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "consolidation"
-                  },
-                  "consolidation": {
-                    "$ref": "#/components/schemas/ConsolidationId"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "consolidation"
-                ]
-              }
-            ]
-          },
-          "sha256": {
-            "type": "string"
-          },
-          "updatedAt": {
-            "$ref": "#/components/schemas/Instant"
-          }
-        },
-        "required": [
-          "id",
-          "workspace",
-          "path",
-          "scope",
-          "pinned",
-          "version",
-          "text",
-          "cites",
-          "status",
-          "writtenBy",
-          "sha256",
-          "updatedAt"
-        ],
-        "description": "Curated memory. Written only by consolidation or the owner."
-      },
-      "ConsolidationId": {
-        "$ref": "#/components/schemas/Id_cons"
-      },
-      "Id_cons": {
-        "type": "string",
-        "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
       "Page_Consolidation": {
         "type": "object",
@@ -19652,55 +19826,6 @@
           "data"
         ],
         "description": "Cursor page."
-      },
-      "Room": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/RoomId"
-          },
-          "workspace": {
-            "$ref": "#/components/schemas/WorkspaceId"
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "room",
-              "dm"
-            ]
-          },
-          "lead": {
-            "$ref": "#/components/schemas/AgentId",
-            "description": "The bot that answers without a mention; for a DM this is the one member."
-          },
-          "members": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentId"
-            },
-            "description": "Explicit membership. The owner is implicit and never stored here."
-          },
-          "createdAt": {
-            "$ref": "#/components/schemas/Instant"
-          },
-          "updatedAt": {
-            "$ref": "#/components/schemas/Instant"
-          }
-        },
-        "required": [
-          "id",
-          "workspace",
-          "name",
-          "kind",
-          "lead",
-          "members",
-          "createdAt",
-          "updatedAt"
-        ],
-        "description": "An explicit conversation container. A bot is a member only when added; there is no implicit membership. A DM is a room with one agent."
       },
       "Page_Delivery": {
         "type": "object",

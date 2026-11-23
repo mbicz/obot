@@ -12,7 +12,7 @@
       {
         "name": "subscribed agent owns the task",
         "ok": true,
-        "detail": "agt_0515081edea148028dc2"
+        "detail": "agt_9d6104b2a8c245738fa8"
       },
       {
         "name": "goal template expanded",
@@ -56,10 +56,10 @@
         "detail": "coordinator part"
       }
     ],
-    "ms": 6064,
+    "ms": 6063,
     "parts": 2,
     "speakers": [
-      "part_agt_a1ed44b6a35745aa9d84",
+      "part_agt_8193ffd247704490adb8",
       "part_agt_coord"
     ],
     "reply": "No — I haven't been given a task yet, so there's nothing done on my side.\n@coder has no task assigned, so nothing is in progress. Tell me what you want built and I'll hand it off."
@@ -90,7 +90,7 @@
         "detail": "This workspace is a multi-agent coordination room where I, as Coordinator, manage the bots in the Lobby and configure th"
       }
     ],
-    "ms": 4093,
+    "ms": 4099,
     "parts": 1,
     "speakers": [
       "part_agt_coord"
@@ -115,7 +115,7 @@
       {
         "name": "spawned a sibling",
         "ok": true,
-        "detail": "agt_fbcdb60ab5a044f6afef @coder-2"
+        "detail": "agt_d6aa59f9b2174e698a42 @coder-2"
       },
       {
         "name": "sibling spoke",
@@ -128,13 +128,13 @@
         "detail": "transcript"
       }
     ],
-    "ms": 8189,
+    "ms": 8188,
     "parts": 4,
     "speakers": [
-      "part_agt_coord_5fa9f30ee2d44712b0ec_ent_ahp_729752cf25d247797e69_reply",
-      "part_agt_coord_5fa9f30ee2d44712b0ec_ent_f599ce8a60064a5dbbea",
-      "part_agt_fbcdb60ab5a044f6afef_ent_e69cbc4079d94ed98cdd",
-      "part_agt_3d4285f772994b9f8102_ent_895b8a03167c41f1a145"
+      "part_agt_coord_30bdd8b39b8d439bab1e_ent_ahp_32f72bec006133e91b47_reply",
+      "part_agt_coord_30bdd8b39b8d439bab1e_ent_22ffbf08df05483ab96c",
+      "part_agt_d6aa59f9b2174e698a42_ent_7c7c7637cf0449e392da",
+      "part_agt_823a1d6b391149d5bfe3_ent_9f284a9e875146dfb0d1"
     ],
     "reply": "Spawning a second coder now; @coder, say hello in one sentence once you're up.\nSpawned @coder-2 (Coder 2).\nHello — I'm Coder 2, up and ready to take on work.\nDone — @coder-2 is up and has said hello; nothing needed from me."
   },
@@ -169,12 +169,12 @@
         "detail": "transcript"
       }
     ],
-    "ms": 6827,
+    "ms": 6973,
     "parts": 3,
     "speakers": [
-      "part_agt_coord_37f1ea9c669849568994_ent_ahp_0b80bd3731e3825f6088_reply",
-      "part_agt_coord_37f1ea9c669849568994_ent_038ffaffad7a4cdc88a2",
-      "part_agt_9e0b4205b7854f709655_ent_95108b7651c14741a2d9"
+      "part_agt_coord_2669c324c1b14dddbb58_ent_ahp_9741d37867837781e3c9_reply",
+      "part_agt_coord_2669c324c1b14dddbb58_ent_455768bf578645568abd",
+      "part_agt_9e5cefce361e4362b7c0_ent_b17042d84760483a9c68"
     ],
     "reply": "@coder now has skill_review attached and the sub_push subscription enabled.\nConfigured @coder: 1 skills, 0 plugins, 1 subscriptions.\n@coordinator Configured @coder: 1 skill (skill_review), 0 plugins, 1 subscription (sub_push)."
   },
@@ -196,21 +196,55 @@
       {
         "name": "child created",
         "ok": true,
-        "detail": "agt_487640b7fea146cc9c62"
+        "detail": "agt_2685b1e0f30040b491a1"
       },
       {
         "name": "child points at the sibling",
         "ok": true,
-        "detail": "agt_a23ba051cef24a5c9463"
+        "detail": "agt_0ff16ff2e4af4b05a5d3"
       }
     ],
-    "ms": 4395,
+    "ms": 4400,
     "parts": 3,
     "speakers": [
-      "part_agt_coord_18797ea2fc1e4ec0b3e0_ent_ahp_0e6665b2b7875dfb5105_reply",
-      "part_agt_coord_18797ea2fc1e4ec0b3e0_ent_ae8a3ae7fb534466bd0e",
-      "part_agt_a23ba051cef24a5c9463_ent_fb61e3541edc49609b30"
+      "part_agt_coord_89cc0ce950c247b9a8d4_ent_ahp_47b13bb3689bf76a1c3d_reply",
+      "part_agt_coord_89cc0ce950c247b9a8d4_ent_0a5dcb5369374cf9bb75",
+      "part_agt_0ff16ff2e4af4b05a5d3_ent_29a2338746674d8b91f3"
     ],
     "reply": "@coder will create Reviewer under itself with that soul.\nCreated child Reviewer under @coder.\nCreated child Reviewer under @coder with that soul."
+  },
+  {
+    "model": "glm5.3-flash",
+    "scenario": "preflight",
+    "ok": false,
+    "checks": [
+      {
+        "name": "model available",
+        "ok": false,
+        "detail": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - glm5.3-flash is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop the acti"
+      }
+    ],
+    "ms": 0,
+    "parts": 0,
+    "speakers": [],
+    "reply": "",
+    "error": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - glm5.3-flash is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop the acti"
+  },
+  {
+    "model": "qwen3.8-flash-next",
+    "scenario": "preflight",
+    "ok": false,
+    "checks": [
+      {
+        "name": "model available",
+        "ok": false,
+        "detail": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - qwen3.8-flash-next is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop th"
+      }
+    ],
+    "ms": 0,
+    "parts": 0,
+    "speakers": [],
+    "reply": "",
+    "error": "{\"error\":{\"message\":\"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - qwen3.8-flash-next is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop th"
   }
 ]

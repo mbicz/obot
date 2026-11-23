@@ -448,6 +448,27 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions(note, version);
     `,
   },
+  {
+    version: 13,
+    name: "owner-and-runner-tokens",
+    sql: `
+      -- Owner and runner tokens. Only the SHA-256 hash is stored; the secret is
+      -- returned once at creation.
+      CREATE TABLE IF NOT EXISTS tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        workspaces TEXT NOT NULL,
+        secret_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT,
+        last_used_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS tokens_hash ON tokens(secret_hash);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

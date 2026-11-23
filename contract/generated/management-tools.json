@@ -397,6 +397,33 @@
       }
     },
     {
+      "name": "post_bootstrap",
+      "description": "POST /v1/bootstrap: Create a workspace and, optionally, a seeded demo team, rooms, tasks and memories.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "demo": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {}
+      }
+    },
+    {
       "name": "get_workspaces_by_ws",
       "description": "GET /v1/workspaces/{ws}: Get a workspace.",
       "inputSchema": {

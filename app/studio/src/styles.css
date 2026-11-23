@@ -1465,15 +1465,77 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   color: var(--signal);
   white-space: nowrap;
 }
-.composer-commands {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 0 2px 6px;
-}
-.composer-commands .mention-chip { font-size: 10px; }
 @media (max-width: 860px) {
   .memory-grid { grid-template-columns: 1fr; }
   .memory-page { padding: 16px; }
 }
+
+/* ───────── onboarding ───────── */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 100vh;
+  padding: 32px;
+  text-align: center;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(121, 224, 180, 0.10), transparent 42%),
+    var(--bg);
+}
+.welcome-mark {
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  font-size: 26px;
+  color: var(--signal);
+}
+.welcome h1 { font-size: 42px; font-weight: 600; letter-spacing: -0.04em; }
+.welcome-lede { max-width: 540px; font-size: 15px; color: var(--muted); }
+.welcome-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, 100%);
+  margin-top: 10px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-align: left;
+}
+.welcome-form label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--faint); }
+.welcome-form input {
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.welcome-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.welcome-foot {
+  display: flex;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--faint);
+}
+
+/* ───────── security ───────── */
+.token-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  background: rgba(121, 224, 180, 0.06);
+  border: 1px solid rgba(121, 224, 180, 0.28);
+  border-radius: 9px;
+  font-size: 11px;
+}
+.token-secret code { font-size: 10.5px; word-break: break-all; color: var(--signal); }

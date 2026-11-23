@@ -105,15 +105,6 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     });
   };
 
-  const insertCommand = (command: string) => {
-    setDraft(command);
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      const at = command.length;
-      inputRef.current?.setSelectionRange(at, at);
-    });
-  };
-
   /**
    * The Management API runs the same ChatService round. It is the transport when
    * AHP is unavailable, and the retry when a dispatch is not acknowledged. Passing
@@ -377,20 +368,13 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             </button>
           ))}
         </div>
-        <div className="composer-commands" data-testid="composer-commands">
-          <button type="button" className="mention-chip" onClick={() => insertCommand("remember ")}>Remember</button>
-          <button type="button" className="mention-chip" onClick={() => insertCommand("forget ")}>Forget</button>
-          <button type="button" className="mention-chip" onClick={() => insertCommand("dream")}>Dream</button>
-          <button type="button" className="mention-chip" onClick={() => insertCommand("wake @")}>Wake</button>
-          <button type="button" className="mention-chip" onClick={() => insertCommand("watch @")}>Watch</button>
-        </div>
         <form className="composer" onSubmit={submit} data-testid="chat-form">
           <textarea
             ref={inputRef}
             data-testid="chat-input"
             value={draft}
             rows={1}
-            placeholder={live ? "Steer the live turn…" : `Message ${coordinator}, @mention someone, or say “remember …”`}
+            placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention someone`}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (live) steer(); else send(); }
@@ -408,7 +392,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             ? "Enter to steer · Stop to cancel the live turn"
             : activeStuck
               ? "The last turn is taking a while; your next message will queue."
-              : "Enter to send · Shift+Enter for a new line · “remember …” pins a fact")}
+              : "Enter to send · Shift+Enter for a new line · say “remember”, “always”, or correct me and I will keep it")}
         </div>
       </div>
 

@@ -16,7 +16,14 @@ The web client is now an ambient workspace, not only a chat box:
 - **Chat** is still a direct coordinator conversation. Connecting never sends a greeting.
 - **Schedules** creates and fires cron triggers.
 - **Agents** shows the coordinator and execution worker, pauses/resumes agents, and lists roles.
-- **Settings** shows health and probes every runtime adapter.
+- **Settings** shows health, probes every runtime adapter, and manages owner
+  bearer tokens and demo seeding.
+- **Memory** shows notes, version history, citations and the dream cycle. Memory
+  is also inferred from ordinary language in the room.
+- **Activity** shows typed agent results with cards and the owner questions that
+  block them.
+- **First run** offers a one-click demo workspace with a team, rooms, a task, a
+  schedule and seeded memories.
 
 ## Architecture
 
@@ -216,6 +223,8 @@ is the session/sync API. The boundary and standards map are in
 The shipped routes are in `app/server/index.ts`. The main groups:
 
 - `GET /v1/health`, `/v1/metrics`, `/v1/me`
+- `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}`
+- `POST /v1/bootstrap` (create a workspace with an optional demo seed)
 - `GET/POST /v1/workspaces`, `GET/PATCH /v1/workspaces/{ws}`
 - `GET/POST /v1/workspaces/{ws}/chat`
 - `GET/POST /v1/agents`, `GET/PATCH /v1/agents/{id}`, `:pause`, `:resume`, `:archive`
@@ -233,7 +242,8 @@ The shipped routes are in `app/server/index.ts`. The main groups:
 - `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`
 - `POST /v1/actions`, `GET /v1/actions/{id}`
 - `GET /v1/runners`, `POST /v1/runners/{id}:probe`
-- `GET/POST /v1/sources`
+- `GET/POST /v1/sources`, `POST /v1/sources/{id}/ingest` (accepts native
+  GitHub, Slack and Linear payloads as well as the normalized envelope)
 - `GET /v1/feed`, `GET /v1/stream` (SSE, `Last-Event-ID`/`after`)
 
 ### Session API (AHP)
@@ -305,10 +315,14 @@ Memory is a projection over the ledger, not a static prompt prefix.
 - `app/server/memory.ts` owns notes, the dream cycle, retrieval and owner
   commands. `app/server/mem0.ts` is an optional semantic index; the ledger is
   still the source of truth.
-- `remember` writes a pinned owner note and cites the owner entry. `forget`
-  retires the matching note. `dream` stages a consolidation over entries since
-  the last window; every upsert cites ledger entries, and omitted notes carry
-  forward. Pinned owner notes are never dropped.
+- Ordinary owner language is inferred into memory: `remember`, `don't forget`,
+  `keep in mind`, `from now on`, `always`, `never`, preferences and frustration.
+  A pure `remember …` message is answered deterministically; mixed messages go
+  to the model with the new fact injected.
+- `forget` retires the matching note. Background dreaming runs every
+  `OBOT_DREAM_MS` (default 5 minutes) and after enough new entries; every upsert
+  cites ledger entries, and omitted notes carry forward. Pinned owner notes are
+  never dropped.
 - Consolidation adoption is conditional on the live notes digest. A changed
   digest marks the consolidation `stale` instead of overwriting newer notes.
 - `MemoryService.inject` retrieves notes and recent entries per turn and sends
@@ -323,6 +337,9 @@ Memory is a projection over the ledger, not a static prompt prefix.
 | `OBOT_PORT` / `OBOT_HOST` | `8787` / `127.0.0.1` | API listen address |
 | `OBOT_DB` | `~/.local/share/obot/obot.db` | SQLite ledger |
 | `OBOT_TOKEN` | unset | Bearer token; query token also accepted for SSE |
+| `OBOT_AUTH` | unset | Set to `required` to reject requests without a token |
+| `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
+| `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
 | `OBOT_PROVIDER` | `litellm` | Chat provider: `litellm` or `acp` |
 | `OBOT_MODEL` | `deepseek-v4.1-flash-1017` | LiteLLM model |
 | `OBOT_LITELLM_BASE` / `OBOT_LITELLM_KEY` | discovered | LiteLLM endpoint and credential |
@@ -347,9 +364,16 @@ bun test
 
 # API
 OBOT_DB=/tmp/obot.db OBOT_RUNTIME=fake bun run server
-# Web
-OBOT_WEB_PORT=5173 bun run web
-# open http://127.0.0.1:5173/?api=http://127.0.0.1:8787
+# Studio
+bun run --cwd app/studio build
+OBOT_STUDIO_PORT=5174 bun run --cwd app/studio serve
+# open http://127.0.0.1:5174
+
+# Landing page
+OBOT_SITE_PORT=5175 bun run site/serve.ts
+
+# Or all three in one container
+docker compose up
 ```
 
 `OBOT_RUNTIME=fake` is deterministic and requires no agent process. Use `acp`, `cli`, or
@@ -377,7 +401,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 49 tests pass, 273 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 54 tests pass, 303 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -397,11 +421,11 @@ Measured results on 2026-11-20:
   Attention, transcript, and a typed feed item.
 - `verification/chat-idempotency/verify.sh`: VERIFIED, exit 0. TLC safety/retry/concurrent
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
-- `app` full gate with real inference: VERIFIED, 45 checks, including SSE live delivery
+- `app` full gate with real inference: VERIFIED, 47 checks, including SSE live delivery
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 54 checks. It
+- `app/studio` gate: VERIFIED, 57 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
@@ -428,8 +452,10 @@ Real external checks:
 - The `codex` and `claude` CLI presets are documented but not exercised. Their current
   session JSON fields and resume syntax must be verified before production use.
 - ACP `session/fork` is not implemented; role inheritance is compile-only.
-- Templates, policies, skills, knowledge, consolidation, views, exports, budgets, tokens,
+- Templates, policies, skills, knowledge, consolidation, views, exports, budgets,
   metrics depth, outbound webhooks and channel deliveries are not part of this vertical.
+  Owner tokens are implemented; runner tokens are typed but not minted by a runner
+  handshake.
 - Authority execution is one argv command per action class; GitHub/Slack/Linear/email
   executors are not implemented. Unknown outcomes correctly become Attention. Direct ACP
   inherits the spike's unattended permission handler (first allow option); raw ACP tool

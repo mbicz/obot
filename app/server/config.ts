@@ -24,6 +24,10 @@ export interface Config {
   actionCommand?: string[];
   /** Optional semantic memory index (mem0 or a compatible REST service). */
   mem0?: { url: string; key?: string };
+  /** Background dream interval; 0 disables it. */
+  dreamMs: number;
+  /** Require a bearer token for every request except health and me. */
+  authRequired: boolean;
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -121,5 +125,7 @@ export function loadConfig(): Config {
     mem0: process.env.OBOT_MEM0_URL
       ? { url: process.env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: process.env.OBOT_MEM0_KEY }
       : undefined,
+    dreamMs: Number(process.env.OBOT_DREAM_MS ?? 300_000),
+    authRequired: process.env.OBOT_AUTH === "required",
   };
 }

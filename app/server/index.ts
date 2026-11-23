@@ -8,6 +8,8 @@ import { RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
 import { MemoryService } from "./memory.ts";
 import { Mem0Index } from "./mem0.ts";
+import { seedDemo } from "./demo.ts";
+import { normalizeSourceEvent } from "./sources.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
@@ -15,7 +17,7 @@ import type { Server } from "bun";
 import type {
   Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Consolidation, Envelope, EntryId,
   ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
-  Source, Task, Trigger, Workspace, WorkspaceId,
+  Source, Task, Token, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -25,6 +27,17 @@ const memory = new MemoryService(ledger, {
   provider,
   semantic: cfg.mem0 ? new Mem0Index(cfg.mem0) : undefined,
 });
+
+// Periodic remembering runs in the background. It is not a room command.
+if (cfg.dreamMs > 0) {
+  const dream = () => {
+    for (const workspace of ledger.listWorkspaces().data) memory.maybeDream(workspace.id, "schedule");
+  };
+  const timer = setInterval(dream, cfg.dreamMs);
+  (timer as { unref?: () => void }).unref?.();
+  const first = setTimeout(dream, Math.min(15_000, cfg.dreamMs));
+  (first as { unref?: () => void }).unref?.();
+}
 const chatService = new ChatService(ledger, provider, memory);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
@@ -403,8 +416,37 @@ async function chat(ws: WorkspaceId, req: Request, roomId?: RoomId): Promise<Res
   }
 }
 
+function bearer(req: Request): string | undefined {
+  const header = req.headers.get("authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match?.[1];
+}
+
+const LOCAL_OWNER_TOKEN: Token = {
+  id: "tok_local" as Token["id"],
+  name: "local",
+  kind: "owner",
+  scopes: ["read", "write", "admin"],
+  workspaces: "*",
+  createdAt: bootAt,
+};
+
+function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
+  if (!cfg.authRequired && !cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
+  const secret = bearer(req) ?? url.searchParams.get("token") ?? undefined;
+  if (!secret) return { ok: false };
+  if (cfg.token && secret === cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
+  const token = ledger.tokenBySecret(secret);
+  return token ? { ok: true, token } : { ok: false };
+}
+
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
+  const authPath = url.pathname;
+  if (authPath !== "/v1/health" && authPath !== "/v1/me") {
+    const auth = authorize(req, url);
+    if (!auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
+  }
   const path = url.pathname;
   const method = req.method;
 
@@ -432,7 +474,39 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   }
   if (path === "/v1/health" && method === "GET") return json(health());
   if (path === "/v1/me" && method === "GET") {
-    return json({ token: { id: "tok_local", name: "local", kind: "owner", scopes: ["read", "write", "admin"], workspaces: "*", createdAt: bootAt }, owner: { name: "owner", email: "owner@localhost" } });
+    const auth = authorize(req, url);
+    if (cfg.authRequired && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
+    return json({
+      token: auth.token ?? LOCAL_OWNER_TOKEN,
+      owner: { name: "owner", email: "owner@localhost" },
+    });
+  }
+  if (path === "/v1/tokens" && method === "GET") return json(ledger.listTokens());
+  if (path === "/v1/tokens" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.name !== "string" || !body.name.trim()) {
+      return apiError("bad_request", "name is required", 400);
+    }
+    const kind = body.kind === "runner" ? "runner" : "owner";
+    const scopes = Array.isArray(body.scopes)
+      ? body.scopes.filter((scope): scope is Token["scopes"][number] => typeof scope === "string")
+      : (["read", "write", "admin"] as Token["scopes"]);
+    const workspaces = body.workspaces === "*" || body.workspaces === undefined ? "*" : Array.isArray(body.workspaces) ? body.workspaces.filter((value): value is WorkspaceId => typeof value === "string") : "*";
+    const result = ledger.createToken({
+      name: body.name.trim(),
+      kind,
+      scopes,
+      workspaces,
+      expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : undefined,
+    });
+    flush();
+    return json(result, 201);
+  }
+  const tokenMatch = /^\/v1\/tokens\/([^/:]+)$/.exec(path);
+  if (tokenMatch && method === "DELETE") {
+    const removed = ledger.revokeToken(decodeURIComponent(tokenMatch[1]!) as Token["id"]);
+    flush();
+    return json({ revoked: removed });
   }
   if (path === "/v1/metrics" && method === "GET") {
     const open = ledger.listAttention({ state: "open" }).data.length;
@@ -445,6 +519,16 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   }
 
   // ───────── workspaces & chat ─────────
+
+  if (path === "/v1/bootstrap" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.name !== "string" || !body.name.trim()) {
+      return apiError("bad_request", "name must be a non-empty string", 400);
+    }
+    const result = seedDemo(ledger, memory, body.name.trim());
+    flush();
+    return json(result, 201);
+  }
 
   if (path === "/v1/workspaces" && method === "GET") return json(ledger.listWorkspaces());
   if (path === "/v1/workspaces" && method === "POST") {
@@ -1381,27 +1465,28 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
 
   const sourceIngestMatch = /^\/v1\/sources\/([^/]+)\/ingest$/.exec(path);
   if (sourceIngestMatch && method === "POST") {
-    const source = ledger.getSource(decodeURIComponent(sourceIngestMatch[1]!) as Source["id"]);
+    const source = ledger.getSource(decodeURIComponent(sourceIngestMatch[1]!) as Source["id"]) as Source | undefined;
     if (!source) return apiError("not_found", "Source not found", 404);
     const body = await readBody(req);
-    if (!body || typeof body.text !== "string" || !body.text.trim()) {
-      return apiError("bad_request", "text must be a non-empty string", 400);
-    }
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    const native = normalizeSourceEvent(source, body);
+    const text = typeof body.text === "string" ? body.text.trim() : native?.text;
+    if (!text) return apiError("bad_request", "text must be a non-empty string", 400);
     const envelope: Envelope = {
       id: typeof body.id === "string" && body.id ? body.id : newId("evt"),
       source: source.id as Source["id"],
-      kind: typeof body.kind === "string" ? body.kind : "message",
-      where: typeof body.where === "string" ? body.where : source.kind,
-      actor: {
+      kind: (typeof body.kind === "string" ? body.kind : native?.kind ?? "message") as Envelope["kind"],
+      where: typeof body.where === "string" ? body.where : native?.where ?? source.kind,
+      actor: native?.actor ?? {
         id: typeof body.actor === "string" ? body.actor : "unknown",
         isBot: body.isBot === true,
         isSelf: false,
       },
       addressed: Array.isArray(body.addressed) ? body.addressed.filter((value): value is AgentId => typeof value === "string") : [],
-      text: body.text.trim(),
+      text,
       ts: typeof body.ts === "number" ? body.ts : Date.now(),
       threads: Array.isArray(body.threads) ? body.threads.filter((value): value is Envelope["threads"][number] => typeof value === "string") : [],
-      url: typeof body.url === "string" ? body.url : undefined,
+      url: typeof body.url === "string" ? body.url : native?.url,
     };
     const disposition = await ambient.intake(envelope, source.workspace);
     flush();

@@ -1,11 +1,13 @@
 # Agent behaviour eval
 
-Models: deepseek-v4.1-flash-1017
-Date: 2026-11-23T15:48:46.091Z
+Models: deepseek-v4.1-flash-1017, glm5.3-flash, qwen3.8-flash-next
+Date: 2026-11-23T16:30:43.496Z
 
-| model | subscription-intake | mention-routing | coordinator-default | spawn-on-request | configure-from-room | child-agent |
-|---|---|---|---|---|---|---|
-| deepseek-v4.1-flash-1017 | pass · 10ms | pass · 6064ms | pass · 4093ms | pass · 8189ms | pass · 6827ms | pass · 4395ms |
+| model | subscription-intake | mention-routing | coordinator-default | spawn-on-request | configure-from-room | child-agent | preflight |
+|---|---|---|---|---|---|---|---|
+| deepseek-v4.1-flash-1017 | pass · 10ms | pass · 6063ms | pass · 4099ms | pass · 8188ms | pass · 6973ms | pass · 4400ms | — |
+| glm5.3-flash | — | — | — | — | — | — | unavailable |
+| qwen3.8-flash-next | — | — | — | — | — | — | unavailable |
 
 Preflight failures mean the model could not be reached (for example, the inference host is reserved by another lane); they are infrastructure findings, not model behaviour.
 
@@ -14,7 +16,7 @@ Preflight failures mean the model could not be reached (for example, the inferen
 ### deepseek-v4.1-flash-1017 · subscription-intake — PASS
 
 - PASS event delivered: delivered
-- PASS subscribed agent owns the task: agt_0515081edea148028dc2
+- PASS subscribed agent owns the task: agt_9d6104b2a8c245738fa8
 - PASS goal template expanded: Fix repo#42: login is broken
 
 
@@ -42,7 +44,7 @@ Reply: This workspace is a multi-agent coordination room where I, as Coordinator
 
 - PASS turn completes once: 1 completions
 - PASS no chat/error:
-- PASS spawned a sibling: agt_fbcdb60ab5a044f6afef @coder-2
+- PASS spawned a sibling: agt_d6aa59f9b2174e698a42 @coder-2
 - PASS sibling spoke: part check
 - PASS control block stripped: transcript
 
@@ -67,9 +69,19 @@ Configured @coder: 1 skills, 0 plugins, 1 subscriptions.
 
 - PASS turn completes once: 1 completions
 - PASS no chat/error:
-- PASS child created: agt_487640b7fea146cc9c62
-- PASS child points at the sibling: agt_a23ba051cef24a5c9463
+- PASS child created: agt_2685b1e0f30040b491a1
+- PASS child points at the sibling: agt_0ff16ff2e4af4b05a5d3
 
 Reply: @coder will create Reviewer under itself with that soul.
 Created child Reviewer under @coder.
 Created child Reviewer under @coder with that soul.
+
+### glm5.3-flash · preflight — FAIL
+
+- FAIL model available: {"error":{"message":"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - glm5.3-flash is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop the acti
+
+
+### qwen3.8-flash-next · preflight — FAIL
+
+- FAIL model available: {"error":{"message":"litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - qwen3.8-flash-next is waiting for capacity on the inference host (automatic switching is disabled; an operator must stop th
+

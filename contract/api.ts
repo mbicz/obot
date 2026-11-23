@@ -47,6 +47,8 @@ export interface ControlApi {
   "GET /v1/workspaces": { query: ListQuery; res: Page<Workspace> };
   /** Create a personal, project or app workspace (also creates its coordinator agent). @req IDN-6 IDN-3 @scope admin @limit write */
   "POST /v1/workspaces": { body: Omit<Workspace, "id" | "coordinator" | "archivedAt"> & { coordinator?: { name: string; soul: string } }; res: Workspace };
+  /** Create a workspace and, optionally, a seeded demo team, rooms, tasks and memories. @req IDN-1 HUM-1 @scope admin @limit write */
+  "POST /v1/bootstrap": { body: { name: string; demo?: boolean }; res: { workspace: Workspace; rooms: Room[]; agents: Agent[]; tasks: Task[]; notes: Note[] } };
   /** Get a workspace. @req IDN-6 @scope read @limit read */
   "GET /v1/workspaces/{ws}": { path: { ws: WorkspaceId }; res: Workspace };
   /** Update name, repos, budget, concurrency, router config. @req IDN-6 OPS-1 RTE-6 EXE-6 RTE-5 @scope admin @limit write */

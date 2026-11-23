@@ -60,6 +60,43 @@ const entryText = (entry: Entry): string => {
   return body?.text ?? entry.digest;
 };
 
+export type MemoryReason = "explicit" | "preference" | "frustration";
+
+export interface MemoryIntent {
+  text: string;
+  pinned: boolean;
+  reason: MemoryReason;
+}
+
+const stripTrailing = (text: string): string => text.replace(/[.!?]+$/, "").trim();
+
+/**
+ * Infer a durable memory from ordinary owner language. No command prefix is
+ * required: "remember", "always", "never", "from now on", preferences and
+ * frustration all count. The caller still answers the message normally.
+ */
+export function inferMemory(text: string): MemoryIntent | undefined {
+  const clean = stripTrailing(text);
+  if (!clean) return undefined;
+
+  const explicit = /(?:^|[.!?]\s*)(?:please\s+)?(remember|don't forget|do not forget|keep in mind|from now on)\b[\s,:—-]*(.+)$/i.exec(clean);
+  if (explicit) return { text: stripTrailing(explicit[2]!), pinned: true, reason: "explicit" };
+
+  const always = /(?:^|[.!?]\s*)(?:please\s+)?always\b[\s,:—-]*(.+)$/i.exec(clean);
+  if (always) return { text: `Always ${stripTrailing(always[1]!)}`, pinned: true, reason: "preference" };
+
+  const never = /(?:^|[.!?]\s*)(?:please\s+)?never\b[\s,:—-]*(.+)$/i.exec(clean);
+  if (never) return { text: `Never ${stripTrailing(never[1]!)}`, pinned: true, reason: "preference" };
+
+  const preference = /(?:^|[.!?]\s*)(?:i prefer|we decided|the rule is|our convention is|use .+ instead)\b[\s,:—-]*(.+)$/i.exec(clean);
+  if (preference) return { text: stripTrailing(preference[0]!), pinned: true, reason: "preference" };
+
+  const frustration = /(?:why did you forget|you keep forgetting|i already told you|i said|i told you|stop asking|again\?)\b[\s,:—-]*(.+)$/i.exec(clean);
+  if (frustration) return { text: stripTrailing(frustration[1]!), pinned: true, reason: "frustration" };
+
+  return undefined;
+}
+
 /** A local, deterministic memory store over the ledger's notes table. */
 export class MemoryService {
   readonly #dreaming = new Map<WorkspaceId, Promise<Consolidation>>();
@@ -86,6 +123,13 @@ export class MemoryService {
     });
     void this.options.semantic?.add({ workspace, id: note.id, text: note.text, metadata: { kind: "note", path: note.path } });
     return note;
+  }
+
+  /** Infer and store a memory from ordinary owner language. */
+  observeOwnerMessage(workspace: WorkspaceId, text: string, inputId?: string): { note: Note; reason: MemoryReason } | undefined {
+    const intent = inferMemory(text);
+    if (!intent) return undefined;
+    return { note: this.remember(workspace, intent.text, inputId), reason: intent.reason };
   }
 
   /** Retire matching owner notes. This is the only path that forgets a pinned note. */

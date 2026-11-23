@@ -19,6 +19,7 @@ import type {
   Session,
   Source,
   Task,
+  Token,
   Trigger,
   TriggerAction,
   Workspace,
@@ -113,7 +114,13 @@ export function defaultAhpUrl(apiBase: string): string {
 }
 
 export function wsToken(): string | undefined {
-  return new URLSearchParams(window.location.search).get("token") ?? undefined;
+  const fromQuery = new URLSearchParams(window.location.search).get("token");
+  if (fromQuery) return fromQuery;
+  try {
+    return window.localStorage.getItem("obot_token") ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function id(prefix: string): string {
@@ -189,6 +196,22 @@ export class ApiClient {
       if (!response.ok) throw new ApiFailure(response.status, "http_error", "metrics failed");
       return response.text();
     });
+  }
+
+  tokens(): Promise<Page<Token>> {
+    return this.get<Page<Token>>("/v1/tokens");
+  }
+
+  createToken(body: { name: string; kind: Token["kind"]; scopes: Token["scopes"]; workspaces: Token["workspaces"]; expiresAt?: string }): Promise<{ token: Token; secret: string }> {
+    return this.post<{ token: Token; secret: string }>("/v1/tokens", body);
+  }
+
+  revokeToken(id: Token["id"]): Promise<{ revoked: boolean }> {
+    return this.delete<{ revoked: boolean }>(`/v1/tokens/${encodeURIComponent(id)}`);
+  }
+
+  bootstrap(name: string, demo = true): Promise<{ workspace: Workspace }> {
+    return this.post<{ workspace: Workspace }>("/v1/bootstrap", { name, demo });
   }
 
   workspaces(): Promise<Page<Workspace>> {

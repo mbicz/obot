@@ -333,6 +333,16 @@ try {
     const note = notes.data.find((entry) => entry.text.includes("staging"));
     check("remember creates a pinned owner note", Boolean(note?.pinned) && note?.writtenBy.kind === "owner", note?.id);
 
+    // Ordinary language is enough: "always" is a memory trigger, not a command.
+    nativeSet(input, "always use staging for the demo deploy");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(async () => {
+      const page = await json<{ data: Array<{ text: string }> }>(`${api}/v1/notes?workspace=${workspace.id}`);
+      return page.data.some((entry) => entry.text.toLowerCase().startsWith("always"));
+    }, 15_000, "inferred memory");
+    check("studio infers a memory from ordinary language", true);
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "inferred memory turn complete");
+
     document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page");
     check("studio renders the memory page", Boolean(document.querySelector('[data-testid="memory-note"]')));
@@ -500,10 +510,18 @@ try {
   check("loop exhaustion creates one owner question",
     loopAttention.data.some((item) => item.task === loopTask.id && item.question.includes("Loop budget exhausted")));
 
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity feed");
+  check("studio renders the activity feed", (document.querySelectorAll('[data-testid="feed-item"]').length > 0));
+
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
+  document.querySelector<HTMLButtonElement>('[data-testid="token-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="token-secret"]'), 10_000, "owner token");
+  check("studio mints an owner token and shows it once",
+    (document.querySelector('[data-testid="token-secret"]')?.textContent ?? "").includes("obot_"));
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {

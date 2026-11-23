@@ -236,6 +236,10 @@ export class ChatService {
       return this.ledger.messageById(replyEntryId)!;
     }
 
+    // Ordinary language can carry a durable memory without a command prefix:
+    // "always", "never", "from now on", preferences and frustration.
+    this.memory?.observeOwnerMessage(workspace, text, id);
+
     const roomRow = this.ledger.getRoom(room);
     if (!roomRow) throw new Error("unknown room");
     const queue = this.#route(text, room);

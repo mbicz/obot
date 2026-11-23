@@ -141,6 +141,14 @@ async function main(): Promise<void> {
   const ws: Workspace = created.data;
   check("coordinator agent assigned", /^agt_/.test(ws.coordinator), ws.coordinator);
 
+  // 3b. onboarding can seed a complete demo workspace.
+  const demo = await post("/v1/bootstrap", { name: "Demo E2E", demo: true });
+  check("bootstrap creates a demo workspace",
+    demo.status === 201 && demo.data.workspace?.name === "Demo E2E" && demo.data.agents?.length >= 3,
+    `${demo.data.agents?.length ?? 0} agents`);
+  check("demo workspace has rooms, tasks and memories",
+    demo.data.rooms?.length >= 3 && demo.data.tasks?.length >= 2 && demo.data.notes?.length >= 3);
+
   // 4. no synthetic greeting on connect
   const empty = await get(`/v1/workspaces/${ws.id}/chat`);
   check("no spammy 'hi' on connect", Array.isArray(empty.data) && empty.data.length === 0, `messages=${empty.data?.length}`);
@@ -189,11 +197,13 @@ async function main(): Promise<void> {
   // 8. live sync + resumable seq
   await waitUntil(() => sseBuf.includes("event: feed.item") && sseBuf.includes(nonce));
   check("SSE delivered feed.item live", sseBuf.includes(`event: feed.item`) && sseBuf.includes(nonce));
-  const sseId = /id: (\d+)\nevent: feed.item/.exec(sseBuf)?.[1];
+  const sseId = sseBuf.split("\n\n")
+    .find((frame) => frame.includes("event: feed.item") && frame.includes(nonce))
+    ?.match(/id: (\d+)/)?.[1];
   check("SSE id is a ledger seq", Number(sseId) > 0, `seq=${sseId}`);
   const replayFull = await readSseUntil(`${api}/v1/stream?after=0`, {}, (t) => t.includes("event: entry.appended") && t.includes("event: feed.item"));
   check("after= replay returns both ledger events", replayFull.includes("event: entry.appended") && replayFull.includes("event: feed.item"));
-  const replayResume = await readSseUntil(`${api}/v1/stream`, { "Last-Event-ID": "1" }, (t) => t.includes("event: feed.item"));
+  const replayResume = await readSseUntil(`${api}/v1/stream`, { "Last-Event-ID": String(Math.max(1, Number(sseId) - 1)) }, (t) => t.includes("event: feed.item"));
   check("Last-Event-ID resume skips earlier events", replayResume.includes("event: feed.item") && !replayResume.includes("event: entry.appended"));
 
   ac.abort();

@@ -112,6 +112,7 @@ const opId = (key: string): string => {
 const area = (key: string): string => key.split(" ")[1]!.split("/")[2]!.split(":")[0]!;
 
 const AREAS: Record<string, string> = {
+  bootstrap: "Onboarding and demo seed",
   me: "The calling token", tokens: "Owner and runner tokens", health: "Component health", metrics: "Prometheus metrics",
   workspaces: "Workspaces and views", rooms: "Explicit rooms and DMs, membership and room chat", config: "Git-backed configuration", agents: "Agents (who)", roles: "Roles (how)",
   skills: "Versioned skills", knowledge: "Read-only knowledge", templates: "Playbooks with approval gates", policies: "Prose policies, observe → auto",
