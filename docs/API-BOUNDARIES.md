@@ -47,12 +47,13 @@ web / CLI / editor / mobile
 |---|---|---|
 | `ahp-root://` | `RootState.agents` from ledger agents; `_meta` carries host, version and ledger seq | Implemented |
 | `ahp-session:/<workspace>` | Ambient session for one workspace: title, status, activity, chat catalog, `defaultChat` | Implemented |
-| `ahp-chat:/<workspace>` | Shared room: completed owner turns from ledger entries, one part per agent reply, live turn actions, and `dispatchAction` for `chat/turnStarted` | Implemented |
+| `ahp-chat:/<workspace>` | Lobby (legacy URI): completed owner turns, one part per agent reply, live turn actions, `dispatchAction` for `chat/turnStarted` and `chat/turnCancelled` | Implemented |
+| `ahp-chat:/<workspace>/<room>` | Explicit project room or DM with the same projection | Implemented |
 | `ahp-automations://` | Schedules and triggers as an automation catalogue | Later, feature-flagged (AHP automation is experimental) |
 | `ahp-automation-run:/<id>` | One firing or task run as an automation run | Later, feature-flagged |
 
 `ahp-session` is a workspace, not an ACP session. Task ACP sessions and transcripts
-stay behind `/v1` until their projection is specified. `ahp-chat` is the shared
+stay behind `/v1` until their projection is specified. `ahp-chat` is a room
 room; it is not a task transcript.
 
 ## Agent subscriptions and room routing
@@ -182,10 +183,12 @@ never reaches intake.
   no new ledger event, so `chat/error` is ephemeral and not replayed.
 - **Turn ids are durable.** A client `turnId` maps to `in_ahp_<hash(turnId)>` and
   is stored in `ahp_turns`, so snapshots and replay return the same id.
-- **`dispatchAction` is narrow.** Only `chat/turnStarted` on `ahp-chat:/<workspace>`
-  is accepted. It maps to `ChatService.submit` (`via: "api"`), so the durable
-  command claim makes a re-dispatched turn id idempotent. Invalid actions get an
-  envelope with `rejectionReason`; the connection is never thrown away.
+- **`dispatchAction` is narrow.** `chat/turnStarted` and `chat/turnCancelled` are
+  accepted on a room chat channel. A start maps to `ChatService.submit`
+  (`via: "api"`), so the durable command claim makes a re-dispatched turn
+  idempotent. A cancel maps to `ChatService.interrupt` for that room. Invalid
+  actions get an envelope with `rejectionReason`; the connection is never thrown
+  away.
 - **Unknown methods fail, unknown notifications are ignored.** The host is a
   tolerant reader of newer AHP clients; unknown events never throw.
 - **Still no `createSession`, `createChat`, `completions`, `dispose*`, resource,
@@ -230,12 +233,13 @@ runs and sessions.
 
 1. **Landed.** Read-only AHP: `initialize`, `ping`, `subscribe`, `unsubscribe`,
    `reconnect`, `listSessions`; root/session/chat snapshots; replay.
-2. **Landed.** `dispatchAction` for `chat/turnStarted`; `chat/turnStarted`,
-   one or more `chat/responsePart`, `chat/turnComplete` on `chat.round`,
-   `chat/error`; active turn in snapshots; `@mention` routing and auto-join.
+2. **Landed.** `dispatchAction` for `chat/turnStarted` and `chat/turnCancelled`;
+   `chat/turnStarted`, one or more `chat/responsePart`, `chat/turnComplete` on
+   `chat.round`, `chat/error`; active turn in snapshots; `@mention` routing,
+   auto-join, explicit rooms and DMs, partial-aware steer.
 3. **Next.** `createSession`, `createChat`, `completions`, `fetchTurns`/paging,
-   multi-chat, then feature-flagged automation channels; OAuth 2.1/OIDC; optional
-   AG-UI.
+   token deltas, then feature-flagged automation channels; OAuth 2.1/OIDC;
+   optional AG-UI.
 
 ## Non-goals for this slice
 

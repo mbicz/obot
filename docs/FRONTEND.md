@@ -17,8 +17,9 @@ client. The backend stays the two-API surface described in
 
 ## Pages
 
-The console is **room-first**: it lands in the shared room, not on a dashboard.
-The room is the product; the bot roster is its index.
+The console is **room-first**: it lands in a room, not on a dashboard. The room
+selector is the primary navigation; the roster rail is the index for the current
+room.
 
 1. **Room** — explicit rooms and DMs, a room switcher, the live roster rail
    (presence, handle, what wakes each bot), and a composer with **Send**,
@@ -168,8 +169,8 @@ because it lives on the task, not in a process.
 
 ## The room routes by mention
 
-One composer talks to every agent. `@handle` sends the turn to those agents; with
-no mention the coordinator answers. A reply that mentions a teammate gives that
+One composer talks to the current room. `@handle` sends the turn to those
+members; with no mention the room lead answers. A reply that mentions a teammate gives that
 agent the next turn, and an agent with `chat.autoJoin` picks up an
 agent-to-agent thread without being named. A round is bounded (six turns), and
 `chat.round` closes the AHP turn after every reply is committed.
@@ -190,6 +191,10 @@ an agent with `chat.spawnOnCapacity` clones itself when a routed turn exceeds it
 the transcript and performs the spawn through the ledger.
 
 ## Chat is AHP-first
+
+The composer clears immediately when a turn is sent, including the REST path
+whose POST returns only after the model answers. If the send fails, the text is
+restored unless the owner has already typed something else.
 
 The composer sends `chat/turnStarted` and, while a turn is live, may send
 `chat/turnCancelled`. The host owns every response action. The client never POSTs
@@ -229,7 +234,7 @@ the console to the LAN; there is no OAuth yet, so keep it on a trusted network.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 48
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 49
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
@@ -243,7 +248,7 @@ predicates:
   completion; steering cancels it and starts a corrected turn;
 - the shipped React app lands in the room, shows live presence, and renders the
   roster rail with handles and wakes;
-- the Room composer sends a turn and renders the prose plus the A2UI reply
+- the Room composer clears on send, renders the prose plus the A2UI reply
   surface without the raw fence; Stop and Steer work over the LAN-safe path;
 - a generated surface can be pinned to the speaker's profile, the Bots page
   renders it, and Reset restores the default profile;
@@ -267,8 +272,9 @@ installed in this environment.
   projected yet; the partial appears when the cancelled turn commits.
 - No Kafka consumer or MCP server-push adapter yet; channels are labels and
   ingest paths over the same envelope.
-- Loop satisfaction is agent-declared; a deterministic contract oracle is not
-  wired.
+- Loop satisfaction is hybrid: a declared contract is verified by an owner
+  answer or a task-scoped observation. CI/PR observations are not produced
+  automatically yet.
 - Rooms are explicit, but there is no room-level ACL beyond workspace membership;
   a DM is a room, not a separate privacy boundary.
 - No A2A delegation or AG-UI projection; A2UI rides in markdown parts.

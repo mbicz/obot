@@ -1,218 +1,231 @@
-# Build map and comparison
+# Code state and comparison
 
-A single review sheet: what exists, what is thin, what is absent, and how it
-compares to the products and protocols it borrows from. Use it to decide the
-next cut rather than to admire the green gates.
+Measured on 2026-11-23 against `c4a47ea` plus the composer fix in this cut. The
+counts come from the commands in §7. The comparison uses the product notes in
+`REQUIREMENTS.md`; the other systems were not independently tested here.
 
-Status legend: **real** (durable and exercised end to end), **thin** (works but
-narrow), **absent** (not built).
+## 1. Code inventory
 
-## 1. Layer map
+| Area | Files | TypeScript LOC | Notes |
+|---|---:|---:|---|
+| `contract/` | 17 | 2,215 | typed source of truth and generators |
+| `app/server/` | 13 | 7,590 | ledger, intake, supervisor, chat, AHP, REST |
+| `app/studio/src/` | 17 | 4,029 | React console |
+| `app/test/` | 6 | 2,148 | unit and harness tests |
+| `app/eval/` | 1 | 456 | six model-behaviour scenarios |
+| `app/clients/`, `app/web/` | 2 | 64 | CLI and legacy web client |
+| **Total** | | **17,160** | TS/TSX only |
 
-```
-contract/             typed source of truth (80 reqs, 134 ops, 17 agent tools)
-  └─ generated/       OpenAPI, MCP schemas, reference, walkthroughs
-app/server/
-  ledger.ts           SQLite append-only ledger, outbox seq, commands, turns
-  ambient.ts          sources → envelopes → subscriptions/triggers → tasks
-  supervisor.ts       tasks → leased runs → sessions → one disposition
-  runtime.ts          ACP / CLI / completion / fake adapters
-  chat-service.ts     one room, @handle routing, rounds, control blocks
-  ahp.ts              AHP 1.1 projection of the ledger over WebSocket
-  index.ts            Management REST /v1, MCP /mcp, CloudEvents /v1/events
-app/studio/           Room, Bots, Work, Schedules, Settings
-app/eval/             six agent-behaviour scenarios against a real model
-```
+Contract surface: **80 requirements · 143 operations · 17 agent tools · 15
+server events · 179 schemas · 10 walkthroughs · 266 tagged elements**.
 
-Two wire APIs share one ledger: Management REST `/v1` and Session AHP 1.1 over
-`/ahp`. Event ingestion adds MCP JSON-RPC `/mcp` and CloudEvents
-`POST /v1/events`. ACP stays downstream, host-to-runner. The ledger is truth;
-AHP and the Studio are projections.
+Server: 13 modules, SQLite migrations **v1–v11**, one process.
 
-## 2. What is built
+- `ledger.ts`: append-only entries, event outbox, commands, rooms, tasks, runs,
+  sessions, inputs, triggers, attention, grants, actions, notes, surfaces.
+- `ambient.ts`: sources → envelopes → subscriptions/triggers → tasks.
+- `supervisor.ts`: leased runs, dispositions, recovery, bounded loop.
+- `chat-service.ts`: room routing, per-room queues, partial-aware steer.
+- `ahp.ts`: AHP 1.1 projection over WebSocket.
+- `index.ts`: Management REST `/v1`, MCP `/mcp`, CloudEvents, webhooks.
+- `runtime.ts`: ACP, CLI, completion and fake adapters.
 
-| Area | State | What is real |
+Implemented `/v1` operations: **69 of 143** in `contract/api.ts`, plus `/mcp`
+JSON-RPC and `/ahp` WebSocket. The remaining 74 are typed and generated but not
+wired to a handler. The server also exposes a few operations outside the
+Management contract (`POST /v1/actions`, agent surfaces, task runs, sessions). The largest unwired groups are tokens, config, views,
+skills, knowledge, templates, policies, notes, consolidations, credentials,
+outbox, notifications, usage/budget, exports/imports and webhooks.
+
+Studio: six wired pages (`Room`, `Bots`, `Needs you`, `Tasks`, `Schedules`,
+`Settings`). `Home.tsx` and `Feed.tsx` exist but are not imported.
+
+## 2. Runtime boundaries
+
+| Boundary | State | Evidence |
 |---|---|---|
-| Durable ledger | real | append-only entries, `seq`, outbox, feed projection, attention, notes, grants, actions, commands, AHP turns/actions (migrations v1–v9) |
-| Chat round | real | durable owner claim before inference, idempotent reply id, one shared room per workspace, `@handle` routing, bounded six-turn round, `chat.round`, multi-speaker markdown parts |
-| Room control blocks | real | coordinator-only `spawn`, `handoff`, `configure`, `create-child`; fenced block stripped from transcript |
-| AHP chat | real | `dispatchAction` accepts `chat/turnStarted` only; host owns `chat/turnStarted`/`responsePart`/`turnComplete`/`error`; snapshots and seq replay |
-| Manifest | real | `Agent.parent`, `skills`, `plugins`, `subscriptions`; cycle/cross-workspace rejection; `:child` |
-| Event intake | real | MCP `emit_event`, CloudEvents structured/binary, Standard Webhooks HMAC, source allowlists, subscriptions before triggers/router |
-| Subscriptions | real | CEL over the envelope, `start`/`queue`/`observe`, `self`/`orchestrator`, goal templates |
-| Tasks and runs | real | durable tasks, leases and fences, recovery ladder, exactly one disposition, corrective wake, attention |
-| Runtime | real | direct ACP, CLI shell-out with allowlists, completion provider, deterministic fake |
-| A2UI | real | Basic Catalog renderer, bindings, tolerant buttons, surface serialization, pinned bot profile surface |
-| Studio | real | room-first shell with explicit project rooms and DMs, roster rail, Stop/Steer composer with AHP-first and LAN HTTP fallback, bot profiles with time wakes, Tasks, Schedules, Settings |
-| Verification | real | 45 app tests / 252 assertions, 45 app e2e checks, 48 studio e2e checks, contract gen/check/typecheck, six-scenario eval on DeepSeek |
+| Management REST `/v1` | implemented for the 69 contract operations above | `app/server/index.ts` |
+| Session AHP 1.1 `/ahp` | implemented: root, session, room chat snapshots, turn lifecycle, cancel/steer | `app/server/ahp.ts`, studio e2e |
+| MCP JSON-RPC `/mcp` | implemented: `initialize`, `tools/list`, `tools/call` for `emit_event`, `list_sources`, `get_agent` | server, contract tools |
+| CloudEvents / webhooks | implemented: structured/binary CloudEvents, Standard Webhooks HMAC, source ingest | `app/server/index.ts`, `ambient.ts` |
+| ACP downstream | implemented: local stdio, direct ACP, CLI shell-out, completion adapter, fake | `app/server/runtime.ts` |
+| Auth | optional bearer seam only; token-management operations are not wired; no OAuth/OIDC | `config.ts`, `index.ts` |
+| Multi-tenant | not implemented; one workspace boundary, one process | schema, ledger |
 
-## 3. What is thin
+## 3. Implemented, partial, absent
 
-| Area | Why it is thin | Consequence |
+### Implemented
+
+- Durable ledger and event outbox; migrations v1–v11.
+- Workspaces, agents, souls, roles, manifests, explicit rooms and DMs.
+- Chat rounds: idempotent owner input, durable replies, `@handle` routing,
+  room-lead default, bounded rounds, multi-speaker parts, `chat.round`.
+- Room control blocks: `spawn`, `handoff`, `configure`, `create-child`.
+- AHP chat: snapshots, seq replay, server-owned turn lifecycle,
+  `chat/turnCancelled`, steered turns.
+- Stop and steer: provider abort, persisted partial, corrected turn seeded with
+  the partial.
+- Event intake: sources, allowlists, CEL subscriptions, event triggers, decision
+  router, dispositions.
+- Tasks and runs: leases/fences, recovery ladder, one typed disposition,
+  corrective wake, attention.
+- Bounded autonomy: `obot.loop.*`, `satisfied`, hybrid completion contracts
+  (`owner-ack` or a task-scoped observation).
+- A2UI 1.0 Basic Catalog renderer and pinned profile surfaces.
+- Studio: room-first shell, room switcher, roster rail, bot profiles, time-wake
+  presets, Stop/Steer composer.
+
+### Partial
+
+| Area | Implemented | Missing |
 |---|---|---|
-| Streaming | the LiteLLM provider streams internally and keeps the partial; AHP still projects whole parts | no token deltas in AHP; the partial appears when the cancelled turn commits |
-| Interrupt / steer | abort at the provider boundary plus a corrected turn seeded with the persisted partial | the owner can stop or redirect a live turn; there is no mid-stream injection |
-| Autonomy | bounded task loop (`obot.loop.*`); a satisfied claim is accepted when a declared contract is verified by durable evidence, otherwise the owner decides | checks without evidence still need a real CI/PR observation feed |
-| Event channels | generic labels exist (MCP, Kafka, webhook/CloudEvents, GitHub, Slack, Linear), but no Kafka consumer or MCP push adapter | "what wakes this bot" is legible; transport adapters are still bridges |
-| Room presence | presence is a state dot; no typing, join/leave, or per-room membership | the room reads as a place now, but not a live social space |
-| Multi-room | explicit project rooms and one-bot DMs are implemented; the Lobby is the only default | no topic channels or room-level ACLs yet |
-| Eval matrix | DeepSeek passes six scenarios; GLM/Qwen were unavailable | model-neutral claim is not proven |
+| Streaming | LiteLLM streams internally; the host keeps the partial | AHP token deltas |
+| Steering | abort + corrected turn from the partial | mid-stream injection |
+| Autonomy | bounded loop + hybrid contract | CI/PR observation feed; no automatic `ci-green`/`pr-*` verification |
+| Event channels | generic envelope + CEL; MCP/CloudEvents/webhook ingest | Slack, GitHub, Linear, email, Kafka consumers, MCP push |
+| Rooms | explicit rooms/DMs, membership, per-room queues | typing/join/leave presence; room-level ACL |
+| Task queue | inputs with `steer`/`followup`/`interrupt`/`collect` | reorder/cancel endpoints (`PATCH /v1/inputs/{id}`) |
+| Memory | ledger, notes table, context compiler | consolidation, proposals, recall/query endpoints |
+| Authority | grants, actions, tainted flag | separate authority service; credential store |
+| UI | six wired pages | Home/Feed dead code; no mobile client; bundle not split |
+| Eval | DeepSeek passes six scenarios | GLM/Qwen matrix; deterministic user-story eval |
 
-## 4. What is absent
+### Absent
 
-- OAuth/OIDC (only the optional bearer seam).
-- Multi-tenant isolation.
+- OAuth/OIDC, token management, multi-tenant isolation.
 - A2A delegation and AG-UI projection.
 - AHP automation channels and remote runners.
 - Kafka/Redis/NATS consumers and MCP server-push subscriptions.
-- Budget enforcement and cost-aware routing (fields exist, enforcement is thin).
-- A satisfaction oracle independent of the agent's own claim.
+- Budget enforcement and cost-aware routing.
+- Consolidation pipeline and curated memory adoption.
+- Workflow templates with approval steps.
+- Policies with observe → auto promotion.
+- Config sync/revisions and workspace views.
+- Credentials, outbox, notifications, exports/imports, webhooks management.
 
-## 5. Event model map
+## 4. User stories
 
-```
-Source ──► Envelope ──► intake
-  kind        id           1. duplicate check
-  allow       source       2. self / allowlist
-  bots        actor        3. enabled agent subscriptions
-  config      addressed    4. explicit event triggers
-  poll        text         5. addressed agents
-              threads      6. decision router
-              url
-                    │
-                    ▼
-        Task ──► Run ──► Disposition ──► Feed / Attention
-```
+Status is relative to the stories in `REQUIREMENTS.md`. “Partial” means the
+durable path exists but a user-facing step or adapter is missing.
 
-Today the generic part is the envelope, CEL matcher, delivery modes and one
-intake path. The non-generic part is the adapter layer: each source kind has its
-own shape, and the Studio hides the whole thing behind a CEL field.
+| Story | obot | DeepSeek dsh | OpenBot | Grok Bot | Others |
+|---|---|---|---|---|---|
+| Talk to named bots in shared/project rooms and DMs | yes: explicit rooms, DMs, per-room queues | no: single repo/single agent | yes: bot rooms | partial: named bots, one conversation | AgentConnect: no room; Paseo: workspace chat |
+| Persistent agents with versioned identity | yes: agents, souls, roles, manifests | yes: isolated workers | yes: persistent agents, 8 KiB memory | yes: named bots, own memory + shared facts | Letta: memory stores |
+| Steer / interrupt / queue | partial: steer and interrupt; reorder/cancel typed only | partial: batch routing, no live steer | yes: FIFO with steer/interrupt/reorder/cancel | unknown | Conductor: message ids, status |
+| Ambient wakes from events, schedules, mentions | partial: intake + schedules + mentions; adapters missing | yes: Source → Trigger → Thread → Eval → Mandate → Ticket | yes: triggers | yes: routines on schedule/event | Paseo: schedules |
+| Durable tasks and runs | yes: task/run/session, leases, dispositions, recovery | yes: Ticket | yes: tasks/workflows | partial: routines | Conductor, Paperclip |
+| Autonomy until satisfied | partial: bounded loop + hybrid contract | yes: eval gate | partial | partial | Paperclip: disposition/cooldown; Hermes: PR contracts |
+| Approvals / “Needs you” | yes: Attention; answer only, no withdraw | yes: `human_action` | yes: workflow approvals | partial | Paperclip |
+| Memory as a compiled view | partial: compiler exists; consolidation not wired | yes: inline/spill/chain recall | partial | partial: shared facts | AgentConnect: Dream; Letta |
+| Mobile or multi-client | partial: responsive web; no native client | CLI/TUI | yes: mobile + web | yes: app | Paseo: desktop |
+| Open protocols and self-hosting | yes: REST, AHP, MCP, CloudEvents, ACP, SQLite | partial: internal, single repo | no: proprietary, PolyForm NC | no | AgentConnect: proprietary; Muse: hosted VM |
 
-### Proposed generic wake interface
+## 5. Technology
 
-One vocabulary for "what wakes this bot", regardless of transport:
+| Dimension | obot | DeepSeek dsh | OpenBot | Grok Bot | Others |
+|---|---|---|---|---|---|
+| Durable truth | SQLite ledger + outbox | internal service | service | proprietary | Conductor: tasks; AgentConnect: control plane |
+| Protocol surface | REST `/v1`, AHP, MCP, CloudEvents, ACP | internal | proprietary API (~431 ops) | proprietary | AHP: open; others proprietary |
+| Auth | optional bearer; no token API, OAuth or OIDC | unknown | account service | account | Muse: Sentinel authority |
+| Isolation | workspace boundary, one process | single repo, isolated workers | hosted service | hosted | Muse: one VM per user; AgentConnect: plane/daemon/relay |
+| Streaming | provider streams internally; AHP whole parts | unknown | unknown | unknown | AHP has no token delta here |
+| Autonomy | task → run → disposition; bounded loop; hybrid contract | eval gate + mandate | bot loop | routines | Paperclip: disposition/cooldown; Hermes: PR contracts |
+| Memory | ledger + notes schema; no consolidation | inline/spill/chain recall | 8 KiB essential memory | own memory + shared facts | AgentConnect: Dream; Letta: stores |
+| UI | web Studio, room-first | CLI/TUI | mobile + web | app | Paseo: desktop |
+| Deployment | single process + SQLite + local runners | single repo | hosted account service | hosted | Muse: hosted VM; AgentConnect: plane/daemon/relay |
 
-| Channel | Example | Maps to |
+### DeepSeek dsh / Super-agent
+
+Adopted: router never executes; isolated workers; Source → Trigger → Thread →
+Eval → Mandate → Ticket; person-only subscription pass-through; inline/spill/
+chain recall; structured `human_action`; 100-word replies; observe → auto
+policies; speculative silent work; watchdog; batch routing.
+
+obot has: durable ledger, tasks/runs, subscriptions, event intake, rooms, AHP,
+ACP runners. obot does not have: the eval gate, policy promotion, recall chain,
+speculative work, batch routing, or the mandate pipeline as a single typed path.
+
+### OpenBot
+
+Adopted: persistent agents and workspaces; FIFO queue with steer/interrupt/
+reorder/cancel; handoffs; workflow approvals; provider fallback; mobile + web;
+8 KiB essential memory.
+
+obot has: persistent agents, rooms, steer/interrupt, handoffs, ACP runners,
+open API. obot does not have: the full FIFO reorder/cancel UI, workflow
+approvals, provider fallback as a user-facing flow, a mobile client, or OpenBot's
+API breadth.
+
+### Grok Bot
+
+Adopted: several named bots with own memory plus shared user facts; a primary
+bot coordinates; routines on schedule or event; reset keeps memory; memory is
+not a source of truth.
+
+obot has: named bots, a coordinator per workspace, schedules and event wakes,
+durable memory rows, reset-by-session. obot does not have: shared user-fact
+scope wired end to end, the same conversational UI, or hosted multi-bot
+conversation.
+
+### Meta Muse, AgentConnect, Paseo, Conductor, Paperclip, OpenClaw, Hermes
+
+- Muse: obot has grants/actions/tainted flag, not a separate Sentinel authority
+  or per-user VM isolation.
+- AgentConnect: obot has a single process + SQLite, not the control-plane/
+  daemon/relay split or staged Dream rebuild.
+- Paseo: obot has a web console, not a desktop app; both use local agents.
+- Conductor: obot has tasks, worktrees, message ids and provenance; it does not
+  expose Conductor's SQL-over-transcripts path.
+- Paperclip: obot has dispositions, leases/fences, recovery and attention; it
+  does not have the full budget/cooldown enforcement.
+- OpenClaw: obot has input lifecycle and quiet results; it does not have the
+  consolidation writer or the standing-intent budget model.
+- Hermes: obot has fresh sessions per run and recovery notes; it does not have
+  PR completion contracts wired to observations.
+
+## 6. Paths to explore
+
+Ordered by user-story impact, not by novelty.
+
+1. **Wire the missing owner-loop operations.** `GET /v1/entries`,
+   `POST /v1/attention/{id}:withdraw`, `PATCH /v1/inputs/{id}`,
+   `GET /v1/runs`, `POST /v1/runs/{id}:cancel`, task brief/timeline/
+   subscriptions, source patch/delete/test, runner registration. This closes the
+   gap between the 143-operation contract and the 69 wired operations.
+2. **AHP token deltas and mid-stream steering.** Project provider chunks as AHP
+   deltas, keep the persisted partial, and let a steer continue from the live
+   prefix instead of restarting the turn.
+3. **Event adapters.** Slack Socket Mode, GitHub webhook + poll, Linear, email
+   IMAP/Gmail, Kafka consumer, MCP server-push. Each writes the same `Envelope`;
+   no second policy surface.
+4. **Memory consolidation.** Notes, proposals, consolidations, recall and query.
+   This is the context thesis; the schema and compiler exist, the adoption path
+   does not.
+5. **CI/PR observation feed.** Write task-scoped observations from CI and PR
+   events so `ci-green`, `pr-approved` and `pr-merged` verify without the owner.
+6. **Auth and isolation.** Token management, OAuth/OIDC, workspace isolation,
+   optional hosted mode. Do not add this before the single-owner path is stable.
+7. **Studio cleanup.** Remove `Home.tsx` and `Feed.tsx`, split the bundle, add a
+   mobile/PWA target, and keep machine configuration under Advanced.
+8. **Eval matrix.** Run the six scenarios on DeepSeek, GLM and Qwen; add a
+   deterministic user-story eval that does not depend on a model.
+9. **Observability and budgets.** Usage, budget enforcement, outbox/notifications,
+   cost-aware runtime fallback.
+10. **Remote runners.** Runner registration, outbound WebSocket runner, Paseo
+    adapter. Keep ACP as the downstream port.
+
+## 7. Verification
+
+| Gate | Command | Result (2026-11-23) |
 |---|---|---|
-| Time | every weekday at 09:00 | `ScheduleTrigger` (implemented first) |
-| MCP | a tool or resource event from an MCP server | `Source(kind: mcp)` + subscription |
-| Kafka | a message on `build-events` | `Source(kind: kafka)` + normalized ingest |
-| Webhook / CloudEvents | a signed HTTP event | `Source(kind: webhook/cloud)` |
-| Room | `@handle` or auto-join | `AgentChatConfig` |
-
-Every channel normalizes to the same `Envelope` and enters `AmbientLoop.intake`.
-A bot's profile should list these in plain language, not CEL. CEL remains the
-precise editor behind "Advanced".
-
-## 6. Autonomy map
-
-Today:
-
-```
-queued task → leased run → one session turn → one disposition
-```
-
-Implemented "loop until satisfied":
-
-```
-task.env obot.loop.{until,max,round}
-  run → disposition done + satisfied:false
-      → append followup input "continue until …"
-      → task queued again (round + 1)
-  disposition done + satisfied:true → done
-  round == max → Attention ("loop budget exhausted")
-```
-
-The agent declares satisfaction; the host bounds it. The loop survives process
-restarts because it lives on the durable task. An owner interrupt can stop it.
-The missing piece is an independent satisfaction oracle (CI green, owner ack,
-CEL over observations).
-
-Comparison:
-
-| System | Loop model | Difference |
-|---|---|---|
-| LangGraph | graph nodes + checkpoints, explicit cycles | obot keeps a durable task/run ledger and typed dispositions instead of a graph runtime |
-| AutoGPT / OpenHands | agent loop in one process | obot's loop survives process death and is bounded by budget and attention |
-| Paseo | task/workspace agents with schedules | obot adds event subscriptions and a shared room |
-| OpenBot | bot rooms and tasks | obot owns the ledger and protocol boundaries; no OpenBot API |
-
-## 7. Room map
-
-Rooms are explicit. Every workspace starts with a Lobby whose only member is the
-coordinator; a bot joins a room only when added. `@handle` routes to room
-members, no mention goes to the room lead, a reply may pull in a teammate,
-`autoJoin` picks up an agent-to-agent thread among members, capacity can spawn,
-and replies can carry A2UI. A DM is a room with one bot.
-
-Implemented room-first shell:
-
-- the room is the landing surface, not a drill-down;
-- a room switcher creates project rooms and DMs; **Members** edits the explicit
-  membership;
-- a compact roster rail shows who is in the room, presence and what wakes them;
-- the composer has **Send**, **Steer** and **Stop** while a turn is live;
-- profiles are one click from the rail, and configuration stays behind Advanced.
-
-This was the correction to the bots-first Home: the extra dashboard made the room
-feel secondary. The room is the product; the roster is its index.
-
-## 8. Comparison
-
-| Dimension | obot | OpenBot | Grok / Muse | AgentConnect | Paseo | dsh | Kafka-style bus |
-|---|---|---|---|---|---|---|---|
-| Primary object | workspace, bot, task, run | bot + room | conversation + feed | control plane / runners | workspace + agent | ticket / worker | topic / consumer |
-| Shared room | yes, one per workspace | yes | conversation | no | workspace chat | no | no |
-| Durable truth | ledger + SQLite | their service | proprietary | control plane | local | SQLite | log |
-| Event model | envelope + CEL + sources | triggers | feed | subscriptions | schedules | rules | topics + consumer groups |
-| Autonomy | task → run → disposition | bot loop | ambient | runners | agent loop | worker loop | consumer loop |
-| Protocols | REST `/v1`, AHP, MCP, CloudEvents, ACP | proprietary | proprietary | proprietary | proprietary | internal | Kafka protocol |
-| UI | thin React console | polished app | polished app | dashboard | desktop app | CLI/TUI | none |
-| Strength | standards boundaries, durable state | product polish | conversation feel | plane split | local agents | routing rigor | scale |
-| Weakness | UI still busy, no streaming/interrupt | closed API | closed | no room | no ledger | no UI | no agent semantics |
-
-The honest read: obot is stronger than the references on durable semantics and
-open boundaries, and weaker on room feel, streaming, event legibility and
-autonomy. The next cut should close those four without importing a proprietary
-API.
-
-## 9. Verification map
-
-| Gate | Command | Current |
-|---|---|---|
+| App typecheck | `bun run --cwd app typecheck` | pass |
+| Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
 | App tests | `bun test --cwd app` | 45 pass / 252 assertions |
 | App e2e | `bun run --cwd app e2e` | 45 checks |
-| Studio e2e | `bun run --cwd app/studio e2e` | 48 checks |
+| Studio e2e | `bun run --cwd app/studio e2e` | 49 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/143/17/10 |
-| Eval | `bun run --cwd app eval` | DeepSeek passes all six scenarios (2026-11-21) |
+| Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
 
-All four gates were re-run after the rooms/DMs, time-wake and partial-steering
-cut.
-
-## 10. Review questions
-
-1. ~~**Rooms**~~ — decided: explicit project rooms and one-bot DMs, with a
-   coordinator-only Lobby.
-2. ~~**Channels**~~ — decided: time first (`ScheduleTrigger`), then MCP push,
-   Kafka bridge and signed HTTP through the same envelope intake.
-3. ~~**Satisfaction**~~ — decided: hybrid. The agent declares `satisfied`; the
-   host verifies every declared completion contract against durable evidence
-   (`owner-ack` or an observation scoped to the task). A satisfied loop with no
-   contract asks the owner once instead of closing silently.
-4. ~~**Interrupt**~~ — decided: abort and start a corrected turn seeded with the
-   persisted partial. Token injection remains a later option.
-5. ~~**Visibility**~~ — decided: plain-language time presets on the profile
-   (“Every weekday at 9”, “Every hour”, “Custom…”), with raw cron only under
-   Custom. Raw event subscriptions stay in Advanced.
-
-## 11. Suggested next cut
-
-1. ~~Make the room the landing page and add the roster rail (UI only).~~ Done.
-2. ~~Add **Stop / Steer** to the composer and the AHP/REST path.~~ Done.
-3. ~~Replace the CEL-first wake editor with plain-language channels; keep CEL in
-   Advanced.~~ Done; time is the first real channel.
-4. ~~Add a bounded task loop with `satisfied`.~~ Done.
-5. ~~Add explicit project rooms and one-bot DMs.~~ Done.
-6. ~~Re-run all gates.~~ Done: 45/252, 45, 48, contract 80/143/17/10.
-7. Next: AHP token deltas, Kafka/MCP push adapters, and a CI/PR observation
-   feed that can verify `ci-green` and `pr-*` contracts without the owner.
+The composer fix is covered by the Studio check “clears the composer when a turn
+is sent”.

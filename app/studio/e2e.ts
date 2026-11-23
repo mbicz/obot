@@ -306,6 +306,8 @@ try {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.disabled, 5_000, "send enabled");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => input.value === "", 2_000, "composer cleared");
+    check("studio clears the composer when a turn is sent", input.value === "");
     await waitFor(() => document.body.textContent?.includes("PONG-STUDIO"), 15_000, "UI reply");
     check("studio renders the AHP chat reply", document.body.textContent?.includes("PONG-STUDIO") ?? false);
     await waitFor(() => document.querySelector('[data-testid="chat-transcript"] .a2ui-surface'), 10_000, "reply surface");

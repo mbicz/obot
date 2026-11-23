@@ -247,11 +247,11 @@ JSON-RPC 2.0 methods: `initialize` (version negotiation, initial subscriptions),
 Channels are projections of durable state:
 
 - `ahp-root://` — agents from the ledger and host metadata.
-- `ahp-session:/<workspace>` — workspace session: title, status, activity, one
-  coordinator chat, `defaultChat`.
-- `ahp-chat:/<workspace>` — the shared room: completed owner turns (one markdown
-  part per agent reply), an `activeTurn` while a round is running, and live turn
-  actions.
+- `ahp-session:/<workspace>` — workspace session: title, status, activity,
+  every room chat and `defaultChat`.
+- `ahp-chat:/<workspace>` — the Lobby (legacy URI): completed owner turns (one
+  markdown part per agent reply), an `activeTurn` while a round is running, and
+  live turn actions. Other rooms use `ahp-chat:/<workspace>/<room>`.
 
 `serverSeq` is the durable AHP action sequence (`ahp_actions`), projected from
 ledger events; reconnect replays from that action outbox. SSE keeps the ledger
@@ -383,7 +383,7 @@ Measured results on 2026-11-20:
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 48 checks. It
+- `app/studio` gate: VERIFIED, 49 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
@@ -427,16 +427,20 @@ Real external checks:
 - The formal model is bounded to one workspace, one InputId and one backend event loop. It
   does not cover multi-process deployments, database failures other than uniqueness, or
   SSE delivery.
-- **AHP writes are narrow.** Only `dispatchAction` with `chat/turnStarted` on
-  `ahp-chat:/<workspace>` is accepted. `createSession`, `createChat`, `completions`,
-  `dispose*`, resource and terminal commands are absent and return `-32601`.
-- **One shared room per workspace.** AHP sessions map to workspaces, not to a task's ACP
+- **AHP writes are narrow.** `dispatchAction` accepts `chat/turnStarted` and
+  `chat/turnCancelled` on a room chat channel. `createSession`, `createChat`,
+  `completions`, `dispose*`, resource and terminal commands are absent and return
+  `-32601`.
+- **Rooms are explicit.** AHP sessions map to workspaces, not to a task's ACP
   session; task sessions and transcripts stay on `/v1` until their projection is
-  specified. Private per-agent chats, multi-chat and turn paging are not implemented.
+  specified. Every room is a chat resource; the Lobby keeps the legacy URI. A DM
+  is a room with one bot. Room-level ACLs and typing/join/leave presence are not
+  implemented.
 - **Room capacity is a spawn threshold, not a hard queue.** A routed turn still runs on
-  the agent when `spawnOnCapacity` is off; queued room turns are not persisted. Replies
-  are full markdown parts, not token deltas. The typed `obot-action` block is limited to
-  `spawn` and `handoff` and only the coordinator may use it.
+  the agent when `spawnOnCapacity` is off. Owner entries are durable; queue order is in
+  memory. Replies are full markdown parts, not token deltas. The typed `obot-action`
+  block supports `spawn`, `handoff`, `configure` and `create-child`, and only the
+  coordinator may use it.
 - **AHP actions have their own sequence.** `ahp_actions` gives every projected action a
   unique `serverSeq`; `lastSeenServerSeq` replay cannot skip one action from a multi-action
   ledger event. A failure has no new ledger event; `chat/error` is ephemeral and not

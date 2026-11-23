@@ -4,18 +4,19 @@ A self-hosted control plane for a team of ambient, proactive agents. Events, sch
 
 **The ledger is the truth; an agent's context window is a disposable cache compiled from it.** Agents (who) play Roles (how) on Tasks (what), which execute as leased Runs in replaceable Sessions on any ACP runtime: omp, opencode, Claude Code, Codex, or Paseo as a broker.
 
-Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + an ambient-first Studio console**. The `app/` slice now has durable tasks, runs, sessions, a supervisor, a deterministic context compiler, two real inference paths (ACP and CLI shell-out) plus completion, authority, explicit agent event subscriptions, workspace manifests (primary/sibling/child hierarchy, injected skills/plugins, event handlers), schedules/triggers/intake, standard event ingestion (MCP `/mcp` and CloudEvents at `/v1/events` with Standard Webhooks signatures), a shared multi-agent room, a Management REST API, an AHP 1.1 session API, A2UI surfaces, and a Home/Room/Bots/Feed/Needs-you/Tasks UI. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
+Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + a room-first Studio console**. The `app/` slice has durable tasks, runs and sessions, a supervisor, a deterministic context compiler, ACP/CLI/completion inference paths, authority, explicit agent event subscriptions, workspace manifests (primary/sibling/child hierarchy, injected skills/plugins, event handlers), schedules/triggers/intake, standard event ingestion (MCP `/mcp`, CloudEvents at `/v1/events`, Standard Webhooks signatures), explicit project rooms and DMs, a Management REST API, an AHP 1.1 session API, A2UI surfaces, and a Room/Bots/Needs-you/Tasks/Schedules/Settings UI. See [`docs/MAP.md`](docs/MAP.md), [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
 
 The two wire APIs share one ledger: **Management** `/v1` (REST/OpenAPI) creates and controls workspaces, agents, schedules, triggers and tasks; **Session** `/ahp` (AHP 1.1 over WebSocket) synchronizes root, session and chat state. ACP stays downstream between obot and a runtime.
 
 | Start here | |
 |---|---|
+| [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, user-story and technology comparison, next paths |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | the implemented core vertical: ports/adapters, durable invariants, inference paths, configuration, running, verification, gaps |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, AHP channel projection, OpenBot borrowings, one-way doors |
 | [`docs/FRONTEND.md`](docs/FRONTEND.md) | the Studio console: pages, AHP-first chat, run commands and end-to-end verification |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | what we're building: 80 requirements distilled from Muse, Grok Bot, DeepSeek dsh, OpenBot, dots, Conductor, Paperclip, OpenClaw, Hermes, Devin, AgentConnect … |
 | [`contract/`](contract) | typed API contract v1: Control API, agent MCP tools, runner wire protocol, events |
-| [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | generated reference (134 operations, 17 tools, 14 events) |
+| [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | generated reference (143 operations, 17 tools, 15 events) |
 | [`docs/WALKTHROUGHS.md`](docs/WALKTHROUGHS.md) | ten end-to-end journeys through the API |
 | [`docs/API.md`](docs/API.md) | ontology and context operations |
 | [`docs/REVIEW.md`](docs/REVIEW.md) · [`docs/BACKTEST.md`](docs/BACKTEST.md) | critique of the earlier design; scenario backtest |
@@ -30,14 +31,14 @@ bun run gen -- --check # OpenAPI 3.1, MCP schemas and reference are up to date
 bun run lint           # Redocly lint of generated/openapi.json
 ```
 
-Studio console (Grok/OpenBot-like, AHP-first chat, A2UI surfaces):
+Studio console (React, AHP-first chat, A2UI surfaces):
 
 ```sh
 cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP proxy + happy-dom, 32 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 49 checks
 ```
 
 Spikes: [`context-engine`](spikes/context-engine) (S3, ledger + briefs + rollover) · [`outer-loop`](spikes/outer-loop) (S2, supervisor + recovery) · [`event-core`](spikes/event-core) (S0, CEL fast path) · [`paseo-hands`](spikes/paseo-hands) (S1, Paseo as runner).

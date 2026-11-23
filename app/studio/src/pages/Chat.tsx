@@ -115,10 +115,12 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     setSending(true);
     setError(undefined);
     setRestNote("");
+    // Clear before the request resolves: the POST returns only after the model
+    // has answered, so clearing afterwards would keep the sent text in the box.
+    setDraft("");
     try {
       const inputId = id ?? randomId("in_studio");
       await api.sendRoomChat(room.id, inputId, text, "web", delivery);
-      setDraft("");
       setPreferRest(true);
       setRestNote(delivery === "steer" ? "Steered over the Management API." : "Sent over the Management API.");
       await load();
@@ -127,6 +129,8 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
         setRestNote("Turn stopped.");
         return;
       }
+      // Restore the failed text unless the owner has already typed something else.
+      setDraft((current) => (current.trim() ? current : text));
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSending(false);

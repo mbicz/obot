@@ -2,7 +2,7 @@
 
 ## Goal
 
-A workspace is the product, not a chat page. One **primary agent** owns the
+A workspace is the primary container. One **primary agent** owns the
 conversation with the owner and can configure the workspace from that
 conversation. A set of **siblings** do the work; a sibling can own **children**.
 Each bot declares the skills and plugins injected into its sessions and the event
@@ -127,7 +127,7 @@ The tree is derived, never stored twice.
 
 ### Phase 3 — Workspace UX (landed in part)
 
-- Replace the busy Home/Room/Bots split with one **Workspace** view:
+- Replace the Home/Room/Bots split with one **Workspace** view:
   - primary agent header with a direct composer;
   - a tree of siblings and their children, each with status, subscriptions and
     injected capabilities;

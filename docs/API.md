@@ -77,7 +77,7 @@ Trust rules the compiler enforces:
 
 ## Control API
 
-REST + SSE under `/v1`: 130 operations across 38 areas. The full table, with scopes, rate classes and requirement tags, is in `API-REFERENCE.md`. The machine-readable form is `contract/generated/openapi.json`.
+REST + SSE under `/v1`: 143 operations across 39 areas. The full table, with scopes, rate classes and requirement tags, is in `API-REFERENCE.md`. The machine-readable form is `contract/generated/openapi.json`.
 
 | Area | What it adds over v0 |
 |---|---|
