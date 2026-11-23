@@ -112,7 +112,7 @@ async function main(): Promise<void> {
   for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true });
 
   start(["bun", "server/index.ts"], {
-    OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_PROVIDER: "litellm",
+    OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
   });
   start(["bun", "web/serve.ts"], { OBOT_WEB_PORT: String(WEB_PORT) });
   await waitFor(`${api}/v1/health`);
@@ -381,7 +381,7 @@ async function main(): Promise<void> {
   const acpDb = join(TMP, "e2e-acp.db");
   for (const f of [acpDb, `${acpDb}-wal`, `${acpDb}-shm`]) rmSync(f, { force: true });
   start(["bun", "server/index.ts"], {
-    OBOT_PORT: String(ACP_PORT), OBOT_DB: acpDb, OBOT_PROVIDER: "acp",
+    OBOT_PORT: String(ACP_PORT), OBOT_DB: acpDb, OBOT_CONFIG: "none", OBOT_PROVIDER: "acp",
   });
   await waitFor(`${acpApi}/v1/health`);
   const acpWs = (await (await fetch(`${acpApi}/v1/workspaces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "ACP", kind: "app" }) })).json()) as Workspace;

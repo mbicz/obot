@@ -6,10 +6,11 @@ import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
   Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId, ExportId, ExportJob,
   FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
-  Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage,
+  Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage,
   Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
+import { defaultChoices } from "./runtime.ts";
 import { migrate } from "./schema.ts";
 import { taskStateFor } from "./domain.ts";
 
@@ -900,28 +901,7 @@ export class Ledger {
   }
 
   private defaultRuntimePrefer(): Role["runtime"]["prefer"] {
-    const { base, model } = this.cfg.litellm;
-    switch (this.cfg.runtimeDefault) {
-      case "fake":
-        return [{ kind: "fake" } as never];
-      case "acp":
-        return [{
-          kind: "acp", runner: "local", command: ["opencode", "acp"], model: this.cfg.acpModel,
-          env: { OPENCODE_MODEL: this.cfg.acpModel, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: this.cfg.acpModel }) },
-        }];
-      case "cli":
-        return [{
-          kind: "cli", runner: "local",
-          command: ["opencode", "run", "--model", this.cfg.acpModel, "--format", "json", "{prompt}"],
-          model: this.cfg.acpModel, prompt: "arg",
-          resume: ["opencode", "run", "--session", "{session}", "--model", this.cfg.acpModel, "--format", "json", "{prompt}"],
-          sessionPattern: "\"(?:sessionID|session_id|id)\"\\s*:\\s*\"([^\"]+)\"",
-          timeoutMs: 180_000,
-        }];
-      case "completion":
-      default:
-        return [{ kind: "completion", runner: "local", endpoint: base, model, credential: "env:OBOT_LITELLM_KEY" }];
-    }
+    return defaultChoices(this.cfg) as Role["runtime"]["prefer"];
   }
 
   // ───────── tasks ─────────
@@ -1204,6 +1184,11 @@ export class Ledger {
     return rows.map((r) => this.toRun(r));
   }
 
+  allLiveRuns(): Run[] {
+    const rows = this.db.query("SELECT * FROM runs WHERE state != 'ended' ORDER BY started_at").all() as RunRow[];
+    return rows.map((r) => this.toRun(r));
+  }
+
   liveRuns(workspace: WorkspaceId): Run[] {
     const rows = this.db.query(
       `SELECT runs.* FROM runs JOIN tasks ON tasks.id = runs.task
@@ -1258,12 +1243,16 @@ export class Ledger {
     return rows.map((r) => this.getSession(r.ref as SessionRef)!).filter(Boolean);
   }
 
-  updateSession(ref: SessionRef, patch: Partial<Pick<Session, "cursor" | "warmUntil" | "closedReason" | "acpSessionId">>): Session | undefined {
+  updateSession(
+    ref: SessionRef,
+    patch: Partial<Pick<Session, "cursor" | "warmUntil" | "closedReason" | "acpSessionId" | "runner">>,
+  ): Session | undefined {
     const current = this.getSession(ref);
     if (!current) return undefined;
     this.db.query(
-      "UPDATE sessions SET acp_session_id=?, cursor=?, warm_until=?, closed_reason=?, updated_at=? WHERE ref=?",
+      "UPDATE sessions SET runner=?, acp_session_id=?, cursor=?, warm_until=?, closed_reason=?, updated_at=? WHERE ref=?",
     ).run(
+      patch.runner ?? current.runner,
       patch.acpSessionId ?? current.acpSessionId,
       patch.cursor ?? current.cursor,
       patch.warmUntil ?? current.warmUntil ?? null,
@@ -1272,6 +1261,75 @@ export class Ledger {
       ref,
     );
     return this.getSession(ref);
+  }
+
+  // ───────── provider sessions & runners ─────────
+
+  getProviderSession(key: string): { key: string; provider: string; runner: string; externalId: string; endpoint?: string; updatedAt: Instant } | undefined {
+    const r = this.db.query("SELECT * FROM provider_sessions WHERE key = ?").get(key) as
+      | { key: string; provider: string; runner: string; external_id: string; endpoint: string | null; updated_at: string }
+      | null;
+    if (!r) return undefined;
+    return {
+      key: r.key,
+      provider: r.provider,
+      runner: r.runner,
+      externalId: r.external_id,
+      endpoint: r.endpoint ?? undefined,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  setProviderSession(input: { key: string; provider: string; runner: string; externalId: string; endpoint?: string }): void {
+    this.db.query(
+      `INSERT INTO provider_sessions (key, provider, runner, external_id, endpoint, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET provider=excluded.provider, runner=excluded.runner, external_id=excluded.external_id, endpoint=excluded.endpoint, updated_at=excluded.updated_at`,
+    ).run(input.key, input.provider, input.runner, input.externalId, input.endpoint ?? null, now());
+  }
+
+  deleteProviderSession(key: string): void {
+    this.db.query("DELETE FROM provider_sessions WHERE key = ?").run(key);
+  }
+
+  upsertRunner(runner: Runner): Runner {
+    this.db.query(
+      `INSERT INTO runners (id, name, kind, endpoint, max_concurrent_sessions, state, runtimes, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, endpoint=excluded.endpoint, max_concurrent_sessions=excluded.max_concurrent_sessions, state=excluded.state, runtimes=excluded.runtimes, last_seen_at=excluded.last_seen_at`,
+    ).run(
+      runner.id,
+      runner.name,
+      runner.kind,
+      runner.endpoint ?? null,
+      runner.maxConcurrentSessions,
+      runner.state,
+      JSON.stringify(runner.runtimes),
+      runner.lastSeenAt ?? now(),
+    );
+    return this.getRunner(runner.id)!;
+  }
+
+  getRunner(id: RunnerId): Runner | undefined {
+    const r = this.db.query("SELECT * FROM runners WHERE id = ?").get(id) as
+      | { id: string; name: string; kind: string; endpoint: string | null; max_concurrent_sessions: number; state: string; runtimes: string; last_seen_at: string | null }
+      | null;
+    if (!r) return undefined;
+    return {
+      id: r.id as RunnerId,
+      name: r.name,
+      kind: r.kind as Runner["kind"],
+      endpoint: r.endpoint ?? undefined,
+      maxConcurrentSessions: r.max_concurrent_sessions,
+      state: r.state as Runner["state"],
+      runtimes: parse<Runner["runtimes"]>(r.runtimes, []),
+      lastSeenAt: r.last_seen_at ?? undefined,
+    };
+  }
+
+  listRunners(): Runner[] {
+    const rows = this.db.query("SELECT id FROM runners ORDER BY last_seen_at DESC, name").all() as Array<{ id: string }>;
+    return rows.map((r) => this.getRunner(r.id as RunnerId)!).filter(Boolean);
   }
 
   // ───────── inputs ─────────

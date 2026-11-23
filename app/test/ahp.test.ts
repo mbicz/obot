@@ -48,6 +48,7 @@ async function startObot(inferenceBase: string): Promise<{ api: string; ws: stri
       ...process.env,
       OBOT_PORT: String(port),
       OBOT_DB: join(dir, "ahp.db"),
+      OBOT_CONFIG: "none",
       OBOT_RUNTIME: "fake",
       OBOT_LITELLM_BASE: inferenceBase,
       OBOT_LITELLM_KEY: "test-key",

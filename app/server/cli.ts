@@ -6,33 +6,33 @@
  * used anywhere obot needs inference.
  */
 
-export type CliPresetName = "opencode" | "codex" | "claude";
+export type BuiltinCliPresetName = "opencode" | "codex" | "claude";
+export type CliPresetName = BuiltinCliPresetName | (string & {});
 
 export interface CliPreset {
-  name: CliPresetName;
+  name: string;
   command: string[];
   prompt: "stdin" | "arg" | "file";
   resume?: string[];
   sessionPattern?: string;
   timeoutMs?: number;
-  note: string;
+  env?: Record<string, string>;
+  note?: string;
 }
 
-const MODEL = "gx10-litellm/deepseek-v4.1-flash-1017";
-
-export const CLI_PRESETS: Record<CliPresetName, CliPreset> = {
+export const CLI_PRESETS: Record<BuiltinCliPresetName, CliPreset> = {
   opencode: {
     name: "opencode",
-    command: ["opencode", "run", "--model", MODEL, "--format", "json", "{prompt}"],
+    command: ["opencode", "run", "--model", "{model}", "--format", "json", "{prompt}"],
     prompt: "arg",
-    resume: ["opencode", "run", "--session", "{session}", "--model", MODEL, "--format", "json", "{prompt}"],
+    resume: ["opencode", "run", "--session", "{session}", "--model", "{model}", "--format", "json", "{prompt}"],
     sessionPattern: "\"(?:sessionID|session_id|id)\"\\s*:\\s*\"([^\"]+)\"",
     timeoutMs: 180_000,
     note: "tested against the local DeepSeek model; verify the CLI's JSON/session fields per version",
   },
   codex: {
     name: "codex",
-    command: ["codex", "exec", "--json", "--model", MODEL, "-"],
+    command: ["codex", "exec", "--json", "--model", "{model}", "-"],
     prompt: "stdin",
     resume: ["codex", "exec", "resume", "{session}", "--json", "-"],
     sessionPattern: "\"session_id\"\\s*:\\s*\"([^\"]+)\"",
@@ -49,6 +49,24 @@ export const CLI_PRESETS: Record<CliPresetName, CliPreset> = {
     note: "claude -p mode; JSON output carries result and session_id",
   },
 };
+
+export function resolveCliPreset(name: string, custom?: Record<string, CliPreset>): CliPreset {
+  return custom?.[name] ?? (CLI_PRESETS as Record<string, CliPreset>)[name] ?? CLI_PRESETS.opencode;
+}
+
+export function expandCliTemplate(
+  template: string[],
+  vars: { model?: string; prompt?: string; session?: string; promptFile?: string },
+): string[] {
+  return template.map((arg) => {
+    let out = arg;
+    if (vars.model !== undefined) out = out.replaceAll("{model}", vars.model);
+    if (vars.session !== undefined) out = out.replaceAll("{session}", vars.session);
+    if (vars.promptFile !== undefined) out = out.replaceAll("{prompt_file}", vars.promptFile);
+    if (vars.prompt !== undefined) out = out.replaceAll("{prompt}", vars.prompt);
+    return out;
+  });
+}
 
 function parseJson(value: string): unknown {
   try {

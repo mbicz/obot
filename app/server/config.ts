@@ -1,10 +1,68 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CLI_PRESETS, type CliPresetName } from "./cli.ts";
+import { CLI_PRESETS, type CliPreset, type CliPresetName } from "./cli.ts";
 
 export type ProviderId = "litellm" | "acp" | "cli" | "local";
-export type RuntimeKind = "fake" | "completion" | "acp" | "cli";
+export type RuntimeKind = "fake" | "completion" | "acp" | "cli" | "detached";
+
+export interface UserCliPreset {
+  command: string[];
+  prompt?: "stdin" | "arg" | "file";
+  resume?: string[];
+  sessionPattern?: string;
+  timeoutMs?: number;
+  env?: Record<string, string>;
+  note?: string;
+}
+
+/**
+ * External detached/async job runner preset speaking a 3-verb JSON stdio contract:
+ * `submit` (JSON stdin -> `{locator, endpoint?, detail?}`),
+ * `poll <locator>` (-> `{state, text?, detail?, error?, endpoint?}`),
+ * `cancel <locator>`.
+ */
+export interface DetachedPreset {
+  name: string;
+  command: string[];
+  model?: string;
+  pollMs?: number;
+  timeoutMs?: number;
+  env?: Record<string, string>;
+  note?: string;
+}
+
+export type UserDetachedPreset = Omit<DetachedPreset, "name">;
+
+/**
+ * Optional user-local config file (`~/.config/obot/config.json` or `OBOT_CONFIG`).
+ * Keeps host- and organization-specific inference wrappers outside the repo.
+ * Environment variables always take precedence over file values.
+ */
+export interface UserConfigFile {
+  port?: number;
+  host?: string;
+  dbPath?: string;
+  provider?: ProviderId;
+  smallProvider?: ProviderId;
+  smallModel?: string;
+  litellm?: Partial<{ base: string; model: string; key: string }>;
+  local?: Partial<{ base: string; model: string; key: string }>;
+  acpCommand?: string[];
+  acpModel?: string;
+  acpEnv?: Record<string, string>;
+  runtimeDefault?: RuntimeKind;
+  cliPreset?: CliPresetName;
+  cliPresets?: Record<string, UserCliPreset>;
+  detachedPreset?: string;
+  detachedPresets?: Record<string, UserDetachedPreset>;
+  runnerDiscoverCommand?: string[];
+  cliAllow?: string[];
+  envAllow?: string[];
+  workspaceRoot?: string;
+  dreamMs?: number;
+  authRequired?: boolean;
+}
 
 export interface Config {
   port: number;
@@ -20,10 +78,22 @@ export interface Config {
   litellm: { base: string; model: string; key: string };
   /** A local OpenAI-compatible runtime such as llama.cpp's `llama-server`. */
   local: { base: string; model: string; key: string };
+  /** Command used to spawn an ACP agent process (defaults to `["opencode", "acp"]`). */
+  acpCommand?: string[];
+  /** Extra environment variables passed when spawning the ACP agent. */
+  acpEnv?: Record<string, string>;
   acpModel: string;
   runtimeDefault: RuntimeKind;
   /** CLI harness used by the CLI provider and the CLI task runtime. */
   cliPreset: CliPresetName;
+  /** Built-in and user-defined CLI presets keyed by name. */
+  cliPresets?: Record<string, CliPreset>;
+  /** Selected detached async runtime preset when `runtimeDefault === "detached"`. */
+  detachedPreset?: string;
+  /** User-defined detached async job runner presets keyed by name. */
+  detachedPresets?: Record<string, DetachedPreset>;
+  /** Optional command returning a JSON array of remote runners for `GET /v1/runners`. */
+  runnerDiscoverCommand?: string[];
   supervisorTickMs: number;
   watchdogMs: number;
   leaseMs: number;
@@ -41,6 +111,7 @@ export interface Config {
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
+export const DEFAULT_ACP_COMMAND = ["opencode", "acp"];
 
 interface OpencodeJson {
   model?: string;
@@ -54,20 +125,115 @@ function expand(p: string): string {
   return p.startsWith("~") ? join(homedir(), p.slice(1)) : p;
 }
 
-function secret(spec: unknown): string | undefined {
+function secret(spec: unknown, env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (typeof spec !== "string" || !spec) return undefined;
   const file = /^\{file:(.+)\}$/.exec(spec);
   if (file) {
-    const path = expand(file[1]);
+    const path = expand(file[1]!);
     return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined;
   }
+  const envRef = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(spec);
+  if (envRef) return env[envRef[1]!]?.trim() || undefined;
   return spec;
 }
 
+function parseCommand(raw: string | undefined, fallback: string[]): string[] {
+  if (!raw?.trim()) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed) || !parsed.length || !parsed.every((v) => typeof v === "string" && v.length > 0)) {
+      throw new Error("OBOT_ACP_COMMAND JSON must be a non-empty array of strings");
+    }
+    return parsed;
+  }
+  return trimmed.split(/\s+/).filter(Boolean);
+}
+
+function loadUserConfig(env: NodeJS.ProcessEnv, explicitPath?: string): UserConfigFile {
+  const spec = explicitPath ?? env.OBOT_CONFIG;
+  if (spec === "" || spec === "none") return {};
+  const path = spec ? expand(spec) : join(homedir(), ".config/obot/config.json");
+  if (!existsSync(path)) {
+    if (spec) throw new Error(`OBOT_CONFIG not found: ${path}`);
+    return {};
+  }
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid obot config file ${path}: expected a JSON object`);
+  }
+  return parsed as UserConfigFile;
+}
+
+function mergeCliPresets(custom?: Record<string, UserCliPreset>): Record<string, CliPreset> {
+  const merged: Record<string, CliPreset> = { ...CLI_PRESETS };
+  if (!custom) return merged;
+  for (const [name, spec] of Object.entries(custom)) {
+    if (!spec || !Array.isArray(spec.command) || spec.command.length === 0 || !spec.command.every((a) => typeof a === "string")) {
+      throw new Error(`Invalid cliPresets.${name}: command must be a non-empty string array`);
+    }
+    const prompt = spec.prompt ?? "stdin";
+    if (!["stdin", "arg", "file"].includes(prompt)) {
+      throw new Error(`Invalid cliPresets.${name}: prompt must be 'stdin', 'arg' or 'file'`);
+    }
+    merged[name] = {
+      name,
+      command: spec.command,
+      prompt,
+      resume: spec.resume,
+      sessionPattern: spec.sessionPattern,
+      timeoutMs: spec.timeoutMs,
+      env: spec.env,
+      note: spec.note,
+    };
+  }
+  return merged;
+}
+
+function parseDetachedPresets(custom?: Record<string, UserDetachedPreset>): Record<string, DetachedPreset> {
+  const out: Record<string, DetachedPreset> = {};
+  if (!custom) return out;
+  for (const [name, spec] of Object.entries(custom)) {
+    if (!spec || !Array.isArray(spec.command) || spec.command.length === 0 || !spec.command.every((a) => typeof a === "string")) {
+      throw new Error(`Invalid detachedPresets.${name}: command must be a non-empty string array`);
+    }
+    out[name] = {
+      name,
+      command: spec.command,
+      model: spec.model,
+      pollMs: spec.pollMs,
+      timeoutMs: spec.timeoutMs,
+      env: spec.env,
+      note: spec.note,
+    };
+  }
+  return out;
+}
+
+export function activeModel(cfg: Config): string {
+  switch (cfg.provider) {
+    case "local":
+      return cfg.local.model;
+    case "acp":
+      return cfg.acpModel;
+    case "cli":
+      return cfg.cliPreset;
+    default:
+      return cfg.litellm.model;
+  }
+}
+
+export interface LoadConfigOptions {
+  env?: NodeJS.ProcessEnv;
+  configPath?: string;
+}
+
 /** Read the model the harness already uses, so the app never hardcodes a credential. */
-export function loadConfig(): Config {
+export function loadConfig(options: LoadConfigOptions = {}): Config {
+  const env = options.env ?? process.env;
   const home = homedir();
-  const cfgPath = process.env.OPENCODE_CONFIG ?? join(home, ".config/opencode/opencode.json");
+  const user = loadUserConfig(env, options.configPath);
+  const cfgPath = env.OPENCODE_CONFIG ?? join(home, ".config/opencode/opencode.json");
   let oc: OpencodeJson = {};
   if (existsSync(cfgPath)) {
     try {
@@ -77,9 +243,9 @@ export function loadConfig(): Config {
     }
   }
 
-  const model = process.env.OBOT_MODEL ?? FALLBACK_MODEL;
-  let base = process.env.OBOT_LITELLM_BASE;
-  let key = process.env.OBOT_LITELLM_KEY;
+  const model = env.OBOT_MODEL ?? user.litellm?.model ?? FALLBACK_MODEL;
+  let base = env.OBOT_LITELLM_BASE ?? user.litellm?.base;
+  let key = env.OBOT_LITELLM_KEY ?? secret(user.litellm?.key, env);
   let providerKey = "gx10-litellm";
 
   if (!base || !key) {
@@ -87,7 +253,7 @@ export function loadConfig(): Config {
       if (p.models && model in p.models) {
         providerKey = name;
         base ??= p.settings?.baseURL;
-        key ??= secret(p.settings?.apiKey);
+        key ??= secret(p.settings?.apiKey, env);
         break;
       }
     }
@@ -95,25 +261,25 @@ export function loadConfig(): Config {
 
   base = (base ?? "").replace(/\/+$/, "");
 
-  const provider = (process.env.OBOT_PROVIDER ?? "litellm") as ProviderId;
+  const provider = (env.OBOT_PROVIDER ?? user.provider ?? "litellm") as ProviderId;
   if (!["litellm", "acp", "cli", "local"].includes(provider)) {
     throw new Error("OBOT_PROVIDER must be 'litellm', 'acp', 'cli' or 'local'");
   }
 
-  const smallProvider = (process.env.OBOT_SMALL_PROVIDER ?? provider) as ProviderId;
+  const smallProvider = (env.OBOT_SMALL_PROVIDER ?? user.smallProvider ?? provider) as ProviderId;
   if (!["litellm", "acp", "cli", "local"].includes(smallProvider)) {
     throw new Error("OBOT_SMALL_PROVIDER must be 'litellm', 'acp', 'cli' or 'local'");
   }
 
-  const runtimeDefault = (process.env.OBOT_RUNTIME ?? "completion") as RuntimeKind;
-  if (!["fake", "completion", "acp", "cli"].includes(runtimeDefault)) {
-    throw new Error("OBOT_RUNTIME must be 'fake', 'completion', 'acp' or 'cli'");
+  const runtimeDefault = (env.OBOT_RUNTIME ?? user.runtimeDefault ?? "completion") as RuntimeKind;
+  if (!["fake", "completion", "acp", "cli", "detached"].includes(runtimeDefault)) {
+    throw new Error("OBOT_RUNTIME must be 'fake', 'completion', 'acp', 'cli' or 'detached'");
   }
 
   const local = {
-    base: (process.env.OBOT_LOCAL_BASE ?? "http://127.0.0.1:8080").replace(/\/+$/, ""),
-    model: process.env.OBOT_LOCAL_MODEL ?? "local",
-    key: process.env.OBOT_LOCAL_KEY ?? "",
+    base: (env.OBOT_LOCAL_BASE ?? user.local?.base ?? "http://127.0.0.1:8080").replace(/\/+$/, ""),
+    model: env.OBOT_LOCAL_MODEL ?? user.local?.model ?? "local",
+    key: env.OBOT_LOCAL_KEY ?? secret(user.local?.key, env) ?? "",
   };
 
   // Only the LiteLLM slots and the completion runtime need a gateway endpoint.
@@ -125,42 +291,65 @@ export function loadConfig(): Config {
     );
   }
 
-  const cliPreset = (process.env.OBOT_CLI ?? process.env.OBOT_CLI_PRESET ?? "opencode") as CliPresetName;
-  if (!(cliPreset in CLI_PRESETS)) {
-    throw new Error("OBOT_CLI must be 'opencode', 'codex' or 'claude'");
+  const cliPresets = mergeCliPresets(user.cliPresets);
+  const cliPreset = (env.OBOT_CLI ?? env.OBOT_CLI_PRESET ?? user.cliPreset ?? "opencode") as CliPresetName;
+  if (!(cliPreset in cliPresets)) {
+    throw new Error(`OBOT_CLI must be one of: ${Object.keys(cliPresets).join(", ")}`);
+  }
+  const detachedPresets = parseDetachedPresets(user.detachedPresets);
+  const detachedPreset = env.OBOT_DETACHED ?? user.detachedPreset ?? Object.keys(detachedPresets)[0];
+  if (runtimeDefault === "detached" && (!detachedPreset || !(detachedPreset in detachedPresets))) {
+    const names = Object.keys(detachedPresets);
+    throw new Error(
+      names.length
+        ? `OBOT_DETACHED must be one of: ${names.join(", ")}`
+        : "OBOT_RUNTIME=detached requires at least one entry in detachedPresets",
+    );
   }
   key = key ?? "";
 
   const list = (value: string | undefined, fallback: string[]): string[] =>
     value === undefined ? fallback : value.split(",").map((s) => s.trim()).filter(Boolean);
 
-  const actionCommand = process.env.OBOT_ACTION_COMMAND;
+  const actionCommand = env.OBOT_ACTION_COMMAND;
+  const acpCommand = parseCommand(env.OBOT_ACP_COMMAND, user.acpCommand?.length ? user.acpCommand : DEFAULT_ACP_COMMAND);
+  const runnerDiscoverCommand = env.OBOT_RUNNER_DISCOVER
+    ? parseCommand(env.OBOT_RUNNER_DISCOVER, [])
+    : user.runnerDiscoverCommand?.length
+      ? user.runnerDiscoverCommand
+      : undefined;
 
   return {
-    port: Number(process.env.OBOT_PORT ?? 8787),
-    host: process.env.OBOT_HOST ?? "127.0.0.1",
-    dbPath: process.env.OBOT_DB ?? join(home, ".local/share/obot/obot.db"),
+    port: Number(env.OBOT_PORT ?? user.port ?? 8787),
+    host: env.OBOT_HOST ?? user.host ?? "127.0.0.1",
+    dbPath: env.OBOT_DB ?? (user.dbPath ? expand(user.dbPath) : join(home, ".local/share/obot/obot.db")),
     provider,
     smallProvider,
-    smallModel: process.env.OBOT_SMALL_MODEL || undefined,
-    token: process.env.OBOT_TOKEN || undefined,
+    smallModel: env.OBOT_SMALL_MODEL || user.smallModel || undefined,
+    token: env.OBOT_TOKEN || undefined,
     litellm: { base, model, key },
     local,
-    acpModel: process.env.OBOT_ACP_MODEL ?? `${providerKey}/${model}`,
+    acpCommand,
+    acpEnv: user.acpEnv,
+    acpModel: env.OBOT_ACP_MODEL ?? user.acpModel ?? `${providerKey}/${model}`,
     runtimeDefault,
     cliPreset,
-    supervisorTickMs: Number(process.env.OBOT_SUPERVISOR_MS ?? 1000),
-    watchdogMs: Number(process.env.OBOT_WATCHDOG_MS ?? 300_000),
-    leaseMs: Number(process.env.OBOT_LEASE_MS ?? 60_000),
-    maxConcurrentRuns: Number(process.env.OBOT_MAX_CONCURRENT ?? 2),
-    workspaceRoot: process.env.OBOT_WORKSPACE_ROOT ?? process.cwd(),
-    cliAllow: list(process.env.OBOT_CLI_ALLOW, ["opencode", "codex", "claude", "bun", "node"]),
-    envAllow: list(process.env.OBOT_ENV_ALLOW, ["PATH", "HOME", "LANG", "TERM", "USER"]),
+    cliPresets,
+    detachedPreset,
+    detachedPresets,
+    runnerDiscoverCommand,
+    supervisorTickMs: Number(env.OBOT_SUPERVISOR_MS ?? 1000),
+    watchdogMs: Number(env.OBOT_WATCHDOG_MS ?? 300_000),
+    leaseMs: Number(env.OBOT_LEASE_MS ?? 60_000),
+    maxConcurrentRuns: Number(env.OBOT_MAX_CONCURRENT ?? 2),
+    workspaceRoot: env.OBOT_WORKSPACE_ROOT ?? (user.workspaceRoot ? expand(user.workspaceRoot) : process.cwd()),
+    cliAllow: list(env.OBOT_CLI_ALLOW, user.cliAllow ?? ["opencode", "codex", "claude", "bun", "node"]),
+    envAllow: list(env.OBOT_ENV_ALLOW, user.envAllow ?? ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,
-    mem0: process.env.OBOT_MEM0_URL
-      ? { url: process.env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: process.env.OBOT_MEM0_KEY }
+    mem0: env.OBOT_MEM0_URL
+      ? { url: env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: env.OBOT_MEM0_KEY }
       : undefined,
-    dreamMs: Number(process.env.OBOT_DREAM_MS ?? 300_000),
-    authRequired: process.env.OBOT_AUTH === "required",
+    dreamMs: Number(env.OBOT_DREAM_MS ?? user.dreamMs ?? 300_000),
+    authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),
   };
 }

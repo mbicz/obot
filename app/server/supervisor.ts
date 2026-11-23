@@ -3,11 +3,14 @@ import type {
   WorkspaceId,
 } from "../../contract/index.ts";
 import { Ledger, newId } from "./ledger.ts";
-import { RuntimeRegistry, type AnyRuntimeChoice, type OpenContext, type SessionHandle } from "./runtime.ts";
-import { CLI_PRESETS } from "./runtime.ts";
+import { defaultChoices, RuntimeRegistry, type AnyRuntimeChoice, type DetachedRuntimeChoice, type OpenContext, type SessionHandle } from "./runtime.ts";
 import { compileBrief, compileDelta, correctivePrompt, dispositionInstructions, recoveryNote } from "./context.ts";
-import { parseDisposition, toDisposition } from "./domain.ts";
+import { parseDisposition, toDisposition, type AgentDisposition } from "./domain.ts";
 import type { Config } from "./config.ts";
+
+export { defaultChoices };
+
+const TERMINAL_CHILD_STATES = new Set<Task["state"]>(["done", "failed", "cancelled", "in_review"]);
 
 export interface SupervisorOptions {
   leaseMs: number;
@@ -25,52 +28,14 @@ interface Live {
   promise: Promise<void>;
 }
 
-export function defaultChoices(cfg: Config): AnyRuntimeChoice[] {
-  switch (cfg.runtimeDefault) {
-    case "fake":
-      return [{ kind: "fake" }];
-    case "acp":
-      return [{
-        kind: "acp",
-        runner: "local",
-        command: ["opencode", "acp"],
-        model: cfg.acpModel,
-        env: {
-          OPENCODE_MODEL: cfg.acpModel,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: cfg.acpModel }),
-        },
-      }];
-    case "cli": {
-      const preset = CLI_PRESETS[cfg.cliPreset] ?? CLI_PRESETS.opencode;
-      return [{
-        kind: "cli",
-        runner: "local",
-        command: preset.command.map((a) => a.replace("gx10-litellm/deepseek-v4.1-flash-1017", cfg.acpModel)),
-        model: cfg.acpModel,
-        prompt: preset.prompt,
-        resume: preset.resume?.map((a) => a.replace("gx10-litellm/deepseek-v4.1-flash-1017", cfg.acpModel)),
-        sessionPattern: preset.sessionPattern,
-        timeoutMs: preset.timeoutMs,
-      }];
-    }
-    case "completion":
-    default:
-      return [{
-        kind: "completion",
-        runner: "local",
-        endpoint: cfg.litellm.base,
-        model: cfg.litellm.model,
-        credential: "env:OBOT_LITELLM_KEY",
-      }];
-  }
-}
-
 /**
  * The outer loop. It owns leases, recovery, disposition enforcement and the watchdog.
  * Domain transitions live in ledger.endRun; every side effect is an adapter behind a port.
  */
 export class Supervisor {
   readonly #live = new Map<RunId, Live>();
+  readonly #lastPolled = new Map<RunId, number>();
+  readonly #lastDetail = new Map<RunId, string>();
   readonly #opts: Required<Omit<SupervisorOptions, "onEvent">> & Pick<SupervisorOptions, "onEvent">;
   #timer?: ReturnType<typeof setInterval>;
   #closing = false;
@@ -99,6 +64,8 @@ export class Supervisor {
 
   async tick(now = Date.now()): Promise<void> {
     if (this.#closing) return;
+    await this.reconcileDetached(now);
+    this.reconcileDelegated();
     await this.recoverExpired(now);
     await this.watchdog(now);
 
@@ -155,6 +122,12 @@ export class Supervisor {
       throw error;
     }
 
+    if (this.runtimes.isDetached(choice)) {
+      this.#event("run.started", task.id, run.id);
+      await this.#executeDetached(run, task, role, session, choice, handle);
+      return this.ledger.getRun(run.id) ?? run;
+    }
+
     const promise = this.#execute(run, task, role, session, choice, handle)
       .catch((error) => {
         if (this.#closing) return;
@@ -166,6 +139,124 @@ export class Supervisor {
     this.#live.set(run.id, { run: run.id, task: task.id, choice, handle, promise });
     this.#event("run.started", task.id, run.id);
     return run;
+  }
+
+  /** Cancel a live local or detached run belonging to a task. */
+  async cancelTask(taskId: TaskId): Promise<void> {
+    const run = this.ledger.liveRun(taskId);
+    if (!run) return;
+    const live = this.#live.get(run.id);
+    if (live) {
+      await this.runtimes.cancel(live.choice, live.handle).catch(() => {});
+      return;
+    }
+    const session = this.ledger.getSession(run.session);
+    const task = this.ledger.getTask(taskId);
+    if (session && task && this.runtimes.isDetached(session.runtime as AnyRuntimeChoice) && session.acpSessionId) {
+      await this.runtimes.cancelLocator(session.runtime as AnyRuntimeChoice, session.acpSessionId, this.#context(task, run.id)).catch(() => {});
+      this.ledger.endRun(run.id, run.lease.fence, { kind: "failed", error: "cancelled by owner", retryable: false });
+      this.#lastPolled.delete(run.id);
+      this.#lastDetail.delete(run.id);
+    }
+  }
+
+  /**
+   * Reconcile live runs executing on detached external backends. Survives laptop sleep
+   * and server restarts: expired leases are refreshed from remote status instead of
+   * spawning duplicate runs.
+   */
+  async reconcileDetached(now = Date.now()): Promise<void> {
+    for (const run of this.ledger.allLiveRuns()) {
+      if (this.#live.has(run.id)) continue;
+      const session = this.ledger.getSession(run.session);
+      if (!session || !session.acpSessionId) continue;
+      const choice = session.runtime as AnyRuntimeChoice;
+      if (!this.runtimes.isDetached(choice)) continue;
+      const pollMs = (choice as DetachedRuntimeChoice).pollMs ?? 10_000;
+      const last = this.#lastPolled.get(run.id) ?? 0;
+      if (now - last < pollMs) continue;
+      this.#lastPolled.set(run.id, now);
+
+      const task = this.ledger.getTask(run.task);
+      if (!task) continue;
+      const role = this.ledger.getRole(task.role) ?? this.ledger.defaultRole();
+      try {
+        const result = await this.runtimes.poll(choice, session.acpSessionId, this.#context(task, run.id));
+        if (result.endpoint && result.endpoint !== session.runner) {
+          this.ledger.updateSession(session.ref, { runner: result.endpoint as Session["runner"] });
+        }
+        if (result.state === "running") {
+          this.ledger.touchRun(run.id, run.lease.fence, new Date(now).toISOString(), Math.max(this.#opts.leaseMs, pollMs * 3));
+          if (result.detail && this.#lastDetail.get(run.id) !== result.detail) {
+            this.#lastDetail.set(run.id, result.detail);
+            this.ledger.appendTranscript(session.ref, "status", result.detail);
+          }
+          continue;
+        }
+        this.#lastPolled.delete(run.id);
+        this.#lastDetail.delete(run.id);
+        if (result.state === "completed") {
+          const raw = result.text ?? result.detail ?? "";
+          if (raw) this.ledger.appendTranscript(session.ref, "output", raw);
+          const parsed = parseDisposition(raw);
+          const agent: AgentDisposition = parsed?.disposition ?? {
+            kind: "done",
+            summary: result.detail ?? "Remote task completed",
+            result: raw || result.endpoint || session.acpSessionId,
+          };
+          const body = parsed?.text || agent.summary || agent.result || raw;
+          this.#applyDisposition(run, task, session, agent, body);
+          continue;
+        }
+        if (result.state === "cancelled") {
+          const reason = result.error ?? result.detail ?? "remote task cancelled";
+          const attention = this.#attention(task, "failure", reason, ["retry", "cancel"], "action");
+          this.#finish(run, task, session, { kind: "failed", error: reason, retryable: false }, attention, reason);
+          continue;
+        }
+        await this.#recover(run, task, role, result.error ?? result.detail ?? "remote task failed");
+      } catch (error) {
+        // Transient poll failure (offline laptop, brief API hiccup): keep the remote run
+        // durable and retry on the next poll window without duplicating work.
+        this.ledger.appendTranscript(session.ref, "poll_error", String(error));
+      }
+    }
+  }
+
+  /**
+   * Durable parent-loop reconciliation: wake any `waiting` task whose last run ended with
+   * `delegated` once its child tasks reach terminal states in SQLite.
+   */
+  reconcileDelegated(): void {
+    for (const task of this.ledger.listTasks({ state: "waiting" }).data) {
+      if (this.ledger.liveRun(task.id)) continue;
+      const pendingInputs = this.ledger.listInputs(task.id).data.some((i) => i.state === "queued" || i.state === "uncertain");
+      if (pendingInputs) continue;
+      const lastRun = this.ledger.listRuns(task.id)[0];
+      const disp = lastRun?.disposition;
+      if (!disp || disp.kind !== "delegated" || !disp.children.length) continue;
+
+      const children = disp.children.map((childId) => ({ id: childId, task: this.ledger.getTask(childId) }));
+      const isDone = (c: { task?: Task }): boolean => Boolean(c.task && TERMINAL_CHILD_STATES.has(c.task.state));
+      const satisfied = disp.resumeWhen === "any-done" ? children.some(isDone) : children.every(isDone);
+      if (!satisfied) continue;
+
+      const lines = children.map(({ id, task: child }) => {
+        if (!child) return `- ${id}: missing`;
+        const childRun = this.ledger.listRuns(id)[0];
+        const summary = childRun?.disposition
+          ? JSON.stringify(childRun.disposition)
+          : child.state;
+        return `- ${id} (${child.state}): ${child.goal} → ${summary}`;
+      });
+      this.ledger.addInput({
+        task: task.id,
+        text: `Delegated child tasks reached ${disp.resumeWhen}:\n${lines.join("\n")}`,
+        delivery: "followup",
+        source: { trust: "system", kind: "system" },
+      });
+      this.#event("task.delegated_ready", task.id);
+    }
   }
 
   async drain(): Promise<void> {
@@ -193,6 +284,7 @@ export class Supervisor {
   async recoverExpired(now = Date.now()): Promise<void> {
     for (const run of this.ledger.recoverableRuns(new Date(now).toISOString())) {
       if (this.#live.has(run.id)) continue;
+      if (this.#isDetachedLive(run)) continue;
       const task = this.ledger.getTask(run.task);
       if (!task) continue;
       const role = this.ledger.getRole(task.role) ?? this.ledger.defaultRole();
@@ -203,6 +295,7 @@ export class Supervisor {
   /** Activity-based liveness. A run with no session update past `stuckAfter` is stuck. */
   async watchdog(now = Date.now()): Promise<void> {
     for (const run of this.ledger.stuckRuns(this.#opts.watchdogMs, now)) {
+      if (this.#isDetachedLive(run)) continue;
       if (this.#live.has(run.id)) {
         const live = this.#live.get(run.id)!;
         await this.runtimes.cancel(live.choice, live.handle).catch(() => {});
@@ -218,12 +311,18 @@ export class Supervisor {
 
   // ───────── internals ─────────
 
+  #isDetachedLive(run: Run): boolean {
+    const session = this.ledger.getSession(run.session);
+    return Boolean(session && session.acpSessionId && this.runtimes.isDetached(session.runtime as AnyRuntimeChoice));
+  }
+
   #context(task: Task, run: RunId): OpenContext {
     return {
       cwd: task.worktree?.path ?? this.cfg.workspaceRoot,
       env: task.env ?? {},
       task: task.id,
       run,
+      goal: task.goal,
     };
   }
 
@@ -255,6 +354,124 @@ export class Supervisor {
       origin: prior ? { kind: "rebuild", brief: `brf_rebuild_${task.id}` } : { kind: "new" },
     });
     return { session, choice: opened.choice, handle: opened.handle };
+  }
+
+  async #executeDetached(run: Run, task: Task, role: Role, session: Session, choice: AnyRuntimeChoice, handle: SessionHandle): Promise<void> {
+    const fence = run.lease.fence;
+    try {
+      this.ledger.setRunState(run.id, fence, "working");
+      const uncertain = this.ledger.listInputs(task.id).data.filter((i) => i.state === "uncertain");
+      const redeliver = uncertain.filter((i) => !i.redelivered);
+      this.ledger.claimInputs(task.id, run.id);
+      for (const input of uncertain) {
+        if (input.redelivered) this.ledger.markInput(input.id, "cancelled", run.id);
+        else this.ledger.setInputRedelivered(input.id);
+      }
+      const inputs = this.ledger.listInputs(task.id).data;
+      const brief = compileBrief({
+        agent: this.ledger.getAgent(task.agent)!,
+        role,
+        task,
+        notes: this.ledger.listNotes({ workspace: task.workspace }).data,
+        attention: this.ledger.listAttention({ workspace: task.workspace, state: "open" }).data,
+        inputs,
+        runs: this.ledger.listRuns(task.id),
+        checkpoint: task.checkpoint ? String(this.ledger.entryById(task.checkpoint)?.body ?? "") : undefined,
+      });
+      this.ledger.appendTranscript(session.ref, "brief", `${brief.id} ${brief.bytes}B`);
+      const prompt = [
+        brief.text,
+        dispositionInstructions(role),
+        compileDelta(inputs, this.ledger.listRuns(task.id), Date.parse(session.warmUntil ?? run.startedAt)),
+        recoveryNote(redeliver),
+      ].filter(Boolean).join("\n\n");
+
+      const ctx: OpenContext = {
+        ...this.#context(task, run.id),
+        onActivity: () => this.ledger.touchRun(run.id, fence, undefined, this.#opts.leaseMs),
+      };
+      const submitted = await this.runtimes.submit(choice, handle, prompt, ctx);
+      this.#transcribe(session.ref, submitted.transcript);
+      this.ledger.updateSession(session.ref, {
+        acpSessionId: submitted.locator,
+        ...(submitted.endpoint ? { runner: submitted.endpoint as Session["runner"] } : {}),
+        cursor: this.ledger.latestSeq(),
+      });
+      const pollMs = (choice as DetachedRuntimeChoice).pollMs ?? 10_000;
+      this.ledger.touchRun(run.id, fence, undefined, Math.max(this.#opts.leaseMs, pollMs * 3));
+      this.#lastPolled.set(run.id, Date.now());
+      this.#event("run.submitted", task.id, run.id, submitted.locator);
+    } catch (error) {
+      if (this.#closing) return;
+      await this.#recover(run, task, role, `detached submit failed: ${String(error)}`);
+    }
+  }
+
+  #applyDisposition(run: Run, task: Task, session: Session, agent: AgentDisposition, bodyText: string): void {
+    let attention: Attention | undefined;
+    let disposition: Disposition;
+    const contractsVerified = agent.kind === "done"
+      ? task.contracts.every((contract) => this.#contractVerified(task, contract))
+      : true;
+
+    // Autonomy loop: the agent declares satisfaction, the host bounds the rounds.
+    // A loop lives in the task env so it survives restarts without a new table.
+    const loop = loopConfig(task);
+    if (agent.kind === "done" && loop && agent.satisfied !== true) {
+      if (loop.round >= loop.max) {
+        const exhausted = this.#attention(
+          task,
+          "approval",
+          `Loop budget exhausted after ${loop.round} rounds. Until: ${loop.until}`,
+          ["continue", "stop"],
+          "action",
+        );
+        this.#finish(run, task, session, { kind: "in_review", reviewer: "owner", artifact: agent.result }, exhausted, agent.summary ?? agent.result ?? "");
+        return;
+      }
+      const nextRound = loop.round + 1;
+      this.ledger.addInput({
+        task: task.id,
+        text: `Loop round ${nextRound}/${loop.max}. Continue until satisfied: ${loop.until}. Report done with "satisfied": true only when that condition is met; otherwise keep working.`,
+        delivery: "followup",
+        source: { trust: "system", kind: "system" },
+      });
+      this.ledger.updateTask(task.id, { env: { ...(task.env ?? {}), "obot.loop.round": String(nextRound) } });
+      this.#finish(
+        run, task, session,
+        { kind: "done", summary: `Round ${loop.round} complete; continuing until satisfied.`, result: agent.result },
+        undefined,
+        `Round ${loop.round} complete; continuing until satisfied.`,
+      );
+      return;
+    }
+
+    if (agent.kind === "blocked") {
+      attention = this.#attention(task, "question", agent.question ?? "The agent is blocked.", agent.options ?? [], "action");
+      disposition = toDisposition(agent, attention.id);
+    } else if (agent.kind === "failed") {
+      attention = this.#attention(task, "failure", agent.error ?? agent.reason ?? "The run failed.", ["retry", "cancel"], "urgent");
+      disposition = toDisposition(agent, attention.id);
+    } else if (agent.kind === "done" && (!contractsVerified || (loop !== undefined && agent.satisfied === true && task.contracts.length === 0))) {
+      // Hybrid satisfaction: a declared contract must be verified by durable
+      // evidence. An autonomous loop that declares itself satisfied without a
+      // contract asks the owner once instead of closing silently.
+      const unmet = task.contracts.find((contract) => !this.#contractVerified(task, contract));
+      attention = this.#attention(
+        task,
+        "approval",
+        unmet
+          ? `Completion contract ${unmet.kind} is not verified by an observation. Approve or provide evidence.`
+          : "The bot reports the loop satisfied. Confirm the outcome or send it back.",
+        ["approve", "reject"],
+        "action",
+      );
+      disposition = { kind: "in_review", reviewer: "owner", artifact: agent.result };
+    } else {
+      disposition = toDisposition(agent);
+    }
+
+    this.#finish(run, task, session, disposition, attention, bodyText || agent.summary || agent.result || agent.question || agent.error || agent.reason || "");
   }
 
   async #execute(run: Run, task: Task, role: Role, session: Session, choice: AnyRuntimeChoice, handle: SessionHandle): Promise<void> {
@@ -313,70 +530,7 @@ export class Supervisor {
       }
 
       const agent = parsed.disposition;
-      let attention: Attention | undefined;
-      let disposition: Disposition;
-      const contractsVerified = agent.kind === "done"
-        ? task.contracts.every((contract) => this.#contractVerified(task, contract))
-        : true;
-
-      // Autonomy loop: the agent declares satisfaction, the host bounds the rounds.
-      // A loop lives in the task env so it survives restarts without a new table.
-      const loop = loopConfig(task);
-      if (agent.kind === "done" && loop && agent.satisfied !== true) {
-        if (loop.round >= loop.max) {
-          const exhausted = this.#attention(
-            task,
-            "approval",
-            `Loop budget exhausted after ${loop.round} rounds. Until: ${loop.until}`,
-            ["continue", "stop"],
-            "action",
-          );
-          this.#finish(run, task, session, { kind: "in_review", reviewer: "owner", artifact: agent.result }, exhausted, agent.summary ?? agent.result ?? "");
-          return;
-        }
-        const nextRound = loop.round + 1;
-        this.ledger.addInput({
-          task: task.id,
-          text: `Loop round ${nextRound}/${loop.max}. Continue until satisfied: ${loop.until}. Report done with "satisfied": true only when that condition is met; otherwise keep working.`,
-          delivery: "followup",
-          source: { trust: "system", kind: "system" },
-        });
-        this.ledger.updateTask(task.id, { env: { ...(task.env ?? {}), "obot.loop.round": String(nextRound) } });
-        this.#finish(
-          run, task, session,
-          { kind: "done", summary: `Round ${loop.round} complete; continuing until satisfied.`, result: agent.result },
-          undefined,
-          `Round ${loop.round} complete; continuing until satisfied.`,
-        );
-        return;
-      }
-
-      if (agent.kind === "blocked") {
-        attention = this.#attention(task, "question", agent.question ?? "The agent is blocked.", agent.options ?? [], "action");
-        disposition = toDisposition(agent, attention.id);
-      } else if (agent.kind === "failed") {
-        attention = this.#attention(task, "failure", agent.error ?? agent.reason ?? "The run failed.", ["retry", "cancel"], "urgent");
-        disposition = toDisposition(agent, attention.id);
-      } else if (agent.kind === "done" && (!contractsVerified || (loop !== undefined && agent.satisfied === true && task.contracts.length === 0))) {
-        // Hybrid satisfaction: a declared contract must be verified by durable
-        // evidence. An autonomous loop that declares itself satisfied without a
-        // contract asks the owner once instead of closing silently.
-        const unmet = task.contracts.find((contract) => !this.#contractVerified(task, contract));
-        attention = this.#attention(
-          task,
-          "approval",
-          unmet
-            ? `Completion contract ${unmet.kind} is not verified by an observation. Approve or provide evidence.`
-            : "The bot reports the loop satisfied. Confirm the outcome or send it back.",
-          ["approve", "reject"],
-          "action",
-        );
-        disposition = { kind: "in_review", reviewer: "owner", artifact: agent.result };
-      } else {
-        disposition = toDisposition(agent);
-      }
-
-      this.#finish(run, task, session, disposition, attention, parsed.text || agent.summary || agent.result || agent.question || agent.error || agent.reason || "");
+      this.#applyDisposition(run, task, session, agent, parsed.text || agent.summary || agent.result || agent.question || agent.error || agent.reason || "");
     } catch (error) {
       if (this.#closing) return;
       // A shell-out can emit its locator before failing; keep it so recovery can resume.

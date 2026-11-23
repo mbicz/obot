@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Config } from "../server/config.ts";
+import { activeModel, loadConfig, type Config } from "../server/config.ts";
 import type { InferenceProvider } from "../server/providers.ts";
-import { LocalProvider, makeProviders } from "../server/providers.ts";
+import { CliProvider, LocalProvider, makeProviders } from "../server/providers.ts";
 import { Ledger, cronNext, newId } from "../server/ledger.ts";
-import { Supervisor } from "../server/supervisor.ts";
-import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry } from "../server/runtime.ts";
+import { Supervisor, defaultChoices } from "../server/supervisor.ts";
+import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRunners } from "../server/runtime.ts";
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
@@ -21,6 +21,7 @@ import { runUiHarness } from "./ui.ts";
 const APP_DIR = join(import.meta.dir, "..");
 const FAKE_ACP = join(import.meta.dir, "..", "..", "spikes/outer-loop/test/fake-agent.ts");
 const CLI_FIXTURE = join(import.meta.dir, "fixtures/cli-agent.ts");
+const DETACHED_FIXTURE = join(import.meta.dir, "fixtures/detached-agent.ts");
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -116,7 +117,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -995,6 +996,7 @@ describe("API and shipped UI", () => {
         ...process.env,
         OBOT_PORT: String(port),
         OBOT_DB: join(dir, "api.db"),
+        OBOT_CONFIG: "none",
         OBOT_RUNTIME: "fake",
         OBOT_LITELLM_BASE: inferenceBase,
         OBOT_LITELLM_KEY: "test-key",
@@ -1320,6 +1322,269 @@ describe("agent subscriptions and the shared room", () => {
     const history = ledger.chat(ws.id).data;
     expect(history.some((message) => message.text.includes("obot-action"))).toBe(false);
     expect(history.some((message) => message.text.includes("Configured @coder"))).toBe(true);
+  });
+});
+
+describe("external provider config", () => {
+  test("loads custom CLI presets, ACP command, and allowlists from user config with env precedence", () => {
+    const dir = tmp();
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, JSON.stringify({
+      provider: "acp",
+      smallProvider: "local",
+      runtimeDefault: "cli",
+      cliPreset: "custom-harness",
+      acpCommand: ["wrapper", "acp", "--quiet"],
+      acpModel: "vendor/model-x",
+      acpEnv: { WRAPPER_MODE: "1" },
+      cliAllow: ["wrapper", "bun"],
+      envAllow: ["PATH", "HOME", "TMPDIR"],
+      local: { base: "http://127.0.0.1:9090/v1/", model: "small-local", key: "{env:LOCAL_SECRET}" },
+      cliPresets: {
+        "custom-harness": {
+          command: ["wrapper", "run", "--model", "{model}", "{prompt}"],
+          resume: ["wrapper", "run", "--resume", "{session}", "{prompt}"],
+          prompt: "arg",
+          sessionPattern: "\"session_id\"\\s*:\\s*\"([^\"]+)\"",
+          timeoutMs: 240_000,
+          env: { HARNESS_FLAG: "yes" },
+        },
+      },
+    }));
+
+    const loaded = loadConfig({ configPath: cfgPath, env: { LOCAL_SECRET: "tok-123" } });
+    expect(loaded.provider).toBe("acp");
+    expect(loaded.smallProvider).toBe("local");
+    expect(loaded.runtimeDefault).toBe("cli");
+    expect(loaded.cliPreset).toBe("custom-harness");
+    expect(loaded.acpCommand).toEqual(["wrapper", "acp", "--quiet"]);
+    expect(loaded.acpModel).toBe("vendor/model-x");
+    expect(loaded.acpEnv).toEqual({ WRAPPER_MODE: "1" });
+    expect(loaded.cliAllow).toEqual(["wrapper", "bun"]);
+    expect(loaded.envAllow).toEqual(["PATH", "HOME", "TMPDIR"]);
+    expect(loaded.local).toEqual({ base: "http://127.0.0.1:9090/v1", model: "small-local", key: "tok-123" });
+    expect(loaded.cliPresets?.["custom-harness"]?.env).toEqual({ HARNESS_FLAG: "yes" });
+    expect(activeModel(loaded)).toBe("vendor/model-x");
+
+    // Environment overrides beat config file values.
+    const overridden = loadConfig({
+      configPath: cfgPath,
+      env: {
+        OBOT_PROVIDER: "cli",
+        OBOT_ACP_COMMAND: '["alt-bin","acp"]',
+        OBOT_CLI_ALLOW: "alt-bin,bun",
+      },
+    });
+    expect(overridden.provider).toBe("cli");
+    expect(overridden.acpCommand).toEqual(["alt-bin", "acp"]);
+    expect(overridden.cliAllow).toEqual(["alt-bin", "bun"]);
+    expect(activeModel(overridden)).toBe("custom-harness");
+
+    // Explicit missing config fails fast; "none" skips loading.
+    expect(() => loadConfig({ configPath: join(dir, "missing.json"), env: {} })).toThrow("OBOT_CONFIG not found");
+    const isolated = loadConfig({ configPath: "none", env: { OBOT_PROVIDER: "local", OBOT_RUNTIME: "fake" } });
+    expect(isolated.provider).toBe("local");
+    expect(activeModel(isolated)).toBe("local");
+  });
+
+  test("Ledger default worker role uses the same custom CLI preset and ACP command as Supervisor", () => {
+    const dir = tmp();
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, JSON.stringify({
+      provider: "cli",
+      runtimeDefault: "cli",
+      cliPreset: "my-cli",
+      acpModel: "org/model-a",
+      cliAllow: ["bun"],
+      cliPresets: {
+        "my-cli": {
+          command: ["bun", CLI_FIXTURE, "--model", "{model}"],
+          resume: ["bun", CLI_FIXTURE, "--session", "{session}"],
+          prompt: "stdin",
+          sessionPattern: "\"session_id\"\\s*:\\s*\"([^\"]+)\"",
+          env: { FIXTURE_STATE: join(dir, "state") },
+        },
+      },
+    }));
+    const cfg = loadConfig({ configPath: cfgPath, env: { OBOT_DB: join(dir, "obot.db"), OBOT_WORKSPACE_ROOT: dir } });
+    const ledger = new Ledger(cfg, cfg.dbPath);
+    cleanups.push(() => ledger.close());
+
+    const role = ledger.defaultRole();
+    expect(role.runtime.prefer).toEqual(defaultChoices(cfg) as never);
+    const first = role.runtime.prefer[0];
+    expect(first?.kind).toBe("cli");
+    if (first?.kind === "cli") {
+      expect(first.command).toEqual(["bun", CLI_FIXTURE, "--model", "org/model-a"]);
+      expect(first.resume).toEqual(["bun", CLI_FIXTURE, "--session", "{session}"]);
+      expect(first.env).toEqual({ FIXTURE_STATE: join(dir, "state") });
+    }
+  });
+
+  test("CliProvider executes a custom user-defined CLI preset end to end", async () => {
+    const dir = tmp();
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, JSON.stringify({
+      provider: "cli",
+      runtimeDefault: "cli",
+      cliPreset: "fixture-cli",
+      cliPresets: {
+        "fixture-cli": {
+          command: ["bun", CLI_FIXTURE],
+          prompt: "stdin",
+          env: { FIXTURE_STATE: join(dir, "provider-state") },
+        },
+      },
+    }));
+    const cfg = loadConfig({ configPath: cfgPath, env: { OBOT_WORKSPACE_ROOT: dir } });
+    const cliProvider = new CliProvider(cfg);
+    const reply = await cliProvider.reply([{ role: "user", text: "PING-CUSTOM" }]);
+    expect(reply.text).toContain("PING-CUSTOM");
+  });
+
+  test("detached runtime persists locator in SQLite and reconciles cleanly across restart + expired lease", async () => {
+    const dir = tmp();
+    const stateDir = join(dir, "remote-jobs");
+    const dbPath = join(dir, "detached.db");
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, JSON.stringify({
+      provider: "local",
+      runtimeDefault: "detached",
+      detachedPreset: "remote-job",
+      cliAllow: ["bun"],
+      envAllow: ["PATH", "HOME", "LANG", "TERM", "USER"],
+      detachedPresets: {
+        "remote-job": {
+          command: ["bun", DETACHED_FIXTURE],
+          model: "remote-model-1",
+          pollMs: 1_000,
+          env: { DETACHED_STATE: stateDir },
+        },
+      },
+    }));
+
+    const cfg1 = loadConfig({ configPath: cfgPath, env: { OBOT_DB: dbPath, OBOT_WORKSPACE_ROOT: dir } });
+    const ledger1 = new Ledger(cfg1, dbPath);
+    const sup1 = new Supervisor(ledger1, new RuntimeRegistry(cfg1, provider), cfg1, { leaseMs: 10_000, watchdogMs: 15_000 });
+    const ws = ledger1.createWorkspace("Remote", "app");
+    const worker = ledger1.workerFor(ws.id);
+    ledger1.defaultRole();
+    const task = ledger1.createTask({ workspace: ws.id, agent: worker, role: "role_worker", goal: "Ship PR remotely" });
+
+    // Submit starts the remote job and persists its locator immediately; no in-memory promise holds it.
+    await sup1.tick(Date.now());
+    const run1 = ledger1.liveRun(task.id);
+    expect(run1).toBeDefined();
+    expect(run1!.state).toBe("working");
+    const ses1 = ledger1.getSession(run1!.session)!;
+    expect(ses1.acpSessionId).toMatch(/^job-/);
+    expect(ses1.runner).toContain(ses1.acpSessionId);
+
+    // Simulate laptop shutdown: close supervisor and DB completely.
+    await sup1.close();
+    ledger1.close();
+
+    // Two hours later (long past lease_expires_at and watchdogMs), reopen DB with a fresh Supervisor.
+    const twoHoursLater = Date.now() + 2 * 60 * 60_000;
+    const ledger2 = new Ledger(cfg1, dbPath);
+    cleanups.push(() => ledger2.close());
+    const sup2 = new Supervisor(ledger2, new RuntimeRegistry(cfg1, provider), cfg1, { leaseMs: 10_000, watchdogMs: 15_000 });
+    cleanups.push(() => sup2.close());
+
+    // While remote job is still running, tick() refreshes lease and does NOT spawn a duplicate run.
+    await sup2.tick(twoHoursLater);
+    expect(ledger2.listRuns(task.id).length).toBe(1);
+    expect(ledger2.liveRun(task.id)?.id).toBe(run1!.id);
+    expect(ledger2.getTask(task.id)?.state).toBe("running");
+
+    // Remote job finishes while laptop is awake (or even while laptop was off).
+    const jobFile = join(stateDir, `${ses1.acpSessionId}.json`);
+    const job = JSON.parse(readFileSync(jobFile, "utf8")) as Record<string, unknown>;
+    job.state = "completed";
+    job.detail = "PR opened";
+    job.text = "https://example.internal/pr/42";
+    writeFileSync(jobFile, JSON.stringify(job));
+
+    await sup2.tick(twoHoursLater + 2_000);
+    expect(ledger2.liveRun(task.id)).toBeUndefined();
+    expect(ledger2.getTask(task.id)?.state).toBe("done");
+    const ended = ledger2.listRuns(task.id)[0]!;
+    expect(ended.disposition).toEqual({ kind: "done", summary: "PR opened", result: "https://example.internal/pr/42" });
+  });
+
+  test("delegated parent task wakes from SQLite once all child tasks finish", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir, { runtimeDefault: "fake" });
+    const ws = ledger.createWorkspace("ParentLoop", "app");
+    const worker = ledger.workerFor(ws.id);
+    ledger.defaultRole();
+
+    const childA = ledger.createTask({ workspace: ws.id, agent: worker, role: "role_worker", goal: "Child A" });
+    const childB = ledger.createTask({ workspace: ws.id, agent: worker, role: "role_worker", goal: "Child B" });
+    const parent = ledger.createTask({ workspace: ws.id, agent: worker, role: "role_worker", goal: "Coordinate children" });
+
+    let parentTurns = 0;
+    const fake = new FakeRuntime((text) => {
+      if (text.includes("Coordinate children")) {
+        parentTurns += 1;
+        if (parentTurns === 1) {
+          return JSON.stringify({
+            disposition: { kind: "delegated", children: [childA.id, childB.id], resumeWhen: "all-done" },
+          });
+        }
+        expect(text).toContain("Delegated child tasks reached all-done");
+        expect(text).toContain(childA.id);
+        expect(text).toContain(childB.id);
+        return JSON.stringify({ disposition: { kind: "done", summary: "Parent synthesized children", result: "all-good" } });
+      }
+      return JSON.stringify({ disposition: { kind: "done", summary: "child done", result: "ok" } });
+    });
+
+    const sup = new Supervisor(ledger, new RuntimeRegistry(config(dir), provider, fake), config(dir));
+    cleanups.push(() => sup.close());
+
+    // Run parent first -> enters waiting with delegated disposition.
+    await sup.startTask(parent);
+    await sup.drain();
+    expect(ledger.getTask(parent.id)?.state).toBe("waiting");
+
+    // Reconcile before children finish -> parent stays waiting.
+    sup.reconcileDelegated();
+    expect(ledger.listInputs(parent.id).data.length).toBe(0);
+
+    // Run children to completion, then tick -> parent wakes and finishes.
+    await sup.startTask(childA);
+    await sup.startTask(childB);
+    await sup.drain();
+    expect(ledger.getTask(childA.id)?.state).toBe("done");
+    expect(ledger.getTask(childB.id)?.state).toBe("done");
+
+    await sup.tick();
+    await sup.drain();
+    expect(parentTurns).toBe(2);
+    expect(ledger.getTask(parent.id)?.state).toBe("done");
+  });
+
+  test("persists provider sessions and discovered remote runners in SQLite", async () => {
+    const dir = tmp();
+    const discoverScript = join(dir, "discover.ts");
+    writeFileSync(discoverScript, `
+      console.log(JSON.stringify([
+        { id: "rnr_pod_1", name: "pod-1", kind: "remote", endpoint: "https://pods.example/pod-1", state: "online", maxConcurrentSessions: 2, runtimes: [] },
+        { id: "rnr_pod_2", name: "pod-2", kind: "remote", endpoint: "https://pods.example/pod-2", state: "offline", maxConcurrentSessions: 1, runtimes: [] },
+      ]));
+    `);
+    const cfg = config(dir, { runnerDiscoverCommand: ["bun", discoverScript], cliAllow: ["bun"] });
+    const ledger = new Ledger(cfg, cfg.dbPath);
+    cleanups.push(() => ledger.close());
+
+    ledger.setProviderSession({ key: "brain:acp", provider: "acp", runner: "remote-pod", externalId: "ses_ext_1", endpoint: "https://pods.example/pod-1" });
+    expect(ledger.getProviderSession("brain:acp")?.externalId).toBe("ses_ext_1");
+
+    const discovered = await discoverRunners(cfg);
+    expect(discovered.length).toBe(2);
+    for (const r of discovered) ledger.upsertRunner(r);
+    expect(ledger.listRunners().map((r) => r.id).sort()).toEqual(["rnr_pod_1", "rnr_pod_2"]);
   });
 });
 

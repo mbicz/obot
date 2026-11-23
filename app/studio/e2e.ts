@@ -99,6 +99,7 @@ try {
       ...process.env,
       OBOT_PORT: String(apiPort),
       OBOT_DB: join(tmp, "studio.db"),
+      OBOT_CONFIG: "none",
       OBOT_RUNTIME: "fake",
       OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
       OBOT_LITELLM_KEY: "test-key",

@@ -52,20 +52,25 @@ async function boot() {
     throw new Error(`bundled obot runtime not found at ${bundleDir}`);
   }
 
-  start(packaged ? join(bundleDir, "obot-server") : bun, packaged ? [] : ["server/index.ts"], packaged ? bundleDir : join(root, "app"), {
-    OBOT_HOST: "127.0.0.1",
-    OBOT_PORT: String(serverPort),
-    OBOT_DB: dbPath,
-    OBOT_RUNTIME: process.env.OBOT_RUNTIME || "completion",
-  });
+  const remoteApi = process.env.OBOT_REMOTE_API ? process.env.OBOT_REMOTE_API.replace(/\/+$/, "") : "";
+  const apiBase = remoteApi || `http://127.0.0.1:${serverPort}`;
+
+  if (!remoteApi) {
+    start(packaged ? join(bundleDir, "obot-server") : bun, packaged ? [] : ["server/index.ts"], packaged ? bundleDir : join(root, "app"), {
+      OBOT_HOST: "127.0.0.1",
+      OBOT_PORT: String(serverPort),
+      OBOT_DB: dbPath,
+      ...(process.env.OBOT_RUNTIME ? { OBOT_RUNTIME: process.env.OBOT_RUNTIME } : {}),
+    });
+  }
   start(packaged ? join(bundleDir, "obot-studio") : bun, packaged ? [] : ["serve.ts"], packaged ? bundleDir : studioDir, {
     OBOT_STUDIO_HOST: "127.0.0.1",
     OBOT_STUDIO_PORT: String(studioPort),
-    OBOT_API: `http://127.0.0.1:${serverPort}`,
+    OBOT_API: apiBase,
     OBOT_STUDIO_DIST: packaged ? join(bundleDir, "dist") : undefined,
   });
 
-  await waitFor(`http://127.0.0.1:${serverPort}/v1/health`);
+  await waitFor(`${apiBase}/v1/health`);
   await waitFor(`http://127.0.0.1:${studioPort}/`);
 
   window = new BrowserWindow({

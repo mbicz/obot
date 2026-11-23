@@ -1,5 +1,8 @@
-import { CLI_PRESETS, normalizeCliOutput } from "./cli.ts";
-import type { Config, ProviderId } from "./config.ts";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { expandCliTemplate, normalizeCliOutput, resolveCliPreset } from "./cli.ts";
+import { DEFAULT_ACP_COMMAND, type Config, type ProviderId } from "./config.ts";
 
 export interface Turn {
   role: "system" | "user" | "assistant";
@@ -148,25 +151,44 @@ export class LocalProvider extends OpenAiCompatibleProvider {
   }
 }
 
+export interface ProviderSessionStore {
+  get(key: string): { externalId: string; runner: string; endpoint?: string } | undefined;
+  set(input: { key: string; provider: string; runner: string; externalId: string; endpoint?: string }): void;
+  delete(key: string): void;
+}
+
 interface AcpRunnerLike {
+  readonly canLoad?: boolean;
+  readonly exited?: Promise<number | null>;
   newSession(cwd: string): Promise<string>;
+  loadSession?(sessionId: string, cwd: string): Promise<void>;
   prompt(sessionId: string, text: string): Promise<{ stopReason: string; text: string }>;
   close(): Promise<void>;
 }
 
 /**
- * Optional provider. Reuses the S2 spike's ACP client; points the agent at the local
- * model so it never spends OpenCode Models credits. Connecting opens a session only —
- * no prompt, so no synthetic greeting.
+ * Optional provider. Reuses the S2 spike's ACP client. Persists its external session id
+ * in SQLite (when a sessionStore is supplied) so restarts and sleep reconnect via
+ * `session/load` instead of depending on in-memory session state.
  */
 export class AcpProvider implements InferenceProvider {
   readonly id = "acp" as const;
   readonly label: string;
   private runner?: AcpRunnerLike;
   private sessionId?: string;
+  private readonly model: string;
+  private readonly sessionKey: string;
 
-  constructor(private readonly cfg: Config) {
-    this.label = `opencode acp → ${cfg.acpModel}`;
+  constructor(
+    private readonly cfg: Config,
+    model = cfg.acpModel,
+    private readonly sessionStore?: ProviderSessionStore,
+    sessionKey = "brain:acp",
+  ) {
+    this.model = model;
+    this.sessionKey = sessionKey;
+    const cmd = cfg.acpCommand?.length ? cfg.acpCommand : DEFAULT_ACP_COMMAND;
+    this.label = `${basename(cmd[0] ?? "opencode")} acp → ${model}`;
   }
 
   private async ensure(): Promise<{ runner: AcpRunnerLike; sessionId: string }> {
@@ -177,12 +199,42 @@ export class AcpProvider implements InferenceProvider {
         spawn(command: string[], env?: Record<string, string>): Promise<AcpRunnerLike>;
       };
     };
-    const model = this.cfg.acpModel;
-    const runner = await mod.AcpRunner.spawn(["opencode", "acp"], {
+    const command = this.cfg.acpCommand?.length ? this.cfg.acpCommand : DEFAULT_ACP_COMMAND;
+    const model = this.model;
+    const runner = await mod.AcpRunner.spawn(command, {
       OPENCODE_MODEL: model,
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ model }),
+      ...this.cfg.acpEnv,
     });
-    const sessionId = await runner.newSession(process.cwd());
+    // If the transport drops (laptop sleep, SSH disconnect, pod restart), drop the in-memory
+    // handle so the next turn reconnects cleanly and resumes the persisted session id.
+    void runner.exited?.then(() => {
+      if (this.runner === runner) {
+        this.runner = undefined;
+        this.sessionId = undefined;
+      }
+    });
+
+    const cwd = this.cfg.workspaceRoot || process.cwd();
+    const saved = this.sessionStore?.get(this.sessionKey);
+    let sessionId: string | undefined;
+    if (saved?.externalId && runner.canLoad && runner.loadSession) {
+      try {
+        await runner.loadSession(saved.externalId, cwd);
+        sessionId = saved.externalId;
+      } catch {
+        // Remote session expired or pod recycled; open a fresh session below.
+      }
+    }
+    if (!sessionId) {
+      sessionId = await runner.newSession(cwd);
+      this.sessionStore?.set({
+        key: this.sessionKey,
+        provider: this.id,
+        runner: command.join(" "),
+        externalId: sessionId,
+      });
+    }
     this.runner = runner;
     this.sessionId = sessionId;
     return { runner, sessionId };
@@ -218,24 +270,31 @@ export class AcpProvider implements InferenceProvider {
 export class CliProvider implements InferenceProvider {
   readonly id = "cli" as const;
   readonly label: string;
+  private readonly model: string;
 
-  constructor(private readonly cfg: Config) {
+  constructor(private readonly cfg: Config, model = cfg.acpModel) {
+    this.model = model;
     this.label = `${cfg.cliPreset} cli`;
   }
 
   async reply(turns: Turn[], options: ReplyOptions = {}): Promise<Reply> {
     if (options.signal?.aborted) throw new Error("turn cancelled");
-    const preset = CLI_PRESETS[this.cfg.cliPreset] ?? CLI_PRESETS.opencode;
+    const preset = resolveCliPreset(this.cfg.cliPreset, this.cfg.cliPresets);
     const prompt = turns
       .map((t) => `${t.role === "system" ? "Instructions" : t.role === "user" ? "Owner" : "Assistant"}: ${t.text}`)
       .join("\n\n");
     const started = Date.now();
-    const argv = preset.command.map((arg) => arg.replaceAll("{prompt}", prompt));
     const mode = preset.prompt;
+    let promptFile = "";
+    if (mode === "file") {
+      promptFile = join(tmpdir(), `obot-cli-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
+      writeFileSync(promptFile, prompt);
+    }
+    const argv = expandCliTemplate(preset.command, { model: this.model, prompt, promptFile });
 
     const proc = Bun.spawn(argv, {
       cwd: this.cfg.workspaceRoot,
-      env: { ...process.env },
+      env: { ...process.env, ...preset.env },
       stdin: mode === "stdin" ? "pipe" : "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -255,13 +314,14 @@ export class CliProvider implements InferenceProvider {
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      if (code !== 0) throw new Error(`cli_exit_${code}: ${stderr.slice(0, 500)}`);
+      if (code !== 0) throw new Error(`cli_exit_${code}: ${(stderr.trim() || stdout.trim()).slice(0, 500)}`);
       const text = normalizeCliOutput(stdout, preset.name);
       if (!text.trim()) throw new Error(`cli returned an empty turn (${preset.name})`);
       return { text, ms: Date.now() - started };
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
+      if (promptFile) rmSync(promptFile, { force: true });
     }
   }
 
@@ -274,13 +334,17 @@ export type ProviderRole = "brain" | "small";
  * Which model a role gets. The brain owns conversation and task execution; the
  * small role owns routing and dreaming, where a 1–4B local model is enough.
  */
-export function makeProvider(cfg: Config, role: ProviderRole = "brain"): InferenceProvider {
+export function makeProvider(
+  cfg: Config,
+  role: ProviderRole = "brain",
+  sessionStore?: ProviderSessionStore,
+): InferenceProvider {
   const kind = role === "small" ? cfg.smallProvider : cfg.provider;
   switch (kind) {
     case "acp":
-      return new AcpProvider(cfg);
+      return new AcpProvider(cfg, role === "small" ? cfg.smallModel ?? cfg.acpModel : cfg.acpModel, sessionStore, `${role}:acp`);
     case "cli":
-      return new CliProvider(cfg);
+      return new CliProvider(cfg, role === "small" ? cfg.smallModel ?? cfg.acpModel : cfg.acpModel);
     case "local":
       return new LocalProvider(cfg, role === "small" ? cfg.smallModel ?? cfg.local.model : cfg.local.model);
     default:
@@ -293,12 +357,15 @@ export function makeProvider(cfg: Config, role: ProviderRole = "brain"): Inferen
  * as the brain, the brain instance is reused so an ACP or CLI process is not
  * spawned twice.
  */
-export function makeProviders(cfg: Config): { brain: InferenceProvider; small: InferenceProvider } {
-  const brain = makeProvider(cfg, "brain");
+export function makeProviders(
+  cfg: Config,
+  sessionStore?: ProviderSessionStore,
+): { brain: InferenceProvider; small: InferenceProvider } {
+  const brain = makeProvider(cfg, "brain", sessionStore);
   const sameKind = cfg.smallProvider === cfg.provider;
   const sameModel = (cfg.smallModel ?? "") === "";
   const processBacked = cfg.provider === "acp" || cfg.provider === "cli";
   const reuse = sameKind && (processBacked || sameModel);
-  return { brain, small: reuse ? brain : makeProvider(cfg, "small") };
+  return { brain, small: reuse ? brain : makeProvider(cfg, "small", sessionStore) };
 }
 

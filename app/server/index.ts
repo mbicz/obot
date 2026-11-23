@@ -1,10 +1,10 @@
-import { loadConfig } from "./config.ts";
+import { activeModel, loadConfig } from "./config.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
 import { makeProviders } from "./providers.ts";
 import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
 import { Supervisor } from "./supervisor.ts";
-import { RuntimeRegistry } from "./runtime.ts";
+import { discoverRunners, RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
 import { MemoryService } from "./memory.ts";
 import { Mem0Index } from "./mem0.ts";
@@ -22,7 +22,11 @@ import type {
 
 const cfg = loadConfig();
 const ledger = new Ledger(cfg, cfg.dbPath);
-const providers = makeProviders(cfg);
+const providers = makeProviders(cfg, {
+  get: (key) => ledger.getProviderSession(key),
+  set: (input) => ledger.setProviderSession(input),
+  delete: (key) => ledger.deleteProviderSession(key),
+});
 const provider = providers.brain;
 const smallProvider = providers.small;
 const memory = new MemoryService(ledger, {
@@ -48,7 +52,8 @@ chatService.onHandoff = (task) => {
   void supervisor.startTask(task, "start").catch((error) => console.error(`[chat] handoff ${task.id} failed`, error)).finally(flush);
 };
 const broker = new AuthorityBroker(ledger, cfg, cfg.actionCommand ? new LocalCommandExecutor(cfg.actionCommand) : undefined);
-const ahp = new Ahp(ledger, { model: cfg.litellm.model, chat: chatService });
+const modelLabel = activeModel(cfg);
+const ahp = new Ahp(ledger, { model: modelLabel, chat: chatService });
 const bootAt = new Date().toISOString();
 
 // Ensure the durable defaults exist for a fresh or upgraded database.
@@ -314,7 +319,7 @@ function health(): Health {
         id: provider.id,
         status: "ok",
         since: bootAt,
-        detail: `provider=${provider.id} small=${smallProvider.id} model=${cfg.litellm.model}`,
+        detail: `provider=${provider.id} small=${smallProvider.id} model=${modelLabel}`,
       },
       { kind: "outbox", id: "events", status: "ok", since: bootAt, detail: `seq=${ledger.latestSeq()}` },
     ],
@@ -470,7 +475,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       version: "0.2.0",
       provider: provider.id,
       smallProvider: smallProvider.id,
-      model: cfg.litellm.model,
+      model: modelLabel,
       runtime: cfg.runtimeDefault,
       api: "/v1",
       sessionApi: "/ahp",
@@ -1200,7 +1205,8 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       return json(updated);
     }
     if (method === "POST" && verb === "cancel") {
-      const body = await readBody(req);
+      await readBody(req);
+      await supervisor.cancelTask(id);
       ledger.updateTask(id, { state: "cancelled" });
       for (const attention of ledger.listAttention({ workspace: task.workspace, state: "open" }).data.filter((a) => a.task === id)) {
         ledger.withdrawAttention(attention.id);
@@ -1589,12 +1595,30 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
 
   if (path === "/v1/runners" && method === "GET") {
     const runtimesInfo = await runtimes.probe();
-    return json({ data: [{
-      id: "rnr_local", name: "local", kind: "local", maxConcurrentSessions: cfg.maxConcurrentRuns,
-      state: "online", runtimes: runtimesInfo, lastSeenAt: new Date().toISOString(),
-    }] });
+    const localRunner = {
+      id: "rnr_local", name: "local", kind: "local" as const, maxConcurrentSessions: cfg.maxConcurrentRuns,
+      state: "online" as const, runtimes: runtimesInfo, lastSeenAt: new Date().toISOString(),
+    };
+    if (cfg.runnerDiscoverCommand?.length) {
+      try {
+        const discovered = await discoverRunners(cfg);
+        for (const runner of discovered) ledger.upsertRunner(runner);
+      } catch (error) {
+        console.error("[runners] discovery failed; serving cached runners", error);
+      }
+    }
+    const remote = ledger.listRunners().filter((r) => r.id !== "rnr_local");
+    return json({ data: [localRunner, ...remote] });
   }
   if (/^\/v1\/runners\/[^/]+:probe$/.test(path) && method === "POST") {
+    if (cfg.runnerDiscoverCommand?.length) {
+      try {
+        const discovered = await discoverRunners(cfg);
+        for (const runner of discovered) ledger.upsertRunner(runner);
+      } catch (error) {
+        console.error("[runners] discovery probe failed", error);
+      }
+    }
     return json(await runtimes.probe());
   }
 
@@ -1709,7 +1733,7 @@ const server = Bun.serve({
   fetch: route,
   websocket: ahp.websocket,
 });
-console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} small=${smallProvider.id} model=${cfg.litellm.model} runtime=${cfg.runtimeDefault}`);
+console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} small=${smallProvider.id} model=${modelLabel} runtime=${cfg.runtimeDefault}`);
 
 const loopTimer = setInterval(() => {
   void (async () => {

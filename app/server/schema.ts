@@ -487,6 +487,34 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS exports_workspace ON exports(workspace, created_at);
     `,
   },
+  {
+    version: 15,
+    name: "remote-sessions-and-runners",
+    sql: `
+      -- Durable external session locators for inference providers (e.g. remote ACP pods)
+      -- so restarts and sleep reconnect instead of depending on in-memory session state.
+      CREATE TABLE IF NOT EXISTS provider_sessions (
+        key TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        runner TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        endpoint TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      -- Discovered or registered remote runners persisted locally for offline visibility.
+      CREATE TABLE IF NOT EXISTS runners (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        endpoint TEXT,
+        max_concurrent_sessions INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        runtimes TEXT NOT NULL,
+        last_seen_at TEXT
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {
