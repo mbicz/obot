@@ -12,8 +12,9 @@ bun install
 bun run start
 ```
 
-Requirements: Bun on `PATH`, and the repository root as the working tree. If the
-app is launched from elsewhere, set `OBOT_ROOT` to the repository root.
+Requirements: Bun on `PATH`, a built Studio (`bun run --cwd app/studio build`),
+and the repository root as the working tree. If the app is launched from
+elsewhere, set `OBOT_ROOT` to the repository root.
 
 Environment:
 
