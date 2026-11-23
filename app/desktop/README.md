@@ -4,11 +4,14 @@ An Electron shell that starts the local obot server and Studio, then opens the
 Studio in a native window. The server is the same Bun process and SQLite ledger
 used by the web console; the shell does not fork a second backend.
 
-## Run
+## Run from source
 
 ```sh
+(cd contract && bun install)
+(cd app && bun install)
+(cd app/studio && bun install && bun run build)
+(cd app/desktop && bun install)
 cd app/desktop
-bun install
 bun run start
 ```
 

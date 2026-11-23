@@ -15,10 +15,11 @@ rooms. The ledger is the truth.
 Run the Electron shell directly against the source tree:
 
 ```sh
-bun install
-bun run --cwd app/studio build
+(cd contract && bun install)
+(cd app && bun install)
+(cd app/studio && bun install && bun run build)
+(cd app/desktop && bun install)
 cd app/desktop
-bun install
 bun run start
 ```
 
@@ -56,8 +57,9 @@ docker compose up
 ### From source
 
 ```sh
-bun install
-bun run --cwd app/studio build
+(cd contract && bun install)
+(cd app && bun install)
+(cd app/studio && bun install && bun run build)
 OBOT_PORT=8787 bun run --cwd app server
 OBOT_STUDIO_PORT=5174 bun run --cwd app/studio serve
 bun site/serve.ts
