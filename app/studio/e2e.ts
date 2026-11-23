@@ -522,6 +522,20 @@ try {
   await waitFor(() => document.querySelector('[data-testid="token-secret"]'), 10_000, "owner token");
   check("studio mints an owner token and shows it once",
     (document.querySelector('[data-testid="token-secret"]')?.textContent ?? "").includes("obot_"));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="export-workspace"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="export-info"]'), 10_000, "workspace export");
+  check("studio exports a workspace with a checksum",
+    (document.querySelector('[data-testid="export-info"]')?.textContent ?? "").includes("/v1/exports/"));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="source-connect"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="source-test-github"]'), 10_000, "connected source");
+  check("studio connects a GitHub source and shows its ingest URL",
+    (document.body.textContent ?? "").includes("/v1/sources/"));
+  document.querySelector<HTMLButtonElement>('[data-testid="source-test-github"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="source-sample"]'), 15_000, "sample event");
+  check("studio sends a native GitHub event through the ambient loop",
+    (document.querySelector('[data-testid="source-sample"]')?.textContent ?? "").includes("accepted"));
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {

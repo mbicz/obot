@@ -1539,3 +1539,7 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   font-size: 11px;
 }
 .token-secret code { font-size: 10.5px; word-break: break-all; color: var(--signal); }
+
+/* ───────── connections ───────── */
+.panel-note { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.ingest-url { font-size: 10px; word-break: break-all; color: var(--faint); }

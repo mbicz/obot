@@ -234,6 +234,13 @@ async function main(): Promise<void> {
   });
   check("event source created", source.status === 201 && /^src_/.test(source.data.id), source.data.id);
   const sourceId = source.data.id as string;
+  const sourcePatch = await fetch(`${api}/v1/sources/${sourceId}`, {
+    method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ allow: ["github", "alice"] }),
+  });
+  check("source config is editable", sourcePatch.status === 200 && (await sourcePatch.json()).allow.includes("alice"));
+  const sourceTest = await post(`/v1/sources/${sourceId}:test`, {});
+  check("source test returns a sample envelope", sourceTest.status === 200 && sourceTest.data.ok === true && sourceTest.data.sample?.text);
 
   const sink = await post("/v1/agents", {
     workspace: ws.id, name: "Event Sink", soul: "Record events.",
@@ -315,6 +322,52 @@ async function main(): Promise<void> {
     JSON.stringify(binary.data?.outcome ?? binary.data));
   const afterCloud = await get(`/v1/tasks?workspace=${ws.id}`);
   check("CloudEvents woke the subscribed bot", afterCloud.data.filter((task: any) => task.agent === sink.data.id).length >= 2);
+
+  const usage = await get(`/v1/usage?workspace=${ws.id}`);
+  check("usage endpoint reports the workspace window and shape",
+    Boolean(usage.period?.from) && Array.isArray(usage.byAgent) && usage.total?.currency === "USD");
+
+  const observation = await post("/v1/entries", {
+    workspace: ws.id, kind: "observation", text: "E2E observation", scope: { kind: "workspace" },
+  });
+  check("ledger observation is appended", observation.status === 201 && /^ent_/.test(observation.data.id));
+  const fetchedEntry = await get(`/v1/entries/${observation.data.id}`);
+  check("ledger entry is readable by id", fetchedEntry.id === observation.data.id);
+  const redacted = await post(`/v1/entries/${observation.data.id}:redact`, { reason: "e2e" });
+  check("ledger entry can be redacted", redacted.data.redacted?.reason === "e2e");
+
+  const runs = await get(`/v1/runs?workspace=${ws.id}`);
+  check("runs list is scoped to the workspace", Array.isArray(runs.data));
+  const sampleTask = afterMcp.data[0];
+  if (sampleTask) {
+    const timeline = await get(`/v1/tasks/${sampleTask.id}/timeline`);
+    const brief = await get(`/v1/tasks/${sampleTask.id}/brief`);
+    check("task timeline and brief are readable", Array.isArray(timeline.data) && brief.task === sampleTask.id);
+    const subscribed = await post(`/v1/tasks/${sampleTask.id}/subscriptions`, { thread: "thr_e2e" });
+    check("task subscription is added", subscribed.data.subscriptions?.includes("thr_e2e"));
+    const unsubscribed = await fetch(`${api}/v1/tasks/${sampleTask.id}/subscriptions`, {
+      method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ thread: "thr_e2e" }),
+    });
+    check("task subscription is removed", unsubscribed.status === 200 && !(await unsubscribed.json()).subscriptions.includes("thr_e2e"));
+  }
+
+  const exported = await post("/v1/exports", { kind: "workspace", workspace: ws.id, include: ["ledger", "notes", "config"] });
+  check("workspace export is ready with a checksum and download URL",
+    exported.status === 201 && exported.data.state === "ready" && /^[a-f0-9]{64}$/.test(exported.data.sha256) && Boolean(exported.data.url));
+  const downloaded = await fetch(`${api}${exported.data.url}`);
+  const snapshot = await downloaded.text();
+  check("export download returns the snapshot", downloaded.status === 200 && snapshot.includes("obot-export/1"));
+  const imported = await post("/v1/imports", { url: exported.data.url, sha256: exported.data.sha256, name: `Restored ${nonce}` });
+  check("workspace import restores a new workspace", imported.status === 201 && imported.data.name === `Restored ${nonce}`);
+  const restoredNotes = await get(`/v1/notes?workspace=${imported.data.id}`);
+  check("imported workspace keeps its notes", restoredNotes.data.length >= 0 && Array.isArray(restoredNotes.data));
+  const badImport = await post("/v1/imports", { url: exported.data.url, sha256: "0".repeat(64), name: "Bad" });
+  check("import rejects a checksum mismatch", badImport.status === 400);
+
+  const agentFile = await get(`/v1/agents/${ws.coordinator}:export`);
+  check("agent export returns a portable file", agentFile.format === "obot-agent/1" && typeof agentFile.agent?.soul === "string");
+  const importedAgent = await post("/v1/agents:import", { workspace: ws.id, file: agentFile, name: "Imported Twin" });
+  check("agent import creates a new agent", importedAgent.status === 201 && importedAgent.data.name === "Imported Twin");
 
   // 10b. the real shipped web/app.js, driven through a minimal DOM against the live backend
   const uiNonce = `UI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;

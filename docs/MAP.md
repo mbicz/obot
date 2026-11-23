@@ -21,7 +21,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 Contract surface: **80 requirements · 144 operations · 17 agent tools · 15
 server events · 180 schemas · 10 walkthroughs · 268 tagged elements**.
 
-Server: 17 modules, SQLite migrations **v1–v13**, one process.
+Server: 17 modules, SQLite migrations **v1–v14**, one process.
 
 - `ledger.ts`: append-only entries, event outbox, commands, rooms, tasks, runs,
   sessions, inputs, triggers, attention, grants, actions, notes, surfaces.
@@ -36,12 +36,12 @@ Server: 17 modules, SQLite migrations **v1–v13**, one process.
 - `sources.ts`: native GitHub, Slack and Linear webhook normalization.
 - `demo.ts`: seeded workspace for onboarding and demos.
 
-Implemented `/v1` operations: **84 of 144** in `contract/api.ts`, plus `/mcp`
-JSON-RPC and `/ahp` WebSocket. The remaining 60 are typed and generated but not
+Implemented `/v1` operations: **106 of 144** in `contract/api.ts`, plus `/mcp`
+JSON-RPC and `/ahp` WebSocket. The remaining 38 are typed and generated but not
 wired to a handler. The server also exposes a few operations outside the
-Management contract (`POST /v1/actions`, agent surfaces, task runs, sessions). The largest unwired groups are tokens, config, views,
-skills, knowledge, templates, policies, notes, consolidations, credentials,
-outbox, notifications, usage/budget, exports/imports and webhooks.
+Management contract (`POST /v1/actions`, agent surfaces, task runs, sessions). The largest unwired groups are config, views,
+skills, knowledge, templates, policies, credentials, outbox, notifications,
+task budgets and outbound webhooks.
 
 Studio: eight wired pages (`Room`, `Bots`, `Memory`, `Activity`, `Needs you`,
 `Tasks`, `Schedules`, `Settings`), plus a first-run onboarding screen.
@@ -238,9 +238,9 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun test --cwd app` | 54 pass / 303 assertions |
-| App e2e | `bun run --cwd app e2e` | 47 checks |
-| Studio e2e | `bun run --cwd app/studio e2e` | 57 checks |
+| App tests | `bun test --cwd app` | 57 pass / 332 assertions |
+| App e2e | `bun run --cwd app e2e` | 64 checks |
+| Studio e2e | `bun run --cwd app/studio e2e` | 60 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
 

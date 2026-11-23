@@ -103,7 +103,7 @@ would force a full rebuild on every ambient change and a private action channel.
 | Tasks | `/v1/tasks`, controls, runs, transcripts | durable tasks, bounded autonomy loops, leased runs |
 | Activity | `/v1/feed`, `/v1/attention` | typed results and owner questions |
 | Schedules | `/v1/triggers` | cron, CEL events, task checks, webhook entry points |
-| Settings | `/v1/health`, `/v1/metrics`, `/v1/workspaces`, `/v1/tokens` | endpoint, health, workspace admin, owner tokens shown once |
+| Settings | `/v1/health`, `/v1/metrics`, `/v1/usage`, `/v1/workspaces`, `/v1/tokens`, `/v1/sources` | endpoint, health, usage, workspace admin, owner tokens shown once, source connections with ingest URLs and a native test event |
 | Welcome | `POST /v1/bootstrap` | one-click demo seed or empty workspace |
 
 ## Memory and dreaming
@@ -292,7 +292,7 @@ token.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 57
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 60
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;

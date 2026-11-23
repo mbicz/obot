@@ -6,6 +6,7 @@ import type {
   Attention,
   ChatMessage,
   Consolidation,
+  ExportJob,
   FeedItem,
   Health,
   Input,
@@ -21,6 +22,7 @@ import type {
   Task,
   Token,
   Trigger,
+  Usage,
   TriggerAction,
   Workspace,
   WorkspaceId,
@@ -191,6 +193,20 @@ export class ApiClient {
     return this.get<Health>("/v1/health");
   }
 
+  createExport(workspace: WorkspaceId): Promise<ExportJob & { url: string }> {
+    return this.post<ExportJob & { url: string }>("/v1/exports", {
+      kind: "workspace", workspace, include: ["ledger", "notes", "config"],
+    });
+  }
+
+  importWorkspace(body: { url: string; sha256: string; name: string }): Promise<Workspace> {
+    return this.post<Workspace>("/v1/imports", body);
+  }
+
+  usage(workspace?: WorkspaceId): Promise<Usage> {
+    return this.get<Usage>(`/v1/usage${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ""}`);
+  }
+
   metrics(): Promise<string> {
     return fetch(`${this.base}/v1/metrics`, { headers: this.headers(false) }).then((response) => {
       if (!response.ok) throw new ApiFailure(response.status, "http_error", "metrics failed");
@@ -294,6 +310,26 @@ export class ApiClient {
 
   sources(workspace: WorkspaceId): Promise<Page<Source>> {
     return this.get<Page<Source>>(`/v1/sources?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  createSource(body: { workspace: WorkspaceId; kind: Source["kind"]; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): Promise<Source> {
+    return this.post<Source>("/v1/sources", { credential: "none", ...body });
+  }
+
+  updateSource(id: Source["id"], patch: Partial<Omit<Source, "id" | "workspace" | "kind">>): Promise<Source> {
+    return this.patch<Source>(`/v1/sources/${encodeURIComponent(id)}`, patch);
+  }
+
+  deleteSource(id: Source["id"]): Promise<{ removed: boolean }> {
+    return this.delete<{ removed: boolean }>(`/v1/sources/${encodeURIComponent(id)}`);
+  }
+
+  testSource(id: Source["id"]): Promise<{ ok: boolean; sample?: { text: string; kind: string }; error?: string }> {
+    return this.post<{ ok: boolean; sample?: { text: string; kind: string }; error?: string }>(`/v1/sources/${encodeURIComponent(id)}:test`, {});
+  }
+
+  ingestSource(id: Source["id"], body: unknown): Promise<unknown> {
+    return this.post<unknown>(`/v1/sources/${encodeURIComponent(id)}/ingest`, body);
   }
 
   tasks(workspace: WorkspaceId): Promise<Page<Task>> {

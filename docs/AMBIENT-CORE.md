@@ -24,6 +24,8 @@ The web client is now an ambient workspace, not only a chat box:
   block them.
 - **First run** offers a one-click demo workspace with a team, rooms, a task, a
   schedule and seeded memories.
+- **Data** exports a workspace as a checksummed JSON snapshot and restores it into
+  a fresh workspace; agents export and import as portable `obot-agent/1` files.
 
 ## Architecture
 
@@ -222,7 +224,7 @@ is the session/sync API. The boundary and standards map are in
 
 The shipped routes are in `app/server/index.ts`. The main groups:
 
-- `GET /v1/health`, `/v1/metrics`, `/v1/me`
+- `GET /v1/health`, `/v1/metrics`, `/v1/usage`, `/v1/me`
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}`
 - `POST /v1/bootstrap` (create a workspace with an optional demo seed)
 - `GET/POST /v1/workspaces`, `GET/PATCH /v1/workspaces/{ws}`
@@ -245,6 +247,8 @@ The shipped routes are in `app/server/index.ts`. The main groups:
 - `GET/POST /v1/sources`, `POST /v1/sources/{id}/ingest` (accepts native
   GitHub, Slack and Linear payloads as well as the normalized envelope)
 - `GET /v1/feed`, `GET /v1/stream` (SSE, `Last-Event-ID`/`after`)
+- `POST /v1/exports`, `GET /v1/exports/{id}` (+ `/download`), `POST /v1/imports`
+- `GET /v1/agents/{id}:export`, `POST /v1/agents:import`
 
 ### Session API (AHP)
 
@@ -401,7 +405,7 @@ verification/chat-idempotency/verify.sh
 Measured results on 2026-11-20:
 
 - `bun run --cwd app typecheck`: pass.
-- `bun test` in `app`: 54 tests pass, 303 assertions. Covers domain, timezone-aware cron,
+- `bun test` in `app`: 57 tests pass, 332 assertions. Covers domain, timezone-aware cron,
   SQLite contract, coordinator/worker separation, queued-input requeueing, recovery-attempt
   reset, fake-runtime supervisor and recovery including uncertain-input
   redelivery/cancellation, schedule/event-trigger intake, task-schedule overlap, CLI
@@ -421,11 +425,11 @@ Measured results on 2026-11-20:
   Attention, transcript, and a typed feed item.
 - `verification/chat-idempotency/verify.sh`: VERIFIED, exit 0. TLC safety/retry/concurrent
   pass; the negative variant still violates `LedgerAtMostOnce`; real-process witnesses pass.
-- `app` full gate with real inference: VERIFIED, 47 checks, including SSE live delivery
+- `app` full gate with real inference: VERIFIED, 64 checks, including SSE live delivery
   and resume, CLI client, the ACP provider, MCP `initialize`/`tools/list`/`emit_event`,
   an unsigned source event rejected, a bad signature rejected, and signed structured and
   binary CloudEvents accepted.
-- `app/studio` gate: VERIFIED, 57 checks. It
+- `app/studio` gate: VERIFIED, 60 checks. It
   builds the console, starts the real backend with a stub LiteLLM, checks the served index,
   same-origin flag and `/v1` proxy, drives the official AHP client through the `/ahp` proxy
   (`dispatchAction` → `chat/responsePart` → `chat/turnComplete`), verifies a `@coder` room
@@ -452,10 +456,10 @@ Real external checks:
 - The `codex` and `claude` CLI presets are documented but not exercised. Their current
   session JSON fields and resume syntax must be verified before production use.
 - ACP `session/fork` is not implemented; role inheritance is compile-only.
-- Templates, policies, skills, knowledge, consolidation, views, exports, budgets,
-  metrics depth, outbound webhooks and channel deliveries are not part of this vertical.
-  Owner tokens are implemented; runner tokens are typed but not minted by a runner
-  handshake.
+- Templates, policies, skills, knowledge, views, budgets, metrics depth, outbound
+  webhooks and channel deliveries are not part of this vertical. Owner tokens and
+  workspace/agent export-import are implemented; runner tokens are typed but not
+  minted by a runner handshake.
 - Authority execution is one argv command per action class; GitHub/Slack/Linear/email
   executors are not implemented. Unknown outcomes correctly become Attention. Direct ACP
   inherits the spike's unattended permission handler (first allow option); raw ACP tool

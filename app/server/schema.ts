@@ -469,6 +469,24 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS tokens_hash ON tokens(secret_hash);
     `,
   },
+  {
+    version: 14,
+    name: "workspace-exports",
+    sql: `
+      -- Portable workspace snapshots. The payload is the exported JSON; only the
+      -- hash and metadata are indexed.
+      CREATE TABLE IF NOT EXISTS exports (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        include TEXT NOT NULL,
+        state TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS exports_workspace ON exports(workspace, created_at);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

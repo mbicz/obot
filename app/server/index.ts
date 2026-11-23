@@ -1,6 +1,6 @@
 import { loadConfig } from "./config.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { COORDINATOR_ID, Ledger, newId } from "./ledger.ts";
+import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
 import { makeProvider } from "./providers.ts";
 import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -15,7 +15,7 @@ import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentId, ApiError, Attention, ChatMessage, Consolidation, Envelope, EntryId,
+  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, ChatMessage, Consolidation, Envelope, EntryId,
   ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
   Source, Task, Token, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
@@ -508,6 +508,99 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     flush();
     return json({ revoked: removed });
   }
+  if (path === "/v1/exports" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || body.kind !== "workspace" || typeof body.workspace !== "string") {
+      return apiError("bad_request", "Only workspace exports are supported here", 400);
+    }
+    const include = Array.isArray(body.include)
+      ? body.include.filter((value): value is "ledger" | "notes" | "config" | "skills" =>
+        value === "ledger" || value === "notes" || value === "config" || value === "skills")
+      : (["ledger", "notes", "config"] as Array<"ledger" | "notes" | "config" | "skills">);
+    const job = ledger.createExport(body.workspace as WorkspaceId, { kind: "workspace", workspace: body.workspace as WorkspaceId, include });
+    flush();
+    return json({ ...job, url: `/v1/exports/${job.id}/download` }, 201);
+  }
+  const exportMatch = /^\/v1\/exports\/([^/]+)(\/download)?$/.exec(path);
+  if (exportMatch && method === "GET") {
+    const job = ledger.getExport(decodeURIComponent(exportMatch[1]!) as never);
+    if (!job) return apiError("not_found", "Export not found", 404);
+    if (exportMatch[2]) {
+      const payload = ledger.exportPayload(job.id);
+      if (!payload) return apiError("not_found", "Export payload missing", 404);
+      return new Response(payload, {
+        headers: {
+          "content-type": "application/json",
+          "content-disposition": `attachment; filename="obot-${job.id}.json"`,
+          ...CORS,
+        },
+      });
+    }
+    return json({ ...job, url: `/v1/exports/${job.id}/download` });
+  }
+  if (path === "/v1/imports" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.url !== "string" || typeof body.sha256 !== "string" || typeof body.name !== "string" || !body.name.trim()) {
+      return apiError("bad_request", "url, sha256 and name are required", 400);
+    }
+    let payload: string | undefined;
+    const local = /^\/v1\/exports\/([^/]+)\/download$/.exec(body.url);
+    if (local) payload = ledger.exportPayload(decodeURIComponent(local[1]!) as never);
+    if (!payload) {
+      const target = body.url.startsWith("/") ? new URL(body.url, url.origin).toString() : body.url;
+      const response = await fetch(target);
+      if (!response.ok) return apiError("bad_request", `Export fetch failed: ${response.status}`, 400);
+      payload = await response.text();
+    }
+    if (hash(payload) !== body.sha256.toLowerCase()) {
+      return apiError("bad_request", "Checksum mismatch", 400);
+    }
+    let snapshot: Record<string, unknown>;
+    try { snapshot = JSON.parse(payload) as Record<string, unknown>; }
+    catch { return apiError("bad_request", "Export is not valid JSON", 400); }
+    try {
+      const workspace = ledger.importWorkspace(snapshot, body.name.trim());
+      flush();
+      return json(workspace, 201);
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("invalid_export")) return apiError("bad_request", "Invalid export format", 400);
+      return apiError("bad_request", message, 400);
+    }
+  }
+  if (path === "/v1/runs" && method === "GET") {
+    return json({
+      data: ledger.listAllRuns({
+        workspace: (url.searchParams.get("workspace") as WorkspaceId | null) ?? undefined,
+        task: (url.searchParams.get("task") as Task["id"] | null) ?? undefined,
+      }),
+    });
+  }
+  const entryMatch = /^\/v1\/entries\/([^/:]+)(?::redact)?$/.exec(path);
+  if (entryMatch) {
+    const id = decodeURIComponent(entryMatch[1]!);
+    if (entryMatch[0].endsWith(":redact") && method === "POST") {
+      const body = await readBody(req);
+      const reason = body && typeof body.reason === "string" ? body.reason : "owner request";
+      const redacted = ledger.redactEntry(id, reason);
+      if (!redacted) return apiError("not_found", "Entry not found", 404);
+      flush();
+      return json(redacted);
+    }
+    if (method === "GET") {
+      const entry = ledger.entryById(id);
+      if (!entry) return apiError("not_found", "Entry not found", 404);
+      return json(entry);
+    }
+  }
+  if (path === "/v1/usage" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
+    return json(ledger.usage({
+      workspace: workspace ?? undefined,
+      from: url.searchParams.get("from") ?? undefined,
+      to: url.searchParams.get("to") ?? undefined,
+    }));
+  }
   if (path === "/v1/metrics" && method === "GET") {
     const open = ledger.listAttention({ state: "open" }).data.length;
     return new Response([
@@ -887,10 +980,31 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
-  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn|child))?$/.exec(path);
+  if (path === "/v1/agents:import" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || !body.file || typeof body.file !== "object") {
+      return apiError("bad_request", "workspace and file are required", 400);
+    }
+    try {
+      const agent = ledger.importAgent(body.workspace as WorkspaceId, body.file as AgentFile, typeof body.name === "string" ? body.name : undefined);
+      flush();
+      return json(agent, 201);
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("invalid_agent_file")) return apiError("bad_request", "Invalid agent file", 400);
+      return apiError("bad_request", message, 400);
+    }
+  }
+
+  const agentMatch = /^\/v1\/agents\/([^/:]+)(?::(pause|resume|archive|spawn|child|export))?$/.exec(path);
   if (agentMatch) {
     const id = decodeURIComponent(agentMatch[1]!) as Agent["id"];
     const verb = agentMatch[2];
+    if (verb === "export" && method === "GET") {
+      const file = ledger.exportAgent(id);
+      if (!file) return apiError("not_found", "Agent not found", 404);
+      return json(file);
+    }
     if (verb === "pause" && method === "POST") { ledger.setAgentState(id, "paused"); flush(); return json(ledger.getAgent(id)); }
     if (verb === "resume" && method === "POST") { ledger.setAgentState(id, "active"); flush(); return json(ledger.getAgent(id)); }
     if (verb === "archive" && method === "POST") { ledger.setAgentState(id, "archived"); flush(); return json(ledger.getAgent(id)); }
@@ -1026,6 +1140,37 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     flush();
     startTask(task, "start");
     return json(task, 201);
+  }
+
+  const taskSubMatch = /^\/v1\/tasks\/([^/]+)\/(brief|timeline|subscriptions)$/.exec(path);
+  if (taskSubMatch) {
+    const id = decodeURIComponent(taskSubMatch[1]!) as Task["id"];
+    const task = ledger.getTask(id);
+    if (!task) return apiError("not_found", "Task not found", 404);
+    if (taskSubMatch[2] === "timeline" && method === "GET") return json({ data: ledger.taskEntries(id) });
+    if (taskSubMatch[2] === "brief" && method === "GET") {
+      return json({
+        task: task.id,
+        goal: task.goal,
+        state: task.state,
+        role: task.role,
+        contracts: task.contracts,
+        subscriptions: task.subscriptions,
+        entries: ledger.taskEntries(id).slice(-20),
+        memory: ledger.listNotes({ workspace: task.workspace }).data.filter((note) => note.scope.kind === "workspace").slice(0, 10),
+      });
+    }
+    if (taskSubMatch[2] === "subscriptions") {
+      const body = method === "POST" || method === "DELETE" ? await readBody(req) : undefined;
+      const thread = body && typeof body.thread === "string" ? body.thread : url.searchParams.get("thread");
+      if (!thread) return apiError("bad_request", "thread is required", 400);
+      const updated = method === "DELETE"
+        ? ledger.removeTaskSubscription(id, thread as never)
+        : method === "POST" ? ledger.addTaskSubscription(id, thread as never) : undefined;
+      if (!updated) return apiError("bad_request", "Use POST or DELETE", 405);
+      flush();
+      return json(updated);
+    }
   }
 
   const taskMatch = /^\/v1\/tasks\/([^/:]+)(?::(cancel|pause|resume|follow|rollover))?$/.exec(path);
@@ -1341,7 +1486,13 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     const state = url.searchParams.get("state") as Attention["state"] | null;
     return json(ledger.listAttention({ workspace: ws ?? undefined, state: state ?? undefined }));
   }
-  const attentionMatch = /^\/v1\/attention\/([^/:]+)(?::answer)?$/.exec(path);
+  const attentionMatch = /^\/v1\/attention\/([^/:]+)(?::(answer|withdraw))?$/.exec(path);
+  if (attentionMatch && attentionMatch[2] === "withdraw" && method === "POST") {
+    const withdrawn = ledger.withdrawAttention(decodeURIComponent(attentionMatch[1]!) as Attention["id"]);
+    if (!withdrawn) return apiError("not_found", "Attention not found", 404);
+    flush();
+    return json(withdrawn);
+  }
   if (attentionMatch && method === "POST" && path.endsWith(":answer")) {
     const id = decodeURIComponent(attentionMatch[1]!) as Attention["id"];
     const attention = ledger.getAttention(id);
@@ -1461,6 +1612,57 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     });
     flush();
     return json(source, 201);
+  }
+
+  const sourceMatch = /^\/v1\/sources\/([^/:]+)(?::test)?$/.exec(path);
+  if (sourceMatch) {
+    const id = decodeURIComponent(sourceMatch[1]!) as Source["id"];
+    const source = ledger.getSource(id) as Source | undefined;
+    if (!source) return apiError("not_found", "Source not found", 404);
+    if (sourceMatch[0].endsWith(":test") && method === "POST") {
+      const samplePayload: Record<string, unknown> = source.kind === "github"
+        ? {
+          action: "opened",
+          repository: { full_name: String(source.config.repo ?? "acme/launch") },
+          pull_request: { number: 1, title: "Sample pull request", html_url: "https://github.com/acme/launch/pull/1" },
+        }
+        : source.kind === "slack-socket"
+          ? { type: "event_callback", event: { type: "message", text: "Sample message", user: "U1", channel: String(source.config.channel ?? "C1") } }
+          : source.kind === "linear"
+            ? { data: { identifier: "ENG-1", title: "Sample issue", url: "https://linear.app/acme/issue/ENG-1" } }
+            : { text: "Sample event", kind: "message" };
+      const native = normalizeSourceEvent(source, samplePayload);
+      const envelope: Envelope = {
+        id: newId("evt"),
+        source: source.id,
+        kind: (native?.kind ?? "message") as Envelope["kind"],
+        where: native?.where ?? source.kind,
+        actor: native?.actor ?? { id: "sample", isBot: false, isSelf: false },
+        addressed: [],
+        text: native?.text ?? "Sample event",
+        ts: Date.now(),
+        threads: [],
+        url: native?.url,
+      };
+      return json({ ok: true, sample: envelope });
+    }
+    if (method === "PATCH") {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      const updated = ledger.updateSource(id, {
+        config: body.config as Record<string, unknown> | undefined,
+        allow: Array.isArray(body.allow) ? body.allow.filter((value): value is string => typeof value === "string") : undefined,
+        bots: Array.isArray(body.bots) ? body.bots.filter((value): value is string => typeof value === "string") : undefined,
+        state: typeof body.state === "string" ? body.state : undefined,
+      });
+      flush();
+      return json(updated);
+    }
+    if (method === "DELETE") {
+      const removed = ledger.deleteSource(id);
+      flush();
+      return json({ removed });
+    }
   }
 
   const sourceIngestMatch = /^\/v1\/sources\/([^/]+)\/ingest$/.exec(path);

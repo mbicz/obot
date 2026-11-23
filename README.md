@@ -38,7 +38,7 @@ cd app/studio
 bun install
 bun run build
 bun run serve        # http://127.0.0.1:5174
-bun run e2e          # real backend + AHP proxy + happy-dom, 57 checks
+bun run e2e          # real backend + AHP proxy + happy-dom, 60 checks
 ```
 
 Landing page and container:

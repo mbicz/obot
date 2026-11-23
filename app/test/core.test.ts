@@ -112,13 +112,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports"]) {
       expect(names).toContain(name);
     }
   });
@@ -160,6 +160,53 @@ describe("ledger contract", () => {
     ledger.endRun(run.id, run.lease.fence, { kind: "done", summary: "x" });
     expect(ledger.getTask(task.id)?.state).toBe("done");
     expect(ledger.getRun(run.id)?.disposition?.kind).toBe("done");
+  });
+
+  test("entries are readable by id, scoped to a task and redactable", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Entries", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const entry = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "CI is green",
+      scope: { kind: "task", task: task.id },
+    });
+    expect(ledger.entryById(entry.id)?.digest).toBe("CI is green");
+    expect(ledger.taskEntries(task.id).map((item) => item.id)).toContain(entry.id);
+    const redacted = ledger.redactEntry(entry.id, "owner request")!;
+    expect(redacted.digest).toBe("[redacted]");
+    expect(ledger.entryById(entry.id)?.digest).toBe("[redacted]");
+    expect(ledger.entryById("ent_999999")).toBeUndefined();
+
+    const subscribed = ledger.addTaskSubscription(task.id, "thr_test" as never)!;
+    expect(subscribed.subscriptions).toContain("thr_test");
+    const unsubscribed = ledger.removeTaskSubscription(task.id, "thr_test" as never)!;
+    expect(unsubscribed.subscriptions).not.toContain("thr_test");
+  });
+
+  test("usage aggregates runs by agent and task over a period", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Usage", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const session = ledger.createSession({
+      ref: "ses_usage" as never, task: task.id, runner: "local", acpSessionId: "acp-u",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const run = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "start", holder: "t", leaseMs: 1000 });
+    ledger.endRun(run.id, run.lease.fence, { kind: "done", summary: "x" });
+    const usage = ledger.usage({ workspace: ws.id });
+    expect(usage.router.decisions).toBe(1);
+    expect(usage.byAgent[0]?.agent).toBe(worker);
+    expect(usage.byTask[0]?.task).toBe(task.id);
+    expect(usage.total.currency).toBe("USD");
+    expect(ledger.usage({ workspace: ws.id, from: "2999-01-01T00:00:00.000Z" }).router.decisions).toBe(0);
   });
 
   test("ending a run with queued input requeues the task for the next run", () => {
@@ -651,6 +698,39 @@ describe("memory and dreaming", () => {
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]!.kind === "note" || hits[0]!.kind === "observation").toBe(true);
     expect(hits[0]!.score).toBeGreaterThan(0);
+  });
+});
+
+describe("workspace export and import", () => {
+  test("an export restores a workspace with remapped ids and its history", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const seed = seedDemo(ledger, memory, "Export Co");
+    const { snapshot, sha256 } = ledger.exportWorkspace(seed.workspace.id);
+    expect(sha256).toHaveLength(64);
+    expect((snapshot.agents as unknown[]).length).toBeGreaterThanOrEqual(3);
+    const job = ledger.createExport(seed.workspace.id, { kind: "workspace", workspace: seed.workspace.id, include: ["ledger", "notes", "config"] });
+    expect(job.state).toBe("ready");
+    expect(ledger.exportPayload(job.id)).toContain("obot-export/1");
+
+    const restored = ledger.importWorkspace(snapshot, "Restored Co");
+    expect(restored.id).not.toBe(seed.workspace.id);
+    expect(restored.name).toBe("Restored Co");
+    expect(ledger.listAgents(restored.id).data.map((agent) => agent.name)).toEqual(expect.arrayContaining(["Ava", "Milo", "Nia"]));
+    expect(ledger.rooms(restored.id).length).toBeGreaterThanOrEqual(2);
+    expect(ledger.listNotes({ workspace: restored.id }).data.length).toBe(3);
+    expect(ledger.listTasks({ workspace: restored.id }).data.length).toBeGreaterThanOrEqual(2);
+    expect(ledger.entriesForWorkspace(restored.id).length).toBeGreaterThan(0);
+    expect(ledger.listTriggers({ workspace: restored.id }).data.some((trigger) => trigger.kind === "schedule")).toBe(true);
+
+    const nia = seed.agents.find((agent) => agent.name === "Nia")!;
+    const file = ledger.exportAgent(nia.id)!;
+    expect(file.format).toBe("obot-agent/1");
+    expect(file.agent.name).toBe("Nia");
+    const imported = ledger.importAgent(restored.id, file);
+    expect(imported.name).toBe("Nia");
+    expect(ledger.getAgent(imported.id)?.soul.text).toContain("engineer");
   });
 });
 

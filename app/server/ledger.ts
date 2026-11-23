@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
-  Action, ActionClass, Agent, AgentChatConfig, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
-  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId,
+  Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
+  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId, ExportId, ExportJob,
   FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
-  Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, SubscriptionId, Task, TaskId, TaskState, ThreadKey,
-  Token, TokenId, TokenScope, Trigger, TriggerId, Workspace, WorkspaceId,
+  Run, RunId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage,
+  Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
 import { migrate } from "./schema.ts";
@@ -1109,6 +1109,50 @@ export class Ledger {
     return (this.db.query("SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC").all(task) as RunRow[]).map((r) => this.toRun(r));
   }
 
+  /** Cost and run usage by agent and task, plus router latency over a period. */
+  usage(filter: { workspace?: WorkspaceId; from?: string; to?: string } = {}): Usage {
+    const to = filter.to ?? now();
+    const from = filter.from ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const rows = (filter.workspace
+      ? this.db.query(
+        `SELECT r.id, r.task, r.usage, r.started_at, r.ended_at, t.agent, t.workspace
+         FROM runs r JOIN tasks t ON t.id = r.task
+         WHERE t.workspace = ? AND r.started_at >= ? AND r.started_at <= ?`,
+      ).all(filter.workspace, from, to)
+      : this.db.query(
+        `SELECT r.id, r.task, r.usage, r.started_at, r.ended_at, t.agent, t.workspace
+         FROM runs r JOIN tasks t ON t.id = r.task
+         WHERE r.started_at >= ? AND r.started_at <= ?`,
+      ).all(from, to)) as Array<{
+        id: string; task: string; usage: string | null; started_at: string; ended_at: string | null;
+        agent: string; workspace: string;
+      }>;
+    let amount = 0;
+    const byAgent = new Map<string, { cost: number; runs: number }>();
+    const byTask = new Map<string, { cost: number; runs: number }>();
+    const durations: number[] = [];
+    for (const row of rows) {
+      const usage = parse<Run["usage"]>(row.usage, undefined);
+      const cost = usage?.cost?.amount ?? 0;
+      amount += cost;
+      const agent = byAgent.get(row.agent) ?? { cost: 0, runs: 0 };
+      agent.cost += cost; agent.runs += 1; byAgent.set(row.agent, agent);
+      const task = byTask.get(row.task) ?? { cost: 0, runs: 0 };
+      task.cost += cost; task.runs += 1; byTask.set(row.task, task);
+      if (row.ended_at) durations.push(new Date(row.ended_at).getTime() - new Date(row.started_at).getTime());
+    }
+    durations.sort((a, b) => a - b);
+    const p95Ms = durations.length === 0 ? 0 : durations[Math.min(durations.length - 1, Math.floor(durations.length * 0.95))]!;
+    return {
+      period: { from, to },
+      total: { amount, currency: "USD" },
+      byAgent: [...byAgent].map(([agent, value]) => ({ agent: agent as Task["agent"], cost: { amount: value.cost, currency: "USD" }, runs: value.runs })),
+      byTask: [...byTask].map(([task, value]) => ({ task: task as Task["id"], cost: { amount: value.cost, currency: "USD" }, runs: value.runs })),
+      router: { decisions: rows.length, cost: { amount, currency: "USD" }, p95Ms },
+      budgets: [],
+    };
+  }
+
   /** Session activity is the liveness signal; the watchdog reads this timestamp. */
   touchRun(id: RunId, fence: number, at: Instant = now(), leaseMs = 60_000): boolean {
     const result = this.db.query(
@@ -1650,6 +1694,272 @@ export class Ledger {
     return this.getConsolidation(id);
   }
 
+  // ───────── agent files ─────────
+
+  exportAgent(id: AgentId): AgentFile | undefined {
+    const agent = this.getAgent(id);
+    if (!agent) return undefined;
+    const notes = this.listNotes({ workspace: agent.workspace }).data.filter((note) =>
+      (note.scope.kind === "agent" && note.scope.agent === id) || note.scope.kind === "person");
+    return {
+      format: "obot-agent/1",
+      agent: { name: agent.name, soul: agent.soul.text, activeHours: agent.activeHours },
+      roles: agent.roles,
+      notes: notes.map((note) => ({
+        path: note.path,
+        scope: note.scope.kind === "person" ? "person" : "agent",
+        pinned: note.pinned,
+        text: note.text,
+      })),
+      skills: agent.skills.map((skill) => ({ name: skill, bundleSha256: "" })),
+    };
+  }
+
+  importAgent(workspace: WorkspaceId, file: AgentFile, name?: string): Agent {
+    if (file.format !== "obot-agent/1") throw new Error("invalid_agent_file");
+    const created = this.createAgent({
+      workspace,
+      name: name?.trim() || file.agent.name,
+      soul: file.agent.soul,
+    });
+    for (const note of file.notes ?? []) {
+      this.upsertNote({
+        workspace,
+        path: note.path || `agents/${created.id}`,
+        scope: note.scope === "agent" ? { kind: "agent", agent: created.id } : { kind: "person", person: file.agent.name },
+        pinned: note.pinned,
+        text: note.text,
+        cites: [],
+        status: "active",
+        writtenBy: { kind: "owner" },
+      });
+    }
+    return created;
+  }
+
+  // ───────── exports & imports ─────────
+
+  entriesForWorkspace(workspace: WorkspaceId): Entry[] {
+    return (this.db.query("SELECT * FROM entries WHERE workspace = ? ORDER BY seq ASC").all(workspace) as EntryRow[])
+      .map((r) => this.toEntry(r));
+  }
+
+  exportWorkspace(workspace: WorkspaceId): { snapshot: Record<string, unknown>; sha256: string } {
+    const ws = this.getWorkspace(workspace);
+    if (!ws) throw new Error("unknown_workspace");
+    const snapshot = {
+      format: "obot-export/1",
+      exportedAt: now(),
+      workspace: ws,
+      agents: this.listAgents(workspace).data,
+      rooms: this.rooms(workspace),
+      sources: this.listSources(workspace).data,
+      notes: this.listNotes({ workspace }).data,
+      tasks: this.listTasks({ workspace }).data,
+      triggers: this.listTriggers({ workspace }).data,
+      entries: this.entriesForWorkspace(workspace),
+    };
+    return { snapshot, sha256: hash(JSON.stringify(snapshot)) };
+  }
+
+  createExport(workspace: WorkspaceId, include: ExportJob["what"] extends infer W ? W : never): ExportJob {
+    const { snapshot, sha256 } = this.exportWorkspace(workspace);
+    const id = newId("exp") as ExportId;
+    const at = now();
+    this.db.query(
+      "INSERT INTO exports (id,workspace,include,state,payload,sha256,created_at) VALUES (?,?,?,?,?,?,?)",
+    ).run(id, workspace, JSON.stringify(include), "ready", JSON.stringify(snapshot), sha256, at);
+    return { id, what: include, state: "ready", sha256, createdAt: at };
+  }
+
+  getExport(id: ExportId): ExportJob | undefined {
+    const row = this.db.query("SELECT * FROM exports WHERE id = ?").get(id) as {
+      id: string; workspace: string; include: string; state: string; sha256: string; created_at: string;
+    } | null;
+    if (!row) return undefined;
+    return {
+      id: row.id as ExportId,
+      what: parse<ExportJob["what"]>(row.include, undefined as never),
+      state: row.state as ExportJob["state"],
+      sha256: row.sha256,
+      createdAt: row.created_at,
+    };
+  }
+
+  exportPayload(id: ExportId): string | undefined {
+    const row = this.db.query("SELECT payload FROM exports WHERE id = ?").get(id) as { payload: string } | null;
+    return row?.payload;
+  }
+
+  /** Restore a workspace snapshot into a fresh workspace. Ids are remapped; history is kept. */
+  importWorkspace(snapshot: Record<string, unknown>, name: string): Workspace {
+    const source = snapshot as {
+      workspace: Workspace;
+      agents: Agent[];
+      rooms: Room[];
+      sources: Source[];
+      notes: Note[];
+      tasks: Task[];
+      triggers: Trigger[];
+      entries: Entry[];
+    };
+    if (!source.workspace || !Array.isArray(source.agents) || !Array.isArray(source.entries)) {
+      throw new Error("invalid_export");
+    }
+    const ws = this.createWorkspace(name, "app");
+    const agentMap = new Map<AgentId, AgentId>();
+    const sourceMap = new Map<Source["id"], Source["id"]>();
+    const roomMap = new Map<Room["id"], Room["id"]>();
+    const taskMap = new Map<TaskId, TaskId>();
+    const entryMap = new Map<EntryId, EntryId>();
+
+    for (const imported of source.sources ?? []) {
+      const created = this.createSource({
+        workspace: ws.id,
+        kind: imported.kind,
+        credential: imported.credential,
+        config: imported.config,
+        allow: imported.allow,
+        bots: imported.bots,
+      });
+      sourceMap.set(imported.id, created.id as Source["id"]);
+    }
+
+    const coordinator = source.agents.find((agent) => agent.id === source.workspace.coordinator) ?? source.agents[0];
+    if (coordinator) {
+      this.updateAgent(ws.coordinator, {
+        name: coordinator.name,
+        soul: coordinator.soul.text,
+        chat: coordinator.chat,
+      });
+      agentMap.set(coordinator.id, ws.coordinator);
+    }
+    for (const imported of source.agents) {
+      if (imported.id === coordinator?.id) continue;
+      const created = this.createAgent({
+        workspace: ws.id,
+        name: imported.name,
+        soul: imported.soul.text,
+        roles: imported.roles,
+        skills: imported.skills,
+        plugins: imported.plugins,
+        subscriptions: imported.subscriptions.map((subscription) => ({
+          ...subscription,
+          source: subscription.source ? sourceMap.get(subscription.source) : undefined,
+        })),
+        chat: imported.chat,
+      });
+      agentMap.set(imported.id, created.id);
+    }
+    for (const imported of source.agents) {
+      const mapped = agentMap.get(imported.id);
+      const parent = imported.parent ? agentMap.get(imported.parent) : undefined;
+      if (mapped && parent && mapped !== ws.coordinator) this.updateAgent(mapped, { parent });
+    }
+
+    for (const imported of source.rooms ?? []) {
+      const members = imported.members.map((member) => agentMap.get(member)).filter((member): member is AgentId => Boolean(member));
+      if (members.length === 0) continue;
+      const created = this.createRoom({
+        workspace: ws.id,
+        name: imported.name,
+        kind: imported.kind,
+        lead: imported.lead ? agentMap.get(imported.lead) : undefined,
+        members,
+      });
+      roomMap.set(imported.id, created.id);
+    }
+
+    for (const imported of source.tasks ?? []) {
+      const agent = agentMap.get(imported.agent);
+      if (!agent) continue;
+      const created = this.createTask({
+        workspace: ws.id,
+        agent,
+        role: imported.role,
+        goal: imported.goal,
+        priority: imported.priority,
+        visibility: imported.visibility,
+        mandate: imported.mandate,
+        env: imported.env,
+        contracts: imported.contracts,
+        subscriptions: imported.subscriptions,
+        createdBy: { trust: "owner" },
+      });
+      taskMap.set(imported.id, created.id);
+    }
+    for (const imported of source.tasks ?? []) {
+      const mapped = taskMap.get(imported.id);
+      if (!mapped) continue;
+      const parent = imported.parent ? taskMap.get(imported.parent) : undefined;
+      this.updateTask(mapped, {
+        state: imported.state,
+        followed: imported.followed,
+      });
+      if (parent) {
+        this.db.query("UPDATE tasks SET parent = ? WHERE id = ?").run(parent, mapped);
+      }
+    }
+
+    for (const imported of source.entries ?? []) {
+      const id = newId("ent") as EntryId;
+      entryMap.set(imported.id, id);
+      const scope = imported.scope.kind === "agent"
+        ? { kind: "agent" as const, agent: agentMap.get(imported.scope.agent) ?? ws.coordinator }
+        : imported.scope.kind === "task"
+          ? { kind: "task" as const, task: taskMap.get(imported.scope.task) ?? ("" as TaskId) }
+          : imported.scope;
+      const kind = imported.kind === "input" ? "chat.owner" : imported.kind === "output" ? "chat.agent" : imported.kind;
+      const actor = kind === "chat.owner"
+        ? "owner"
+        : imported.by.agent ? agentMap.get(imported.by.agent) ?? ws.coordinator
+          : imported.by.source ?? "owner";
+      const body = imported.body as { text?: string; via?: string } | undefined;
+      this.db.query(
+        "INSERT INTO entries (id,workspace,room,kind,actor,text,cards,via,scope,threads,refs,memory,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(
+        id, ws.id, imported.room ? roomMap.get(imported.room) ?? null : null, kind,
+        actor, body?.text ?? imported.digest, "[]", body?.via ?? "web", JSON.stringify(scope),
+        JSON.stringify(imported.threads), "[]", null, imported.at,
+      );
+    }
+    for (const imported of source.entries ?? []) {
+      const mapped = entryMap.get(imported.id);
+      if (!mapped) continue;
+      const refs = imported.refs.map((ref) => entryMap.get(ref)).filter((ref): ref is EntryId => Boolean(ref));
+      if (refs.length > 0) this.db.query("UPDATE entries SET refs = ? WHERE id = ?").run(JSON.stringify(refs), mapped);
+    }
+
+    for (const imported of source.notes ?? []) {
+      this.upsertNote({
+        workspace: ws.id,
+        path: imported.path,
+        scope: imported.scope.kind === "agent"
+          ? { kind: "agent", agent: agentMap.get(imported.scope.agent) ?? ws.coordinator }
+          : imported.scope.kind === "task"
+            ? { kind: "task", task: taskMap.get(imported.scope.task) ?? ("" as TaskId) }
+            : imported.scope,
+        pinned: imported.pinned,
+        text: imported.text,
+        cites: imported.cites.map((cite) => entryMap.get(cite)).filter((cite): cite is EntryId => Boolean(cite)),
+        status: "active",
+        writtenBy: { kind: "owner" },
+      });
+    }
+
+    for (const imported of source.triggers ?? []) {
+      const trigger = imported as Trigger & { action?: TriggerAction };
+      const action = trigger.action?.kind === "task"
+        ? { ...trigger.action, agent: agentMap.get(trigger.action.agent) ?? ws.coordinator }
+        : trigger.action?.kind === "input"
+          ? { ...trigger.action, task: taskMap.get(trigger.action.task) ?? ("" as TaskId) }
+          : trigger.action;
+      this.putTrigger({ ...trigger, id: newId("trg") as Trigger["id"], workspace: ws.id, action } as Trigger);
+    }
+
+    return this.getWorkspace(ws.id)!;
+  }
+
   // ───────── tokens ─────────
 
   private toToken(r: TokenRow): Token {
@@ -1835,6 +2145,23 @@ export class Ledger {
       | null;
     if (!r) return undefined;
     return { id: r.id, workspace: r.workspace as WorkspaceId, kind: r.kind, credential: r.credential, config: parse(r.config, {}), allow: parse(r.allow_list, []), bots: parse(r.bots, []), state: r.state };
+  }
+
+  updateSource(id: string, patch: { config?: Record<string, unknown>; allow?: string[]; bots?: string[]; state?: string }): ReturnType<Ledger["getSource"]> {
+    const source = this.getSource(id);
+    if (!source) return undefined;
+    this.db.query("UPDATE sources SET config = ?, allow_list = ?, bots = ?, state = ? WHERE id = ?").run(
+      JSON.stringify(patch.config ?? source.config),
+      JSON.stringify(patch.allow ?? source.allow),
+      JSON.stringify(patch.bots ?? source.bots),
+      patch.state ?? source.state,
+      id,
+    );
+    return this.getSource(id);
+  }
+
+  deleteSource(id: string): boolean {
+    return this.db.query("DELETE FROM sources WHERE id = ?").run(id).changes === 1;
   }
 
   listSources(ws?: WorkspaceId): Page<ReturnType<Ledger["getSource"]> & object> {
@@ -2100,8 +2427,54 @@ export class Ledger {
   }
 
   entryById(id: string): Entry | undefined {
-    const r = this.db.query("SELECT * FROM entries WHERE id = ?").get(id) as EntryRow | null;
+    const seq = /^ent_(\d+)$/.exec(id)?.[1];
+    const r = (seq
+      ? this.db.query("SELECT * FROM entries WHERE seq = ?").get(Number(seq))
+      : this.db.query("SELECT * FROM entries WHERE id = ?").get(id)) as EntryRow | null;
     return r ? this.toEntry(r) : undefined;
+  }
+
+  redactEntry(id: string, reason: string): Entry | undefined {
+    const entry = this.entryById(id);
+    if (!entry) return undefined;
+    this.db.query("UPDATE entries SET text = ? WHERE seq = ?").run("[redacted]", entry.seq);
+    const redacted: Entry = { ...entry, digest: "[redacted]", body: { text: "[redacted]", reason }, redacted: { at: now(), reason } };
+    this.appendEvent("entry.appended", entry.workspace, { entry: redacted });
+    return redacted;
+  }
+
+  taskEntries(task: TaskId): Entry[] {
+    const taskRow = this.getTask(task);
+    if (!taskRow) return [];
+    return this.entriesForWorkspace(taskRow.workspace).filter((entry) => entry.scope.kind === "task" && entry.scope.task === task);
+  }
+
+  addTaskSubscription(task: TaskId, thread: ThreadKey): Task | undefined {
+    const current = this.getTask(task);
+    if (!current) return undefined;
+    const subscriptions = current.subscriptions.includes(thread) ? current.subscriptions : [...current.subscriptions, thread];
+    this.db.query("UPDATE tasks SET subscriptions = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(subscriptions), now(), task);
+    return this.getTask(task);
+  }
+
+  removeTaskSubscription(task: TaskId, thread: ThreadKey): Task | undefined {
+    const current = this.getTask(task);
+    if (!current) return undefined;
+    this.db.query("UPDATE tasks SET subscriptions = ?, updated_at = ? WHERE id = ?").run(
+      JSON.stringify(current.subscriptions.filter((entry) => entry !== thread)), now(), task,
+    );
+    return this.getTask(task);
+  }
+
+  listAllRuns(filter: { workspace?: WorkspaceId; task?: TaskId } = {}): Run[] {
+    const rows = (filter.task
+      ? this.db.query("SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC LIMIT 200").all(filter.task)
+      : filter.workspace
+        ? this.db.query(
+          `SELECT r.* FROM runs r JOIN tasks t ON t.id = r.task WHERE t.workspace = ? ORDER BY r.started_at DESC LIMIT 200`,
+        ).all(filter.workspace)
+        : this.db.query("SELECT * FROM runs ORDER BY started_at DESC LIMIT 200").all()) as RunRow[];
+    return rows.map((r) => this.toRun(r));
   }
 
   private toChat(r: EntryRow): ChatMessage {

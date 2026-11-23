@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
-import type { Health, Token, Workspace } from "../../../../contract/index.ts";
+import type { Health, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
 import { wsToken, type ApiClient } from "../api.ts";
 import { Empty, ErrorLine, Panel, StateBadge, usePolling } from "../ui.tsx";
 
-export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; onWorkspaceCreated: (workspace: Workspace) => void }) {
+export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; workspace?: Workspace; onWorkspaceCreated: (workspace: Workspace) => void }) {
   const [health, setHealth] = useState<Health>();
   const [metrics, setMetrics] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -13,12 +13,23 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, onWorkspaceCreated
   const [tokens, setTokens] = useState<Token[]>([]);
   const [tokenDraft, setTokenDraft] = useState(wsToken() ?? "");
   const [createdSecret, setCreatedSecret] = useState("");
+  const [usage, setUsage] = useState<Usage>();
+  const [sources, setSources] = useState<Source[]>([]);
+  const [sourceKind, setSourceKind] = useState<Source["kind"]>("github");
+  const [sourceConfig, setSourceConfig] = useState("acme/launch");
+  const [sample, setSample] = useState("");
+  const [exportInfo, setExportInfo] = useState<{ url: string; sha256: string }>();
+  const [importUrl, setImportUrl] = useState("");
+  const [importSha, setImportSha] = useState("");
+  const [importName, setImportName] = useState("Restored workspace");
 
   const load = async () => {
-    const [nextHealth, nextMetrics, workspacePage, tokenPage] = await Promise.all([
-      api.health(), api.metrics(), api.workspaces(), api.tokens(),
+    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage] = await Promise.all([
+      api.health(), api.metrics(), api.workspaces(), api.tokens(), api.usage(workspace?.id),
+      workspace ? api.sources(workspace.id) : Promise.resolve({ data: [] }),
     ]);
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
+    setUsage(nextUsage); setSources(sourcePage.data);
   };
   const polling = usePolling(load, 5000, [api, epoch]);
 
@@ -56,6 +67,75 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, onWorkspaceCreated
   const revoke = async (token: Token) => {
     setBusy(true); setError(undefined);
     try { await api.revokeToken(token.id); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const exportWorkspace = async () => {
+    if (!workspace || busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      const job = await api.createExport(workspace.id);
+      setExportInfo({ url: `${api.base}${job.url}`, sha256: job.sha256 ?? "" });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const importWorkspace = async () => {
+    if (busy || !importUrl.trim() || !importSha.trim() || !importName.trim()) return;
+    setBusy(true); setError(undefined);
+    try {
+      const restored = await api.importWorkspace({ url: importUrl.trim(), sha256: importSha.trim(), name: importName.trim() });
+      await load(); onWorkspaceCreated(restored);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const connect = async () => {
+    if (!workspace || busy) return;
+    setBusy(true); setError(undefined); setSample("");
+    try {
+      const config = sourceKind === "github" ? { repo: sourceConfig.trim() || "acme/launch" }
+        : sourceKind === "slack-socket" ? { channel: sourceConfig.trim() || "C1" }
+        : sourceKind === "linear" ? { team: sourceConfig.trim() || "ENG" }
+        : {};
+      await api.createSource({ workspace: workspace.id, kind: sourceKind, config, allow: [] });
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const sampleFor = (source: Source): Record<string, unknown> => {
+    if (source.kind === "github") {
+      return {
+        action: "opened",
+        repository: { full_name: String(source.config.repo ?? "acme/launch") },
+        pull_request: { number: 1, title: "Sample pull request", html_url: "https://github.com/acme/launch/pull/1" },
+      };
+    }
+    if (source.kind === "slack-socket") {
+      return { type: "event_callback", event: { type: "message", text: "Sample message from Slack", user: "U1", channel: String(source.config.channel ?? "C1") } };
+    }
+    if (source.kind === "linear") {
+      return { data: { identifier: "ENG-1", title: "Sample issue", url: "https://linear.app/acme/issue/ENG-1" } };
+    }
+    return { text: "Sample event", kind: "message" };
+  };
+
+  const test = async (source: Source) => {
+    setError(undefined); setSample("");
+    try {
+      const payload = sampleFor(source);
+      const result = await api.ingestSource(source.id, payload);
+      const disposition = result as { kind?: string; task?: string; reason?: string } | undefined;
+      setSample(`${payload.action ?? payload.type ?? "event"} accepted${disposition?.kind ? ` · ${disposition.kind}` : ""}${disposition?.task ? ` · ${disposition.task}` : ""}`);
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const disconnect = async (source: Source) => {
+    setBusy(true); setError(undefined);
+    try { await api.deleteSource(source.id); await load(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
@@ -109,6 +189,59 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, onWorkspaceCreated
       <Panel title="Workspaces">
         <form className="form-row" onSubmit={create}><input data-testid="workspace-name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
         <div className="workspace-list">{workspaces.length === 0 ? <Empty>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
+      </Panel>
+      <Panel title="Connections">
+        <p className="panel-note">Point a GitHub, Slack or Linear webhook at the ingest URL. Native payloads are normalized and routed through the same ambient loop.</p>
+        <div className="form-row">
+          <select value={sourceKind} onChange={(event) => setSourceKind(event.target.value as Source["kind"])}>
+            <option value="github">GitHub</option>
+            <option value="slack-socket">Slack</option>
+            <option value="linear">Linear</option>
+            <option value="webhook">Webhook</option>
+          </select>
+          <input value={sourceConfig} placeholder="repo, channel or team" onChange={(event) => setSourceConfig(event.target.value)} />
+          <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace} onClick={() => void connect()}>Connect</button>
+        </div>
+        <div className="workspace-list">
+          {sources.length === 0 ? <Empty>No connected sources.</Empty> : sources.map((source) => (
+            <div key={source.id}>
+              <strong>{source.kind}</strong><span>{Object.values(source.config).join(" · ")}</span>
+              <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest`}</code>
+              <div className="form-row">
+                <button type="button" className="btn btn-small" data-testid={`source-test-${source.kind}`} onClick={() => void test(source)}>Send test event</button>
+                <button type="button" className="btn btn-small" onClick={() => void disconnect(source)}>Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        {sample && <div className="token-secret" data-testid="source-sample">{sample}</div>}
+      </Panel>
+      <Panel title="Data">
+        <p className="panel-note">Export the workspace ledger, notes and config as one signed JSON file. Restore it into a fresh workspace with the same checksum.</p>
+        <div className="form-row">
+          <button type="button" className="btn" data-testid="export-workspace" disabled={busy || !workspace} onClick={() => void exportWorkspace()}>Export workspace</button>
+        </div>
+        {exportInfo && (
+          <div className="token-secret" data-testid="export-info">
+            <strong>Download and checksum</strong>
+            <code>{exportInfo.url}</code>
+            <code>{exportInfo.sha256}</code>
+          </div>
+        )}
+        <div className="form-row">
+          <input value={importUrl} placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
+          <input value={importSha} placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
+          <input value={importName} placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
+          <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import</button>
+        </div>
+      </Panel>
+      <Panel title="Usage">
+        <div className="key-value"><span>Window</span><span>{usage ? `${usage.period.from.slice(0, 10)} → ${usage.period.to.slice(0, 10)}` : "—"}</span></div>
+        <div className="key-value"><span>Runs / router decisions</span><span data-testid="settings-usage">{usage?.router.decisions ?? 0} · p95 {usage?.router.p95Ms ?? 0} ms</span></div>
+        <div className="key-value"><span>Cost</span><span>{usage ? `$${usage.total.amount.toFixed(4)} ${usage.total.currency}` : "—"}</span></div>
+        <div className="component-list">
+          {usage?.byAgent.slice(0, 6).map((row) => <div key={row.agent}><span>{row.agent}</span><span>{row.runs} runs</span><span>${row.cost.amount.toFixed(4)}</span></div>)}
+        </div>
       </Panel>
       <Panel title="Metrics"><pre className="metrics" data-testid="settings-metrics">{metrics || "No metrics loaded."}</pre></Panel>
     </div>
