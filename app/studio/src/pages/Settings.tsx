@@ -31,7 +31,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
     setUsage(nextUsage); setSources(sourcePage.data);
   };
-  const polling = usePolling(load, 5000, [api, epoch]);
+  const polling = usePolling(load, 5000, [api, epoch, workspace?.id]);
 
   const demo = async () => {
     if (busy) return;
@@ -193,7 +193,11 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       <Panel title="Connections">
         <p className="panel-note">Point a GitHub, Slack or Linear webhook at the ingest URL. Native payloads are normalized and routed through the same ambient loop.</p>
         <div className="form-row">
-          <select value={sourceKind} onChange={(event) => setSourceKind(event.target.value as Source["kind"])}>
+          <select value={sourceKind} onChange={(event) => {
+            const kind = event.target.value as Source["kind"];
+            setSourceKind(kind);
+            setSourceConfig(kind === "github" ? "acme/launch" : kind === "slack-socket" ? "C1" : kind === "linear" ? "ENG" : "");
+          }}>
             <option value="github">GitHub</option>
             <option value="slack-socket">Slack</option>
             <option value="linear">Linear</option>
@@ -206,7 +210,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           {sources.length === 0 ? <Empty>No connected sources.</Empty> : sources.map((source) => (
             <div key={source.id}>
               <strong>{source.kind}</strong><span>{Object.values(source.config).join(" · ")}</span>
-              <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest`}</code>
+              <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest${wsToken() ? `?token=${encodeURIComponent(wsToken()!)}` : ""}`}</code>
               <div className="form-row">
                 <button type="button" className="btn btn-small" data-testid={`source-test-${source.kind}`} onClick={() => void test(source)}>Send test event</button>
                 <button type="button" className="btn btn-small" onClick={() => void disconnect(source)}>Remove</button>

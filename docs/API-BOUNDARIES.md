@@ -226,8 +226,11 @@ never reaches intake.
 - Enums are read tolerantly: an unknown value from a newer peer is preserved or
   ignored, never treated as a crash.
 - Auth is the existing optional bearer check (`OBOT_TOKEN`), also accepted as a
-  query token for SSE and the AHP upgrade. OAuth 2.1/OIDC is a later seam; no
-  cookie or OAuth flow is implemented now.
+  query token for SSE, the AHP upgrade and source ingest URLs. `POST /v1/tokens`
+  mints owner tokens stored only as SHA-256; `OBOT_AUTH=required` rejects requests
+  without one. Webhook ingress at `/v1/hooks/{trigger}/{secret}` authenticates with
+  its path secret instead. OAuth 2.1/OIDC is a later seam; no cookie or OAuth flow
+  is implemented now.
 
 ## What we borrow from OpenBot
 

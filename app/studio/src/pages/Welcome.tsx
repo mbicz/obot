@@ -8,8 +8,18 @@ export function WelcomePage({ api, onReady }: {
   onReady: (workspace: Workspace) => void;
 }) {
   const [name, setName] = useState("Acme Launch");
+  const [token, setToken] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  const saveToken = () => {
+    try {
+      window.localStorage.setItem("obot_token", token.trim());
+      window.location.reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   const create = async (event: FormEvent, demo: boolean) => {
     event.preventDefault();
@@ -59,6 +69,18 @@ export function WelcomePage({ api, onReady }: {
         </div>
         <ErrorLine>{error}</ErrorLine>
       </form>
+      <details className="welcome-token">
+        <summary>This server requires a token</summary>
+        <div className="form-row">
+          <input
+            data-testid="welcome-token"
+            value={token}
+            placeholder="obot_…"
+            onChange={(event) => setToken(event.target.value)}
+          />
+          <button type="button" className="btn" disabled={!token.trim()} onClick={saveToken}>Use token</button>
+        </div>
+      </details>
       <div className="welcome-foot">
         <span>Rooms</span><span>Memory</span><span>Ambient wakes</span><span>Durable tasks</span>
       </div>

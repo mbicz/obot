@@ -1,15 +1,18 @@
 # obot
 
+[![CI](https://github.com/mbicz/obot/actions/workflows/ci.yml/badge.svg)](https://github.com/mbicz/obot/actions/workflows/ci.yml)
+
 A self-hosted control plane for a team of ambient, proactive agents. Events, schedules and mentions become durable **tasks**, which run as ACP coding-agent sessions on your machines. Context lives forever outside any session, every side effect goes through written authority, and only what needs you reaches an ambient feed.
 
 **The ledger is the truth; an agent's context window is a disposable cache compiled from it.** Agents (who) play Roles (how) on Tasks (what), which execute as leased Runs in replaceable Sessions on any ACP runtime: omp, opencode, Claude Code, Codex, or Paseo as a broker.
 
-Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + a room-first Studio console**. The `app/` slice has durable tasks, runs and sessions, a supervisor, a deterministic context compiler, ACP/CLI/completion inference paths, authority, explicit agent event subscriptions, workspace manifests (primary/sibling/child hierarchy, injected skills/plugins, event handlers), schedules/triggers/intake, standard event ingestion (MCP `/mcp`, CloudEvents at `/v1/events`, Standard Webhooks signatures), explicit project rooms and DMs, a Management REST API, an AHP 1.1 session API, A2UI surfaces, a dream-cycle memory with per-turn injection and an optional mem0 index, and a Room/Bots/Memory/Activity/Needs-you/Tasks/Schedules/Settings UI with one-click demo onboarding, and owner bearer tokens. `site/` is a landing page; `Dockerfile` and `docker-compose.yml` run the API, Studio and site together. `app/desktop` is a thin Electron shell over the same server and Studio. See [`docs/MAP.md`](docs/MAP.md), [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
+Status: **contract v1 + spikes + a runnable ambient core vertical + an AHP session API + a room-first Studio console**. The `app/` slice has durable tasks, runs and sessions, a supervisor, a deterministic context compiler, ACP/CLI/completion inference paths, authority, explicit agent event subscriptions, workspace manifests (primary/sibling/child hierarchy, injected skills/plugins, event handlers), schedules/triggers/intake, standard event ingestion (MCP `/mcp`, CloudEvents at `/v1/events`, Standard Webhooks signatures), explicit project rooms and DMs, a Management REST API, an AHP 1.1 session API, A2UI surfaces, a dream-cycle memory with per-turn injection and an optional mem0 index, and a Room/Bots/Memory/Activity/Needs-you/Tasks/Schedules/Settings UI with one-click demo onboarding, source connections, usage, owner bearer tokens, and checksummed workspace/agent export-import. `site/` is a landing page; `Dockerfile` and `docker-compose.yml` run the API, Studio and site together. `app/desktop` is a thin Electron shell over the same server and Studio. See [`docs/MAP.md`](docs/MAP.md), [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md), [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) and [`docs/FRONTEND.md`](docs/FRONTEND.md).
 
 The two wire APIs share one ledger: **Management** `/v1` (REST/OpenAPI) creates and controls workspaces, agents, schedules, triggers and tasks; **Session** `/ahp` (AHP 1.1 over WebSocket) synchronizes root, session and chat state. ACP stays downstream between obot and a runtime.
 
 | Start here | |
 |---|---|
+| [`docs/DEMO.md`](docs/DEMO.md) | the five-minute YC demo script |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, user-story and technology comparison, next paths |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | the implemented core vertical: ports/adapters, durable invariants, inference paths, configuration, running, verification, gaps |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, AHP channel projection, OpenBot borrowings, one-way doors |
@@ -65,3 +68,5 @@ Set `OBOT_MEM0_URL` to add an optional mem0-compatible semantic index and
 `OBOT_DREAM_MS` to change the background interval.
 
 Spikes: [`context-engine`](spikes/context-engine) (S3, ledger + briefs + rollover) · [`outer-loop`](spikes/outer-loop) (S2, supervisor + recovery) · [`event-core`](spikes/event-core) (S0, CEL fast path) · [`paseo-hands`](spikes/paseo-hands) (S1, Paseo as runner).
+
+License: [MIT](LICENSE).

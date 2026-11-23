@@ -443,7 +443,9 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
   const authPath = url.pathname;
-  if (authPath !== "/v1/health" && authPath !== "/v1/me") {
+  // Webhook ingress authenticates with its own path secret; health and me stay open.
+  const pathSecret = authPath.startsWith("/v1/hooks/");
+  if (authPath !== "/v1/health" && authPath !== "/v1/me" && !pathSecret) {
     const auth = authorize(req, url);
     if (!auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
   }

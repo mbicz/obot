@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>obot — agents that remember the work</title>
   <meta name="description" content="obot is a self-hosted control plane for a team of ambient agents. Rooms, durable tasks, memory that survives sessions, and open protocols." />
+  <meta property="og:title" content="obot — agents that remember the work" />
+  <meta property="og:description" content="A room where your agents remember the work, wake on events and schedules, and keep durable tasks until they are done." />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#08080a" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080a'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='%2379e0b4'%3E%E2%AC%A1%3C/text%3E%3C/svg%3E" />
   <style>
     :root {
       color-scheme: dark;
@@ -216,8 +221,8 @@
         <tbody>
           <tr><td>Shared rooms and DMs</td><td class="yes">yes</td><td class="no">single agent</td><td class="yes">rooms</td><td class="partial">one conversation</td></tr>
           <tr><td>Durable truth</td><td class="yes">SQLite ledger</td><td class="partial">internal</td><td class="partial">service</td><td class="no">proprietary</td></tr>
-          <tr><td>Memory / dreaming</td><td class="partial">notes + dream + injection</td><td class="yes">recall chain</td><td class="partial">8 KiB</td><td class="partial">shared facts</td></tr>
-          <tr><td>Ambient wakes</td><td class="partial">generic intake, adapters missing</td><td class="yes">source → ticket</td><td class="yes">triggers</td><td class="yes">routines</td></tr>
+          <tr><td>Memory / dreaming</td><td class="yes">notes + dream + inferred injection</td><td class="yes">recall chain</td><td class="partial">8 KiB</td><td class="partial">shared facts</td></tr>
+          <tr><td>Ambient wakes</td><td class="partial">webhooks + native GitHub/Slack/Linear</td><td class="yes">source → ticket</td><td class="yes">triggers</td><td class="yes">routines</td></tr>
           <tr><td>Steer / interrupt</td><td class="partial">abort + corrected turn</td><td class="partial">batch routing</td><td class="yes">FIFO queue</td><td class="partial">unknown</td></tr>
           <tr><td>Open protocols</td><td class="yes">REST, AHP, MCP, CloudEvents, ACP</td><td class="partial">internal</td><td class="no">proprietary</td><td class="no">proprietary</td></tr>
           <tr><td>Self-hosted</td><td class="yes">one process + SQLite</td><td class="yes">single repo</td><td class="no">hosted</td><td class="no">hosted</td></tr>

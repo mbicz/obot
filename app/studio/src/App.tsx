@@ -227,7 +227,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
             <div className="fatal-state">
               <h2>Cannot reach obot</h2>
               <p>{bootError ?? workspacePolling.error ?? healthPolling.error}</p>
-              <p>Start the backend and check the Management API URL.</p>
+              <p>Start the backend and check the Management API URL. If the API requires a token, open Settings → Security and paste it.</p>
             </div>
           )}
           {workspace && page === "room" && selectedRoom && (

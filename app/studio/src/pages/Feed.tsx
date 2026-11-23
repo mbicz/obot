@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Attention, FeedItem, Workspace } from "../../../../contract/index.ts";
+import type { Agent, Attention, FeedItem, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
 import { CardView, Empty, ErrorLine, Markdown, formatTime, shortId, usePolling } from "../ui.tsx";
 
@@ -12,11 +12,13 @@ interface FeedPageProps {
 
 export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: FeedPageProps) {
   const [items, setItems] = useState<FeedItem[]>([]);
+  const [agents, setAgents] = useState<Record<string, Agent>>({});
   const [error, setError] = useState<string>();
 
   const load = async () => {
-    const page = await api.feed(workspace.id);
+    const [page, agentPage] = await Promise.all([api.feed(workspace.id), api.agents(workspace.id)]);
     setItems([...page.data].sort((a, b) => b.seq - a.seq));
+    setAgents(Object.fromEntries(agentPage.data.map((agent) => [agent.id, agent])));
   };
 
   const polling = usePolling(load, 2000, [workspace.id]);
@@ -26,7 +28,7 @@ export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: Feed
     <div className="feed-page">
       <div className="page-intro">
         <div>
-          <h2>Ambient feed</h2>
+          <h2>Activity</h2>
           <p>Typed results from your agents. Only meaningful outcomes reach this lane.</p>
         </div>
         <span className="count-pill">{items.length}</span>
@@ -40,7 +42,7 @@ export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: Feed
             <li key={item.seq} className={`feed-card feed-${item.kind}`} data-testid="feed-item">
               <div className="feed-head">
                 <span className="feed-kind">{item.kind}</span>
-                <span className="feed-agent">{shortId(item.agent)}</span>
+                <span className="feed-agent">{agents[item.agent]?.name ?? shortId(item.agent)}</span>
                 <span className="feed-time">{formatTime(item.at)}</span>
               </div>
               <Markdown text={item.text} />

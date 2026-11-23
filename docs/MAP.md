@@ -1,22 +1,23 @@
 # Code state and comparison
 
-Measured on 2026-11-23 against `298fb3d` plus the YC readiness cut. The
+Measured on 2026-11-23 against `6de85bf` plus the final polish cut. The
 counts come from the commands in §7. The comparison uses the product notes in
-`REQUIREMENTS.md`; the other systems were not independently tested here.
+`REQUIREMENTS.md`; the other systems were not independently tested here. See
+[`DEMO.md`](DEMO.md) for the five-minute demo script.
 
 ## 1. Code inventory
 
 | Area | Files | TypeScript LOC | Notes |
 |---|---:|---:|---|
 | `contract/` | 17 | 2,229 | typed source of truth and generators |
-| `app/server/` | 17 | 9,051 | ledger, intake, supervisor, chat, memory, sources, demo, AHP, REST |
-| `app/studio/src/` | 19 | 4,491 | React console |
-| `app/test/` | 6 | 2,356 | unit and harness tests |
+| `app/server/` | 17 | 9,646 | ledger, intake, supervisor, chat, memory, sources, demo, AHP, REST |
+| `app/studio/src/` | 19 | 4,688 | React console |
+| `app/test/` | 6 | 2,489 | unit and harness tests |
 | `app/eval/` | 1 | 456 | six model-behaviour scenarios |
 | `app/clients/`, `app/web/` | 2 | 64 | CLI and legacy web client (assets separate) |
 | `app/desktop/` | 1 | 101 | Electron shell (CommonJS glue) |
-| `site/` | 2 | 276 | landing page and static server |
-| **Total** | | **18,647** | TS/TSX only, plus the desktop shell and landing page |
+| `site/` | 2 | 281 | landing page and static server |
+| **Total** | | **19,572** | TS/TSX only, plus the desktop shell and landing page |
 
 Contract surface: **80 requirements · 144 operations · 17 agent tools · 15
 server events · 180 schemas · 10 walkthroughs · 268 tagged elements**.
