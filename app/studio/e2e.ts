@@ -347,6 +347,7 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page");
     check("studio renders the memory page", Boolean(document.querySelector('[data-testid="memory-note"]')));
+    check("studio shows what cited a memory", Boolean(document.querySelector('[data-testid="memory-cites"]')));
     document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
     await waitFor(() => document.body.textContent?.includes("adopted"), 15_000, "dream adopted");
     check("studio runs a dream cycle and keeps the pinned note", Boolean(document.querySelector('[data-testid="memory-note"]')));

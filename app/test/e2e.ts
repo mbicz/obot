@@ -148,6 +148,14 @@ async function main(): Promise<void> {
     `${demo.data.agents?.length ?? 0} agents`);
   check("demo workspace has rooms, tasks and memories",
     demo.data.rooms?.length >= 3 && demo.data.tasks?.length >= 2 && demo.data.notes?.length >= 3);
+  check("demo memories carry a citation",
+    (demo.data.notes ?? []).every((note: { cites?: unknown[] }) => (note.cites?.length ?? 0) > 0));
+
+  const emptySeed = await post("/v1/bootstrap", { name: "Empty E2E", demo: false });
+  check("bootstrap demo:false starts empty",
+    emptySeed.status === 201 && emptySeed.data.workspace?.name === "Empty E2E"
+      && (emptySeed.data.tasks?.length ?? -1) === 0 && (emptySeed.data.notes?.length ?? -1) === 0,
+    `tasks=${emptySeed.data.tasks?.length} notes=${emptySeed.data.notes?.length}`);
 
   // 4. no synthetic greeting on connect
   const empty = await get(`/v1/workspaces/${ws.id}/chat`);

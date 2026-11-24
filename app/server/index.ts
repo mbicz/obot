@@ -628,7 +628,19 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     if (!body || typeof body.name !== "string" || !body.name.trim()) {
       return apiError("bad_request", "name must be a non-empty string", 400);
     }
-    const result = seedDemo(ledger, memory, body.name.trim());
+    const name = body.name.trim();
+    if (body.demo === false) {
+      const workspace = ledger.createWorkspace(name, "app");
+      flush();
+      return json({
+        workspace,
+        rooms: ledger.rooms(workspace.id),
+        agents: ledger.listAgents(workspace.id).data,
+        tasks: [],
+        notes: [],
+      }, 201);
+    }
+    const result = seedDemo(ledger, memory, name);
     flush();
     return json(result, 201);
   }

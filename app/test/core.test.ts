@@ -696,6 +696,24 @@ describe("memory and dreaming", () => {
     expect(ledger.noteVersions(note.id).length).toBeGreaterThanOrEqual(2);
   });
 
+  test("a dream window advances only over the entries it read", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const ws = ledger.createWorkspace("Window", "app");
+    const seqs: number[] = [];
+    for (let i = 0; i < 205; i++) {
+      seqs.push(ledger.appendLedgerEntry({
+        workspace: ws.id, kind: "chat.owner", actor: "owner", text: `owner note ${i}`,
+      }).seq);
+    }
+    const first = await memory.dream(ws.id);
+    expect(first.window.toSeq).toBe(seqs[199]!);
+    const second = await memory.dream(ws.id);
+    expect(second.window.fromSeq).toBe(seqs[199]!);
+    expect(second.window.toSeq).toBe(seqs[204]!);
+  });
+
   test("injection retrieves a remembered fact and is attached to the reply", async () => {
     const dir = tmp();
     const cfg = config(dir);
@@ -722,6 +740,12 @@ describe("memory and dreaming", () => {
     expect(inferMemory("always use staging for the demo deploy")?.reason).toBe("preference");
     expect(inferMemory("I already told you the deploy target is staging")?.reason).toBe("frustration");
     expect(inferMemory("what is the deploy target?")).toBeUndefined();
+    // Softened, natural phrasings must also infer.
+    expect(inferMemory("Can you remember that we deploy to staging?")?.text).toContain("we deploy to staging");
+    expect(inferMemory("We should always use staging for demos")?.text).toBe("Always use staging for demos");
+    expect(inferMemory("I always want short updates")?.text).toBe("Always want short updates");
+    expect(inferMemory("Please never push to main")?.text).toBe("Never push to main");
+    expect(inferMemory("I don't remember where the config lives")).toBeUndefined();
 
     const dir = tmp();
     const ledger = ledgerFor(dir);
@@ -852,6 +876,7 @@ describe("demo seed", () => {
     expect(seed.rooms.some((room) => room.kind === "dm")).toBe(true);
     expect(seed.tasks.length).toBeGreaterThanOrEqual(2);
     expect(seed.notes.length).toBe(3);
+    expect(seed.notes.every((note) => note.cites.length > 0)).toBe(true);
     expect(ledger.listAttention({ workspace: seed.workspace.id, state: "open" }).data.length).toBeGreaterThan(0);
     expect(ledger.listTriggers({ workspace: seed.workspace.id }).data.some((trigger) => trigger.kind === "schedule")).toBe(true);
   });

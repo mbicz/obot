@@ -79,16 +79,21 @@ export function inferMemory(text: string): MemoryIntent | undefined {
   const clean = stripTrailing(text);
   if (!clean) return undefined;
 
-  const explicit = /(?:^|[.!?]\s*)(?:please\s+)?(remember|don't forget|do not forget|keep in mind|from now on)\b[\s,:—-]*(.+)$/i.exec(clean);
+  // Ordinary phrasing often leads with a softener ("please", "can you",
+  // "we should", "I want you to"). The keyword still has to start a clause, so
+  // "I don't remember where..." does not become a memory.
+  const lead = String.raw`(?:^|[.!?]\s*)(?:please\s+|can you\s+|could you\s+|would you\s+|we should\s+|i want you to\s+|make sure you\s+|i(?:'d| would) like you to\s+)?`;
+
+  const explicit = new RegExp(`${lead}(remember|don't forget|do not forget|keep in mind|from now on)\\b[\\s,:—-]+(.+)$`, "i").exec(clean);
   if (explicit) return { text: stripTrailing(explicit[2]!), pinned: true, reason: "explicit" };
 
-  const always = /(?:^|[.!?]\s*)(?:please\s+)?always\b[\s,:—-]*(.+)$/i.exec(clean);
+  const always = new RegExp(`${lead}(?:i\\s+)?always\\b[\\s,:—-]+(.+)$`, "i").exec(clean);
   if (always) return { text: `Always ${stripTrailing(always[1]!)}`, pinned: true, reason: "preference" };
 
-  const never = /(?:^|[.!?]\s*)(?:please\s+)?never\b[\s,:—-]*(.+)$/i.exec(clean);
+  const never = new RegExp(`${lead}(?:i\\s+)?never\\b[\\s,:—-]+(.+)$`, "i").exec(clean);
   if (never) return { text: `Never ${stripTrailing(never[1]!)}`, pinned: true, reason: "preference" };
 
-  const preference = /(?:^|[.!?]\s*)(?:i prefer|we decided|the rule is|our convention is|use .+ instead)\b[\s,:—-]*(.+)$/i.exec(clean);
+  const preference = new RegExp(`${lead}(i prefer|we decided|the rule is|our convention is|use .+ instead)\\b[\\s,:—-]+(.+)$`, "i").exec(clean);
   if (preference) return { text: stripTrailing(preference[0]!), pinned: true, reason: "preference" };
 
   const frustration = /(?:why did you forget|you keep forgetting|i already told you|i said|i told you|stop asking|again\?)\b[\s,:—-]*(.+)$/i.exec(clean);
@@ -269,8 +274,10 @@ export class MemoryService {
   async dream(workspace: WorkspaceId, trigger: Consolidation["trigger"] = "manual", options: { autoAdopt?: boolean } = {}): Promise<Consolidation> {
     const last = this.ledger.listConsolidations({ workspace }).data[0];
     const fromSeq = last?.window.toSeq ?? 0;
-    const toSeq = this.ledger.latestSeq();
     const entries = this.ledger.entriesSince(workspace, fromSeq, 200);
+    // Advance only over the entries this dream actually read. Using
+    // latestSeq() here silently skipped entries beyond the 200-entry window.
+    const toSeq = entries.at(-1)?.seq ?? fromSeq;
     const notes = this.ledger.listNotes({ workspace }).data;
     const candidates = await this.#candidates(workspace, entries);
     const existing = new Map(notes.map((note) => [normalize(note.text), note]));

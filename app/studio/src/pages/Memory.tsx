@@ -202,6 +202,12 @@ function NoteCard({ note, busy, onPin, onForget }: {
         <span className="meta-faint">{formatTime(note.updatedAt)}</span>
       </div>
       <p>{note.text}</p>
+      {note.cites.length > 0 && (
+        <div className="memory-cites" data-testid="memory-cites">
+          <span className="meta-faint">cited by</span>
+          {note.cites.map((cite) => <code key={cite}>{cite}</code>)}
+        </div>
+      )}
       <div className="memory-note-foot">
         <span className="meta-faint">{note.writtenBy.kind === "owner" ? "owner" : "dream"} · v{note.version}</span>
         <div className="form-row">

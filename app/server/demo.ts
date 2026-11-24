@@ -135,16 +135,31 @@ export function seedDemo(ledger: Ledger, memory: MemoryService, name = "Acme Lau
   });
 
   const at = new Date().toISOString();
-  ledger.append({
+  const ownerInput = ledger.append({
     id: newId("in") as never,
     workspace: workspace.id,
     room: launch.id,
     kind: "chat.owner",
     actor: "owner",
-    text: "Give me the launch status and the one thing you need from me.",
+    text: "Launch is Friday and we deploy to staging. Give me the launch status and the one thing you need from me.",
     cards: [],
     via: "api",
   });
+
+  // Seed notes cite the owner message that established them, so the Memory page
+  // and the room badge can prove provenance instead of asserting it.
+  const citedNotes = notes.map((note) => ledger.upsertNote({
+    id: note.id,
+    workspace: note.workspace,
+    path: note.path,
+    scope: note.scope,
+    pinned: note.pinned,
+    text: note.text,
+    cites: [`ent_${ownerInput.seq}` as never],
+    status: note.status,
+    writtenBy: note.writtenBy,
+  }));
+
   ledger.append({
     id: newId("ent") as never,
     workspace: workspace.id,
@@ -175,6 +190,6 @@ export function seedDemo(ledger: Ledger, memory: MemoryService, name = "Acme Lau
     rooms: [lobby, launch, dm],
     agents: ledger.listAgents(workspace.id).data,
     tasks: [checklist, email],
-    notes,
+    notes: citedNotes,
   };
 }
