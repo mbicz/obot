@@ -25,6 +25,7 @@ jobs:
         with:
           bun-version: latest
       - run: cd contract && bun install
+      - run: cd spikes/outer-loop && bun install
       - run: cd app && bun install
       - run: cd app && bun run typecheck
       - run: cd app && bun test
