@@ -41,3 +41,16 @@ jobs:
       - run: cd app/studio && bun install
       - run: cd app/studio && bun run typecheck
       - run: cd app/studio && bun run build
+
+  studio-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: cd contract && bun install
+      - run: cd spikes/outer-loop && bun install
+      - run: cd app && bun install
+      - run: cd app/studio && bun install
+      - run: cd app/studio && bun run e2e
