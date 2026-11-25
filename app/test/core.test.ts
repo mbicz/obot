@@ -1477,7 +1477,9 @@ describe("external provider config", () => {
     expect(loaded.skillsRoot).toBe(join(loaded.workspaceRoot, ".obot/skills"));
     const skillDir = join(dir, "skills");
     const skillsCfgPath = join(dir, "skills-config.json");
-    writeFileSync(skillsCfgPath, JSON.stringify({ workspaceRoot: dir, skillsRoot: skillDir }));
+    writeFileSync(skillsCfgPath, JSON.stringify({
+      provider: "local", runtimeDefault: "fake", workspaceRoot: dir, skillsRoot: skillDir,
+    }));
     expect(loadConfig({ configPath: skillsCfgPath, env: {} }).skillsRoot).toBe(skillDir);
     expect(loadConfig({ configPath: skillsCfgPath, env: { OBOT_SKILLS_ROOT: join(dir, "env-skills") } }).skillsRoot)
       .toBe(join(dir, "env-skills"));
