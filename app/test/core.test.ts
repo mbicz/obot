@@ -12,6 +12,7 @@ import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
 import { MemoryService, inferMemory } from "../server/memory.ts";
+import { LeisureService, parseLeisure, searchCampsites } from "../server/leisure.ts";
 import { seedDemo } from "../server/demo.ts";
 import { normalizeSourceEvent } from "../server/sources.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
@@ -45,6 +46,8 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     leaseMs: 60_000,
     maxConcurrentRuns: 2,
     dreamMs: 0,
+    engage: "off",
+    engageDelayMs: 60_000,
     authRequired: false,
     workspaceRoot: dir,
     cliAllow: ["bun"],
@@ -774,6 +777,70 @@ describe("memory and dreaming", () => {
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]!.kind === "note" || hits[0]!.kind === "observation").toBe(true);
     expect(hits[0]!.score).toBeGreaterThan(0);
+  });
+});
+
+describe("leisure, profile memory and proactive engagement", () => {
+  test("parses a campsite request and filters by radius and rig length", () => {
+    const request = parseLeisure('I am searching for camping 200 mi near 94901. I have a campervan (21")');
+    expect(request?.zip).toBe("94901");
+    expect(request?.city).toBe("San Rafael, CA");
+    expect(request?.radiusMi).toBe(200);
+    expect(request?.vehicleFt).toBe(21);
+    const hits = searchCampsites(request!);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.every((hit) => hit.distanceMi <= 200 && hit.maxRvFt >= 21)).toBe(true);
+  });
+
+  test("a leisure message stores profile facts and schedules a decoupled follow-up", async () => {
+    const dir = tmp();
+    const cfg = config(dir, { engage: "suggest", engageDelayMs: 60_000 });
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const leisure = new LeisureService(ledger, memory, cfg);
+    const chat = new ChatService(ledger, provider, memory, leisure);
+    const ws = ledger.createWorkspace("Camping", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+
+    const reply = await chat.submit({
+      id: "in_camp", workspace: ws.id, room: lobby.id,
+      text: 'I am searching for camping 200 mi near 94901. I have a campervan (21")', via: "api",
+    });
+    expect(reply.text).toContain("China Camp");
+    expect(reply.text).toContain("campervan");
+
+    const notes = ledger.listNotes({ workspace: ws.id }).data;
+    expect(notes.some((note) => note.path === "person/vehicle" && /21-ft/.test(note.text))).toBe(true);
+    expect(notes.some((note) => note.path === "person/home" && /San Rafael/.test(note.text))).toBe(true);
+    expect(notes.filter((note) => note.path.startsWith("person/")).every((note) => note.cites.length > 0)).toBe(true);
+
+    const checks = ledger.listTriggers({ workspace: ws.id }).data.filter((trigger) => trigger.kind === "check");
+    expect(checks.length).toBe(1);
+    const check = checks[0] as Extract<Trigger, { kind: "check" }>;
+    expect(check.reason).toContain("campervan");
+    expect(Date.parse(check.at)).toBeGreaterThan(Date.now() + 30_000);
+
+    const consolidation = await memory.dream(ws.id, "manual", { autoAdopt: true });
+    expect(consolidation.state).toBe("adopted");
+    const skill = ledger.listNotes({ workspace: ws.id }).data.find((note) => note.path === "skill/campsite-search");
+    expect(skill?.text).toContain("Skill: campsite search");
+    expect(skill?.cites.length).toBeGreaterThan(0);
+  });
+
+  test("engagement off stores facts but schedules nothing", async () => {
+    const dir = tmp();
+    const cfg = config(dir, { engage: "off" });
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const chat = new ChatService(ledger, provider, memory, new LeisureService(ledger, memory, cfg));
+    const ws = ledger.createWorkspace("Quiet", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+    await chat.submit({
+      id: "in_quiet", workspace: ws.id, room: lobby.id,
+      text: "camping 50 mi near 94901 campervan 21 ft", via: "api",
+    });
+    expect(ledger.listNotes({ workspace: ws.id }).data.some((note) => note.path === "person/vehicle")).toBe(true);
+    expect(ledger.listTriggers({ workspace: ws.id }).data.some((trigger) => trigger.kind === "check")).toBe(false);
   });
 });
 

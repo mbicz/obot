@@ -74,7 +74,11 @@ workspace or starts empty.
   preferences and frustration become pinned, cited notes. There are no memory
   buttons in the room.
 - **Dreaming is background.** A periodic cycle consolidates notes, cites ledger
-  entries, and never drops what the owner pinned.
+  entries, and never drops what the owner pinned. A repeated manual operation
+  can become a pinned skill note with instructions.
+- **Motivation is decoupled.** Profile facts inferred at message time can carry
+  a durable follow-up (`OBOT_ENGAGE`): the *what to ask* is decided when the
+  memory forms, and a check trigger wakes it later.
 - **Rooms and DMs are explicit.** A bot joins a room only when added; the lead
   answers unless someone is mentioned.
 - **Ambient wakes.** GitHub, Slack, Linear, webhooks, CloudEvents, MCP and cron
@@ -121,7 +125,7 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **67 app tests / 396 assertions**, **66 app e2e checks**, **61
+Current results: **70 app tests / 415 assertions**, **66 app e2e checks**, **61
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 
@@ -141,6 +145,8 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_CLI` | `opencode` | CLI harness: `opencode`, `codex` or `claude` |
 | `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
+| `OBOT_ENGAGE` | `suggest` | Proactive follow-up: `off`, `suggest` or `act` |
+| `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before a proactive follow-up wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
 
 ### Any inference, anywhere
@@ -173,6 +179,7 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 |---|---|
 | [`docs/PITCH.md`](docs/PITCH.md) | one-liner, problem, product, moat and status |
 | [`docs/DEMO.md`](docs/DEMO.md) | the five-minute demo script |
+| [`docs/CAMPING-DEMO.md`](docs/CAMPING-DEMO.md) | memory, proactive follow-up and skill creation |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, comparison |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | ports/adapters, invariants, configuration, verification |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, one-way doors |

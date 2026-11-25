@@ -7,6 +7,7 @@ import { Supervisor } from "./supervisor.ts";
 import { discoverRunners, RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
 import { MemoryService } from "./memory.ts";
+import { LeisureService } from "./leisure.ts";
 import { Mem0Index } from "./mem0.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
@@ -44,7 +45,8 @@ if (cfg.dreamMs > 0) {
   const first = setTimeout(dream, Math.min(15_000, cfg.dreamMs));
   (first as { unref?: () => void }).unref?.();
 }
-const chatService = new ChatService(ledger, provider, memory);
+const leisure = new LeisureService(ledger, memory, cfg);
+const chatService = new ChatService(ledger, provider, memory, leisure);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);

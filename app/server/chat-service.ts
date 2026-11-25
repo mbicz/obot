@@ -5,6 +5,7 @@ import type {
 import { CommandConflict, Ledger, agentSlug, hash, newId } from "./ledger.ts";
 import { COORDINATOR_SOUL, type InferenceProvider, type Turn } from "./providers.ts";
 import type { MemoryInjection, MemoryService } from "./memory.ts";
+import type { LeisureService } from "./leisure.ts";
 
 export class IdempotencyMismatch extends Error {}
 export class TurnCancelled extends Error {}
@@ -128,6 +129,7 @@ export class ChatService {
     private readonly ledger: Ledger,
     private readonly provider: InferenceProvider,
     private readonly memory?: MemoryService,
+    private readonly leisure?: LeisureService,
   ) {}
 
   /** Stop the live turn in a workspace. Returns idle when there is nothing to stop. */
@@ -217,6 +219,8 @@ export class ChatService {
     if (appended.created && appended.result) this.onEvents?.([appended.result.event]);
 
     const coordinator = this.ledger.coordinatorFor(workspace);
+    const turnId = this.ledger.ahpTurnId(id) ?? `turn_${id}`;
+    const ownerAt = this.ledger.messageById(id)?.at ?? new Date().toISOString();
 
     // Owner commands are deterministic and durable: remember, forget, recall,
     // dream, wake and watch. They close the command without a model call.
@@ -228,11 +232,26 @@ export class ChatService {
         text: commandReply.text, cards: [{ kind: "markdown", text: commandReply.text }], via,
       });
       this.onEvents?.([message.event]);
+      this.#closeRound(workspace, room, turnId, ownerAt);
       if (/^(?:dream|consolidate)(?:\s+now)?$/i.test(text.trim())) {
         void this.memory?.dream(workspace, "manual", { autoAdopt: true }).catch((error) => {
           console.error(`[memory] dream ${workspace} failed`, error);
         });
       }
+      return this.ledger.messageById(replyEntryId)!;
+    }
+
+    // Leisure search is deterministic at message time: it replies, stores the
+    // inferred profile facts, and schedules a decoupled follow-up.
+    const leisureReply = this.leisure?.handle({ workspace, room, text, inputId: id });
+    if (leisureReply) {
+      const replyEntryId = replyIdFor(id);
+      const message = this.ledger.completeChat(key, requestHash, {
+        id: replyEntryId, workspace, room, kind: "chat.agent", actor: coordinator,
+        text: leisureReply.text, cards: [{ kind: "markdown", text: leisureReply.text }], via,
+      });
+      this.onEvents?.([message.event]);
+      this.#closeRound(workspace, room, turnId, ownerAt);
       return this.ledger.messageById(replyEntryId)!;
     }
 
@@ -245,8 +264,6 @@ export class ChatService {
     const queue = this.#route(text, room);
     const spoken = new Set<string>();
     const replies: ChatMessage[] = [];
-    const turnId = this.ledger.ahpTurnId(id) ?? `turn_${id}`;
-    const ownerAt = this.ledger.messageById(id)?.at ?? new Date().toISOString();
     const controller = new AbortController();
     const active: ActiveTurn = { key, controller, turnId, inputId: id, startedAt: ownerAt, partial: "" };
     this.#live.set(room, active);
@@ -432,6 +449,13 @@ export class ChatService {
     return base && base !== handle.toLowerCase() ? this.ledger.agentByHandle(workspace, base) : undefined;
   }
 
+  /** Close an owner turn that was answered without a model round. */
+  #closeRound(workspace: WorkspaceId, room: RoomId, turnId: string, startedAt: string): void {
+    const duration = Math.max(0, Date.now() - Date.parse(startedAt));
+    const seq = this.ledger.appendEvent("chat.round", workspace, { workspace, room, turnId, duration });
+    this.onEvents?.([{ type: "chat.round", seq, workspace, room, turnId, duration }]);
+  }
+
   /** Deterministic first recipients: explicit mentions, else the room lead. */
   #route(text: string, room: RoomId): string[] {
     const row = this.ledger.getRoom(room);
@@ -580,6 +604,10 @@ export class ChatService {
 }
 
 /** Stable request hash used by generic command idempotency. */
+export function commandHash(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+potency. */
 export function commandHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }

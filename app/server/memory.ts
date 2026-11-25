@@ -130,6 +130,31 @@ export class MemoryService {
     return note;
   }
 
+  /**
+   * Store a structured profile fact inferred from owner language. The path is the
+   * durable shape (`person/vehicle`, `person/home`), the scope keeps it attached
+   * to the person, and the input entry is the citation.
+   */
+  rememberFact(workspace: WorkspaceId, path: string, text: string, scope: Scope, inputId?: string): Note {
+    const clean = text.trim();
+    const existing = this.ledger.listNotes({ workspace }).data
+      .find((note) => note.path === path && note.status === "active");
+    const cite = inputId ? this.ledger.entryById(inputId)?.id : undefined;
+    const note = this.ledger.upsertNote({
+      id: existing?.id,
+      workspace,
+      path,
+      scope,
+      pinned: true,
+      text: clean,
+      cites: cite ? [...new Set([...(existing?.cites ?? []), cite])] : existing?.cites ?? [],
+      status: "active",
+      writtenBy: { kind: "owner" },
+    });
+    void this.options.semantic?.add({ workspace, id: note.id, text: note.text, metadata: { kind: "note", path: note.path } });
+    return note;
+  }
+
   /** Infer and store a memory from ordinary owner language. */
   observeOwnerMessage(workspace: WorkspaceId, text: string, inputId?: string): { note: Note; reason: MemoryReason } | undefined {
     const intent = inferMemory(text);
@@ -471,7 +496,13 @@ export class MemoryService {
     pinned?: boolean;
     scope?: Scope;
   }>> {
-    const deterministic = entries.flatMap((entry) => {
+    const deterministic: Array<{
+      path: string;
+      text: string;
+      cites: EntryId[];
+      pinned?: boolean;
+      scope?: Scope;
+    }> = entries.flatMap((entry) => {
       const text = entryText(entry).trim();
       if (!text) return [];
       const remember = /^(?:please\s+)?remember(?:\s+that)?\s+(.+)$/i.exec(text);
@@ -489,6 +520,19 @@ export class MemoryService {
       }
       return [];
     });
+
+    // A repeated manual operation is a skill waiting to be written. The dream
+    // cycle proposes it once, citing the observations that justified it.
+    const manual = entries.filter((entry) => entry.kind === "observation" && /^manual campsite search:/i.test(entryText(entry)));
+    if (manual.length > 0) {
+      deterministic.push({
+        path: "skill/campsite-search",
+        text: "Skill: campsite search. When the owner asks for campsites near home, use the Reserve California adapter with the saved home ZIP and vehicle length, filter by radius and max RV length, and cite the profile notes. Prefer parks with hookups for a campervan.",
+        cites: manual.map((entry) => entry.id),
+        pinned: true,
+        scope: { kind: "workspace" as const },
+      });
+    }
 
     const modeled = await this.#modelCandidates(workspace, entries);
     return [...deterministic, ...modeled];

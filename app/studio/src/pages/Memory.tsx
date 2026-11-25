@@ -197,7 +197,7 @@ function NoteCard({ note, busy, onPin, onForget }: {
   return (
     <article className={`memory-note${note.pinned ? " pinned" : ""}`} data-testid="memory-note">
       <div className="memory-note-head">
-        <span className="pill">{note.pinned ? "pinned" : "learned"}</span>
+        <span className="pill">{note.path.startsWith("skill/") ? "skill" : note.pinned ? "pinned" : "learned"}</span>
         <code>{note.path}</code>
         <span className="meta-faint">{formatTime(note.updatedAt)}</span>
       </div>

@@ -61,6 +61,8 @@ export interface UserConfigFile {
   envAllow?: string[];
   workspaceRoot?: string;
   dreamMs?: number;
+  engage?: "off" | "suggest" | "act";
+  engageDelayMs?: number;
   authRequired?: boolean;
 }
 
@@ -106,6 +108,10 @@ export interface Config {
   mem0?: { url: string; key?: string };
   /** Background dream interval; 0 disables it. */
   dreamMs: number;
+  /** Proactive engagement after a durable profile fact: off, suggest or act. */
+  engage: "off" | "suggest" | "act";
+  /** Delay before the proactive follow-up wakes, in milliseconds. */
+  engageDelayMs: number;
   /** Require a bearer token for every request except health and me. */
   authRequired: boolean;
 }
@@ -311,6 +317,11 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   const list = (value: string | undefined, fallback: string[]): string[] =>
     value === undefined ? fallback : value.split(",").map((s) => s.trim()).filter(Boolean);
 
+  const engage = (env.OBOT_ENGAGE ?? user.engage ?? "suggest") as Config["engage"];
+  if (!["off", "suggest", "act"].includes(engage)) {
+    throw new Error("OBOT_ENGAGE must be 'off', 'suggest' or 'act'");
+  }
+
   const actionCommand = env.OBOT_ACTION_COMMAND;
   const acpCommand = parseCommand(env.OBOT_ACP_COMMAND, user.acpCommand?.length ? user.acpCommand : DEFAULT_ACP_COMMAND);
   const runnerDiscoverCommand = env.OBOT_RUNNER_DISCOVER
@@ -350,6 +361,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ? { url: env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: env.OBOT_MEM0_KEY }
       : undefined,
     dreamMs: Number(env.OBOT_DREAM_MS ?? user.dreamMs ?? 300_000),
+    engage,
+    engageDelayMs: Number(env.OBOT_ENGAGE_DELAY_MS ?? user.engageDelayMs ?? 120_000),
     authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),
   };
 }

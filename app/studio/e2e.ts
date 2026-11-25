@@ -361,8 +361,35 @@ try {
     check("studio shows the memories used by a reply", Boolean(document.querySelector('[data-testid="memory-badge"]')));
     await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "memory turn complete");
 
+    // Leisure: profile facts inferred at message time plus a decoupled follow-up.
+    nativeSet(roomInput, 'I am searching for camping 200 mi near 94901. I have a campervan (21")');
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("China Camp"), 15_000, "campsite reply");
+    check("studio answers a leisure search", true);
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "leisure turn complete");
+    const campNotes = await json<{ data: Array<{ path: string; text: string; cites: string[] }> }>(
+      `${api}/v1/notes?workspace=${workspace.id}`,
+    );
+    check("leisure stores vehicle and home facts",
+      campNotes.data.some((entry) => entry.path === "person/vehicle" && /21-ft/.test(entry.text))
+        && campNotes.data.some((entry) => entry.path === "person/home" && /San Rafael/.test(entry.text)));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("ask about leisure ideas"), 10_000, "leisure check trigger");
+    check("leisure schedules a decoupled follow-up", true);
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page after leisure");
+    document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("Skill: campsite search"), 20_000, "skill proposed");
+    check("dream proposes a campsite skill", true);
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after leisure");
+    const roomAgain = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')!;
+
     // Stop a live turn over the Management API (the LAN-safe path).
-    nativeSet(roomInput, "SLOW-STUDIO");
+    nativeSet(roomAgain, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "stop button");
     check("studio shows Stop while a turn is live", Boolean(document.querySelector('[data-testid="chat-stop"]')));
@@ -371,10 +398,10 @@ try {
     check("studio stops the live turn", true);
 
     // Steer: the next send cancels the live turn and starts a corrected one.
-    nativeSet(roomInput, "SLOW-STUDIO");
+    nativeSet(roomAgain, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "second stop button");
-    nativeSet(roomInput, "STEER-STUDIO");
+    nativeSet(roomAgain, "STEER-STUDIO");
     await waitFor(() => document.querySelector('[data-testid="chat-send"]')?.textContent?.trim() === "Steer", 5_000, "steer button");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => /Steer(ing|ed)/.test(document.body.textContent ?? ""), 20_000, "steer note");
