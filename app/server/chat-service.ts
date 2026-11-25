@@ -607,7 +607,3 @@ export class ChatService {
 export function commandHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-potency. */
-export function commandHash(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
