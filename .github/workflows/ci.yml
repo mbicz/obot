@@ -24,6 +24,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - run: cd contract && bun install
       - run: cd app && bun install
       - run: cd app && bun run typecheck
       - run: cd app && bun test
@@ -35,6 +36,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - run: cd contract && bun install
       - run: cd app/studio && bun install
       - run: cd app/studio && bun run typecheck
       - run: cd app/studio && bun run build
