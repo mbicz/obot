@@ -463,6 +463,7 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
   const [draft, setDraft] = useState<Agent>(agent);
   const [handles, setHandles] = useState(agent.chat.handles.join(", "));
   const [skillsText, setSkillsText] = useState(agent.skills.join(", "));
+  const [availableSkills, setAvailableSkills] = useState<Array<{ id: string; name: string }>>([]);
   const [childName, setChildName] = useState("");
   const [childSoul, setChildSoul] = useState("");
   const [error, setError] = useState<string>();
@@ -474,6 +475,12 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
     setHandles(agent.chat.handles.join(", "));
     setSkillsText(agent.skills.join(", "));
   }, [agent.id, agent.soul.version, agent.name]);
+
+  useEffect(() => {
+    void api.skills()
+      .then((page) => setAvailableSkills(page.data))
+      .catch(() => setAvailableSkills([]));
+  }, [api]);
 
   const save = async () => {
     if (busy) return;
@@ -558,7 +565,10 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
         </div>
         <div className="field">
           <label htmlFor="bot-skills">Skills</label>
-          <input id="bot-skills" value={skillsText} placeholder="skill_review" onChange={(event) => setSkillsText(event.target.value)} />
+          <input id="bot-skills" list={`bot-skill-options-${draft.id}`} value={skillsText} placeholder="skill_review" onChange={(event) => setSkillsText(event.target.value)} />
+          <datalist id={`bot-skill-options-${draft.id}`}>
+            {availableSkills.map((skill) => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
+          </datalist>
         </div>
       </div>
 

@@ -304,6 +304,10 @@ export class ApiClient {
     return this.delete<{ removed: boolean }>(`/v1/agents/${encodeURIComponent(agent)}/surface`);
   }
 
+  skills(): Promise<Page<{ id: string; name: string; description: string; files: string[] }>> {
+    return this.request("GET", "/v1/skills");
+  }
+
   roles(): Promise<Page<Role>> {
     return this.get<Page<Role>>("/v1/roles");
   }

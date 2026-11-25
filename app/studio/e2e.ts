@@ -478,6 +478,9 @@ try {
   check("studio adds a time wake from a preset", true);
 
   await waitFor(() => document.querySelector("#bot-skills"), 5_000, "manifest editor");
+  await waitFor(() => Array.from(document.querySelectorAll<HTMLOptionElement>("datalist option"))
+    .some((option) => option.value === "skill_reserve_california"), 5_000, "skill options");
+  check("studio offers discovered skills when injecting", true);
   nativeSet(document.querySelector<HTMLInputElement>("#bot-skills"), "skill_review");
   document.querySelector<HTMLButtonElement>('[data-testid="save-bot"]')?.click();
   await waitFor(async () => {
