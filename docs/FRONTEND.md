@@ -292,7 +292,7 @@ token.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 61
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 65
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;

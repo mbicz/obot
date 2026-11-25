@@ -292,6 +292,7 @@ try {
   check("studio lands in the room", Boolean(document.querySelector('[data-testid="page-room"]')));
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live") ?? false);
   await waitFor(() => document.querySelector('[data-testid="room-roster"]'), 10_000, "room roster");
+  await waitFor(() => document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder"), 10_000, "room roster bots");
   check("room rail shows the bots and what wakes them",
     document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false,
     document.querySelector('[data-testid="room-roster"]')?.textContent?.slice(0, 160));
