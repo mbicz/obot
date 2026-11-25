@@ -369,7 +369,7 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(async () => {
       const page = await json<{ data: Array<{ path: string }> }>(`${api}/v1/notes?workspace=${workspace.id}`);
-      return page.data.some((entry) => entry.path === "person/vehicle");
+      return page.data.some((entry) => entry.path === "me/has/campervan-21");
     }, 15_000, "profile fact");
     check("studio stores a generic profile fact", true);
     const triggers = await json<{ data: Array<{ kind: string; reason: string }> }>(
@@ -378,6 +378,22 @@ try {
     check("profile fact schedules one decoupled follow-up",
       triggers.data.some((trigger) => trigger.kind === "check" && trigger.reason.includes("campervan")));
     await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "profile turn complete");
+
+    // Memory is a graph. `me`, `owner`, `person` are all just roots; the server
+    // does not hardcode any of them.
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="memory-graph-edge"]'), 10_000, "memory graph");
+    check("studio projects memory as a graph", true);
+    const roots = Array.from(document.querySelectorAll('[data-testid="memory-graph-root"]'))
+      .map((button) => button.textContent?.trim());
+    check("studio offers graph roots as projections",
+      roots.includes("me") && roots.includes("owner"), roots.join(","));
+    const meGraph = await json<{ root: string; edges: Array<{ to: string }> }>(
+      `${api}/v1/memory/graph?workspace=${workspace.id}&root=me`,
+    );
+    check("graph projection is rooted at me",
+      meGraph.root === "me" && meGraph.edges.length > 0 && meGraph.edges.every((edge) => edge.to.startsWith("me/")),
+      meGraph.edges.map((edge) => edge.to).join(","));
 
     // Skills are disk bundles. The server lists them and injects SKILL.md into
     // the agent prompt; it never imports the skill's domain code.

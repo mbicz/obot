@@ -247,9 +247,9 @@ export class ChatService {
     // "always", "never", "from now on", preferences and frustration.
     this.memory?.observeOwnerMessage(workspace, text, id);
 
-    // Generic profile facts (a vehicle, a home ZIP) can carry one proactive
-    // follow-up. The server does not decide the subject; the agent does.
-    const facts = this.memory?.observeProfile(workspace, text, id) ?? [];
+    // Generic graph claims can carry one proactive follow-up. The server does
+    // not decide the subject; the agent does.
+    const facts = this.memory?.observeClaims(workspace, text, id) ?? [];
     if (facts.length > 0) this.engagement?.afterFacts(workspace, facts);
 
     const roomRow = this.ledger.getRoom(room);

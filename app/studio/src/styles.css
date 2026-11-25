@@ -1444,6 +1444,12 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
 .memory-note-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .memory-cites { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .memory-cites code { font-size: 10px; color: var(--faint); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+.memory-graph { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.memory-graph-roots { display: flex; flex-wrap: wrap; gap: 6px; }
+.memory-graph-roots .btn.active { border-color: rgba(121, 224, 180, 0.5); color: var(--text); background: rgba(121, 224, 180, 0.1); }
+.memory-graph-edges { display: flex; flex-direction: column; gap: 4px; }
+.memory-graph-edges li { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
+.memory-graph-edges code { font-size: 11px; color: var(--text); }
 .memory-dream { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .memory-dream-card {
   display: flex;

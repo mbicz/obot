@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Consolidation, Note, RecallHit, Workspace } from "../../../../contract/index.ts";
-import { type ApiClient } from "../api.ts";
+import { type ApiClient, type MemoryGraph } from "../api.ts";
 import { ErrorLine, formatTime, usePolling } from "../ui.tsx";
 
 export function MemoryPage({ api, workspace, epoch, onChanged }: {
@@ -12,22 +12,25 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
   const [notes, setNotes] = useState<Note[]>([]);
   const [consolidations, setConsolidations] = useState<Consolidation[]>([]);
   const [hits, setHits] = useState<RecallHit[]>([]);
+  const [graph, setGraph] = useState<MemoryGraph>();
+  const [root, setRoot] = useState<string>();
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [dreaming, setDreaming] = useState(false);
 
   const load = async () => {
-    const [notePage, consolidationPage] = await Promise.all([
-      api.notes(workspace.id), api.consolidations(workspace.id),
+    const [notePage, consolidationPage, graphPage] = await Promise.all([
+      api.notes(workspace.id), api.consolidations(workspace.id), api.memoryGraph(workspace.id, root),
     ]);
     setNotes(notePage.data);
     setConsolidations(consolidationPage.data);
+    setGraph(graphPage);
   };
-  const polling = usePolling(load, 8_000, [workspace.id, epoch]);
+  const polling = usePolling(load, 8_000, [workspace.id, epoch, root]);
 
   useEffect(() => {
-    setNotes([]); setConsolidations([]); setHits([]);
+    setNotes([]); setConsolidations([]); setHits([]); setGraph(undefined); setRoot(undefined);
     void load().catch((cause: unknown) => setError(String(cause)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace.id, epoch]);
@@ -147,6 +150,49 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
             <NoteCard key={note.id} note={note} busy={busy} onPin={() => void togglePin(note)} onForget={() => void forget(note)} />
           ))}
         </div>
+      </section>
+
+      <section className="memory-graph" data-testid="memory-graph">
+        <div className="memory-column-head">
+          <h2>Graph</h2>
+          <span className="meta-faint">
+            {graph ? `${graph.nodes.length} nodes · ${graph.edges.length} edges` : "loading"}
+          </span>
+        </div>
+        <div className="memory-graph-roots" data-testid="memory-graph-roots">
+          <button
+            type="button"
+            className={`btn btn-small${root === undefined ? " active" : ""}`}
+            onClick={() => setRoot(undefined)}
+          >
+            all
+          </button>
+          {graph?.roots.map((name) => (
+            <button
+              type="button"
+              key={name}
+              className={`btn btn-small${root === name ? " active" : ""}`}
+              data-testid="memory-graph-root"
+              onClick={() => setRoot(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        {graph && graph.edges.length > 0 ? (
+          <ul className="memory-graph-edges">
+            {graph.edges.map((edge) => (
+              <li key={`${edge.from}-${edge.relation}-${edge.to}`} data-testid="memory-graph-edge">
+                <code>{edge.from || "·"}</code>
+                <span className="meta-faint"> —{edge.relation}→ </span>
+                <code>{edge.to}</code>
+                <span className="meta-faint">{edge.notes.length}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="profile-muted">No graph facts yet. Ordinary language adds edges here.</p>
+        )}
       </section>
 
       <section className="memory-dream" data-testid="memory-consolidations">

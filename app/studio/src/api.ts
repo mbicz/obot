@@ -29,6 +29,26 @@ import type {
 } from "../../../contract/index.ts";
 import { randomId } from "./ids.ts";
 
+export interface GraphNode {
+  id: string;
+  label: string;
+  notes: string[];
+}
+
+export interface GraphEdge {
+  from: string;
+  relation: string;
+  to: string;
+  notes: string[];
+}
+
+export interface MemoryGraph {
+  roots: string[];
+  root: string | null;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
 export interface ApiErrorBody {
   code: string;
   userMessage: string;
@@ -358,6 +378,12 @@ export class ApiClient {
 
   transcript(run: Run["id"]): Promise<Page<TranscriptEntry>> {
     return this.get<Page<TranscriptEntry>>(`/v1/runs/${encodeURIComponent(run)}/transcript`);
+  }
+
+  memoryGraph(workspace: WorkspaceId, root?: string): Promise<MemoryGraph> {
+    const query = new URLSearchParams({ workspace });
+    if (root) query.set("root", root);
+    return this.request("GET", `/v1/memory/graph?${query.toString()}`);
   }
 
   notes(workspace: WorkspaceId): Promise<Page<Note>> {

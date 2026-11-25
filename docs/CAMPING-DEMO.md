@@ -48,13 +48,18 @@ The manifest call preserves the existing subscriptions, plugins and handlers.
 
 > I'm searching for camping 200 mi near 94901. I have a campervan (21")
 
-The server stores two generic profile facts at message time:
+The server adds two generic graph edges at message time:
 
-- `person/vehicle` — Owns a 21-ft campervan.
-- `person/location` — Lives near ZIP 94901.
+- `me/has/campervan-21` — Owner has a campervan (21").
+- `me/near/94901` — Owner is near 94901.
 
-It does not know what to do with them. If `OBOT_ENGAGE` is `suggest` (default),
-it creates one generic follow-up task and a check trigger due at
+The path is `<entity>/<relation>/<object>`; the server does not know what a
+vehicle, a home or a person is. `person` is just one projection over the same
+graph (`GET /v1/memory/graph?root=person`), alongside `me`, `project` and any
+other root the notes use.
+
+It does not know what to do with the edges. If `OBOT_ENGAGE` is `suggest`
+(default), it creates one generic follow-up task and a check trigger due at
 `OBOT_ENGAGE_DELAY_MS`. The agent decides the question later.
 
 ## 2. The agent runs the skill
@@ -88,6 +93,25 @@ mkdir -p skills/skill_reserve_california
 
 `GET /v1/skills` lists it immediately. Attach it to an agent and the next run
 injects it. The server's only role is discovery and injection.
+
+## 5. Keep skills in git
+
+`OBOT_SKILLS_ROOT` also accepts a local git repository or a remote URL, with an
+optional `#ref`:
+
+```sh
+OBOT_SKILLS_ROOT=git@github.com:acme/obot-skills.git#main \
+OBOT_SKILLS_CACHE=.obot/skills-cache \
+bun run --cwd app server
+```
+
+A URL is cloned into `OBOT_SKILLS_CACHE`; a local path that contains `.git` is
+read in place, never modified. `GET /v1/skills` returns the commit the bundles
+were read from, and `GET /v1/skills?refresh=1` fetches and hard-resets the clone
+before listing. The cache is disposable: delete it and the next start reclones.
+
+History, review and rules stay in the owner's repository. Git hooks run when the
+owner commits there; cloning never runs them.
 
 ## What is real and what is demo
 

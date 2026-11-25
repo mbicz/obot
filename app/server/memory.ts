@@ -5,6 +5,7 @@ import type {
 import { Ledger, newId } from "./ledger.ts";
 import type { InferenceProvider, Turn } from "./providers.ts";
 import { validateCel } from "./domain.ts";
+import { projectGraph, type MemoryGraph } from "./graph.ts";
 
 /** A retrieved memory item with its score and provenance. */
 export interface MemoryHit {
@@ -103,34 +104,74 @@ export function inferMemory(text: string): MemoryIntent | undefined {
 }
 
 /**
- * Generic profile facts inferred from ordinary language. The server knows about
- * durable shapes (a vehicle, a home ZIP), not about any domain such as camping.
+ * Generic graph claims inferred from ordinary language. A claim is an edge:
+ * `<entity>/<relation>/<object>`. The server does not know what a vehicle, a
+ * home or a person is; `me` is just the owner entity, and `person` is one
+ * projection over the graph.
  */
-export interface ProfileFact {
+export interface Claim {
   path: string;
   text: string;
   scope: Scope;
 }
 
-export function inferProfile(text: string): ProfileFact[] {
-  const facts: ProfileFact[] = [];
-  const vehicle = /\b(campervan|motorhome|rv|trailer|travel trailer)\b[^.]{0,40}?\b(\d{1,2})\s*(?:ft|feet|foot|'|")?/i.exec(text);
-  if (vehicle) {
-    facts.push({
-      path: "person/vehicle",
-      text: `Owns a ${vehicle[2]}-ft ${vehicle[1]!.toLowerCase()}.`,
-      scope: { kind: "person", person: "owner" },
-    });
-  }
-  const zip = /\b(\d{5})\b/.exec(text);
-  if (zip) {
-    facts.push({
-      path: "person/location",
-      text: `Lives near ZIP ${zip[1]}.`,
-      scope: { kind: "person", person: "owner" },
-    });
-  }
-  return facts;
+const OWNER = "me";
+
+const VERB: Record<string, string> = {
+  has: "has",
+  near: "is near",
+  lives_in: "lives in",
+  lives_near: "lives near",
+  is: "is",
+  works_at: "works at",
+};
+
+function slug(value: string): string {
+  const cleaned = value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  return cleaned || "item";
+}
+
+function nounPhrase(raw: string): string {
+  return raw
+    .split(/\b(?:near|in|at|with|and|but|because|so|for|on)\b/i)[0]!
+    .replace(/[.,;!?].*$/, "")
+    .trim();
+}
+
+function addClaim(claims: Claim[], relation: string, object: string): void {
+  const clean = nounPhrase(object);
+  if (clean.length < 2) return;
+  const path = `${OWNER}/${relation}/${slug(clean)}`;
+  if (claims.some((claim) => claim.path === path)) return;
+  claims.push({
+    path,
+    text: `Owner ${VERB[relation] ?? relation.replace(/_/g, " ")} ${clean}.`,
+    scope: { kind: "workspace" },
+  });
+}
+
+export function inferClaims(text: string): Claim[] {
+  const claims: Claim[] = [];
+
+  const possession = /\bI\s+(?:have|own|use|drive)\s+(?:a|an|the|my)?\s*(.{2,80})/i.exec(text);
+  if (possession) addClaim(claims, "has", possession[1]!);
+
+  const location = /\bnear\s+([^.,;!?]{2,40})/i.exec(text);
+  if (location) addClaim(claims, "near", location[1]!);
+
+  const preference = /\bI\s+(like|love|prefer|enjoy|want|need)\s+(?:a|an|the|my)?\s*(.{2,60})/i.exec(text);
+  if (preference) addClaim(claims, `${preference[1]!.toLowerCase()}s`, preference[2]!);
+
+  const identity = /\bI\s+am\s+(?:a|an)\s+(.{2,40})/i.exec(text);
+  if (identity) addClaim(claims, "is", identity[1]!);
+
+  const work = /\bI\s+work\s+(?:at|for)\s+(.{2,40})/i.exec(text);
+  if (work) addClaim(claims, "works_at", work[1]!);
+
+  const live = /\bI\s+live\s+(in|near)\s+(.{2,40})/i.exec(text);
+  if (live) addClaim(claims, live[1]!.toLowerCase() === "in" ? "lives_in" : "lives_near", live[2]!);
+
+  return claims;
 }
 
 /** A local, deterministic memory store over the ledger's notes table. */
@@ -193,9 +234,14 @@ export class MemoryService {
     return { note: this.remember(workspace, intent.text, inputId), reason: intent.reason };
   }
 
-  /** Store generic profile facts inferred from the same message. */
-  observeProfile(workspace: WorkspaceId, text: string, inputId?: string): Note[] {
-    return inferProfile(text).map((fact) => this.rememberFact(workspace, fact.path, fact.text, fact.scope, inputId));
+  /** Store generic graph claims inferred from the same message. */
+  observeClaims(workspace: WorkspaceId, text: string, inputId?: string): Note[] {
+    return inferClaims(text).map((claim) => this.rememberFact(workspace, claim.path, claim.text, claim.scope, inputId));
+  }
+
+  /** Project the workspace memory graph under a root such as `me`, `person` or `project`. */
+  graph(workspace: WorkspaceId, root?: string): MemoryGraph {
+    return projectGraph(this.ledger.listNotes({ workspace }).data, root);
   }
 
   /** Retire matching owner notes. This is the only path that forgets a pinned note. */

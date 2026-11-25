@@ -343,7 +343,9 @@ Memory is a projection over the ledger, not a static prompt prefix.
 | `OBOT_TOKEN` | unset | Bearer token; query token also accepted for SSE |
 | `OBOT_AUTH` | unset | Set to `required` to reject requests without a token |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
-| `OBOT_ENGAGE` | `suggest` | Proactive follow-up after profile facts: `off`, `suggest`, `act` |
+| `OBOT_SKILLS_ROOT` | `<workspaceRoot>/.obot/skills` | Skill bundles: directory, local git repo, or git URL (`#ref` allowed) |
+| `OBOT_SKILLS_CACHE` | `<workspaceRoot>/.obot/skills-cache` | Clone directory for git skills roots |
+| `OBOT_ENGAGE` | `suggest` | Proactive follow-up after new graph claims: `off`, `suggest`, `act` |
 | `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before the follow-up check wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
 | `OBOT_PROVIDER` | `litellm` | Brain provider: `litellm`, `acp`, `cli` or `local` |

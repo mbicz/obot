@@ -61,6 +61,7 @@ export interface UserConfigFile {
   envAllow?: string[];
   workspaceRoot?: string;
   skillsRoot?: string;
+  skillsCache?: string;
   dreamMs?: number;
   engage?: "off" | "suggest" | "act";
   engageDelayMs?: number;
@@ -102,8 +103,10 @@ export interface Config {
   leaseMs: number;
   maxConcurrentRuns: number;
   workspaceRoot: string;
-  /** Directory of injectable skills. Each subdirectory is one skill. */
+  /** Directory, local git repository, or git URL holding injectable skills. */
   skillsRoot: string;
+  /** Directory where git skills roots are cloned. */
+  skillsCache: string;
   cliAllow: string[];
   envAllow: string[];
   actionCommand?: string[];
@@ -360,6 +363,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     maxConcurrentRuns: Number(env.OBOT_MAX_CONCURRENT ?? 2),
     workspaceRoot,
     skillsRoot: env.OBOT_SKILLS_ROOT ?? (user.skillsRoot ? expand(user.skillsRoot) : join(workspaceRoot, ".obot/skills")),
+    skillsCache: env.OBOT_SKILLS_CACHE ?? (user.skillsCache ? expand(user.skillsCache) : join(workspaceRoot, ".obot/skills-cache")),
     cliAllow: list(env.OBOT_CLI_ALLOW, user.cliAllow ?? ["opencode", "codex", "claude", "bun", "node"]),
     envAllow: list(env.OBOT_ENV_ALLOW, user.envAllow ?? ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,

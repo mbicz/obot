@@ -60,7 +60,7 @@ async function boot() {
       OBOT_HOST: "127.0.0.1",
       OBOT_PORT: String(serverPort),
       OBOT_DB: dbPath,
-      OBOT_SKILLS_ROOT: packaged ? join(bundleDir, "skills") : join(root, "skills"),
+      ...(process.env.OBOT_SKILLS_ROOT ? {} : { OBOT_SKILLS_ROOT: packaged ? join(bundleDir, "skills") : join(root, "skills") }),
       ...(process.env.OBOT_RUNTIME ? { OBOT_RUNTIME: process.env.OBOT_RUNTIME } : {}),
     });
   }

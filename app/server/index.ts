@@ -46,7 +46,7 @@ if (cfg.dreamMs > 0) {
   const first = setTimeout(dream, Math.min(15_000, cfg.dreamMs));
   (first as { unref?: () => void }).unref?.();
 }
-const skills = new SkillStore(cfg.skillsRoot);
+const skills = new SkillStore(cfg.skillsRoot, cfg.skillsCache);
 const engagement = new EngagementService(ledger, cfg);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement);
 const runtimes = new RuntimeRegistry(cfg, provider);
@@ -829,6 +829,13 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     return json(ledger.listNotes({ workspace, status, path: pathFilter }));
   }
 
+  if (path === "/v1/memory/graph" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
+    if (!workspace) return apiError("bad_request", "workspace is required", 400);
+    if (!ledger.getWorkspace(workspace)) return apiError("not_found", "Workspace not found", 404);
+    return json(memory.graph(workspace, url.searchParams.get("root") ?? undefined));
+  }
+
   const noteVersionsMatch = /^\/v1\/notes\/([^/:]+)\/versions$/.exec(path);
   if (noteVersionsMatch && method === "GET") {
     const id = decodeURIComponent(noteVersionsMatch[1]!) as Note["id"];
@@ -1126,7 +1133,17 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
 
   // ───────── skills (disk-backed bundles) ─────────
 
-  if (path === "/v1/skills" && method === "GET") return json({ data: skills.list() });
+  if (path === "/v1/skills" && method === "GET") {
+    let refreshError: string | undefined;
+    if (url.searchParams.get("refresh") === "1") {
+      try {
+        skills.refresh();
+      } catch (error) {
+        refreshError = String(error).slice(0, 300);
+      }
+    }
+    return json({ data: skills.list(), source: skills.source, ...(refreshError ? { refreshError } : {}) });
+  }
   const skillMatch = /^\/v1\/skills\/([^/]+)$/.exec(path);
   if (skillMatch && method === "GET") {
     const bundle = skills.get(decodeURIComponent(skillMatch[1]!));

@@ -11,7 +11,7 @@ import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRun
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
-import { MemoryService, inferMemory, inferProfile } from "../server/memory.ts";
+import { MemoryService, inferClaims, inferMemory } from "../server/memory.ts";
 import { SkillStore } from "../server/skills.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
@@ -52,6 +52,7 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     authRequired: false,
     workspaceRoot: dir,
     skillsRoot: join(dir, ".obot/skills"),
+    skillsCache: join(dir, ".obot/skills-cache"),
     cliAllow: ["bun"],
     envAllow: ["PATH", "HOME", "LANG", "TERM", "USER"],
     ...patch,
@@ -69,6 +70,38 @@ function tmp(): string {
   const dir = mkdtempSync(join(tmpdir(), "obot-core-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+function gitRun(dir: string, args: string[]): string {
+  const proc = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=obot", "-c", "user.email=obot@example.com", ...args], {
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z",
+      GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+  return proc.stdout.toString().trim();
+}
+
+function gitCommit(dir: string, files: Record<string, string>, message = "commit"): string {
+  for (const [name, content] of Object.entries(files)) {
+    const full = join(dir, name);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+  }
+  gitRun(dir, ["add", "-A"]);
+  gitRun(dir, ["commit", "-m", message]);
+  return gitRun(dir, ["rev-parse", "HEAD"]);
+}
+
+function gitRepo(dir: string, files: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  gitRun(dir, ["init", "-b", "main"]);
+  return gitCommit(dir, files, "init");
 }
 
 function ledgerFor(dir: string, patch: Partial<Config> = {}): Ledger {
@@ -790,6 +823,7 @@ describe("skills, generic profile memory and engagement", () => {
     writeFileSync(join(skillsRoot, "skill_demo", "SKILL.md"), "# Demo skill\n\nRun demo.ts.\n");
     writeFileSync(join(skillsRoot, "skill_demo", "demo.ts"), "console.log('ok');\n");
     const store = new SkillStore(skillsRoot);
+    expect(store.source.git).toBeUndefined();
     const bundle = store.get("skill_demo");
     expect(bundle?.name).toBe("Demo skill");
     expect(bundle?.files).toContain("demo.ts");
@@ -801,6 +835,48 @@ describe("skills, generic profile memory and engagement", () => {
     expect(injected).toContain("Demo skill");
     expect(injected).toContain("Run demo.ts");
     expect(store.list().length).toBe(1);
+  });
+
+  test("a git skills root is cloned and reports its commit", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    const commit = gitRepo(repo, {
+      "skill_demo/SKILL.md": "# Demo skill\n\nRun run.ts.\n",
+      "skill_demo/run.ts": "console.log('v1');\n",
+    });
+    const cache = join(dir, "cache");
+    const store = new SkillStore(`file://${repo}`, cache);
+    expect(store.source.git?.url).toBe(`file://${repo}`);
+    expect(store.source.git?.commit).toBe(commit);
+    expect(store.root.startsWith(cache)).toBe(true);
+    expect(store.list().map((bundle) => bundle.id)).toEqual(["skill_demo"]);
+    expect(store.get("skill_demo")?.files).toContain("run.ts");
+  });
+
+  test("refreshing a git skills root picks up a new commit", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    gitRepo(repo, { "skill_demo/SKILL.md": "# Demo skill\n\nRun run.ts.\n" });
+    const store = new SkillStore(`file://${repo}`, join(dir, "cache"));
+    const first = store.source.git!.commit;
+
+    const next = gitCommit(repo, { "skill_demo/SKILL.md": "# Demo skill v2\n\nRun run.ts.\n" }, "v2");
+    store.refresh();
+
+    expect(store.source.git!.commit).toBe(next);
+    expect(store.source.git!.commit).not.toBe(first);
+    expect(store.get("skill_demo")?.instructions).toContain("v2");
+  });
+
+  test("a local git skills root is detected without cloning", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    const commit = gitRepo(repo, { "skill_demo/SKILL.md": "# Local skill\n" });
+    const store = new SkillStore(repo, join(dir, "cache"));
+    expect(store.root).toBe(repo);
+    expect(store.source.git?.commit).toBe(commit);
+    expect(store.source.git?.url).toBeUndefined();
+    expect(store.list().map((bundle) => bundle.id)).toEqual(["skill_demo"]);
   });
 
   test("the skill script searches by radius and rig length", () => {
@@ -817,14 +893,43 @@ describe("skills, generic profile memory and engagement", () => {
     expect(out.campsites.some((camp) => camp.name === "China Camp State Park")).toBe(true);
   });
 
-  test("generic profile facts are inferred without domain knowledge", () => {
-    const facts = inferProfile('I have a campervan (21") near 94901');
-    expect(facts.some((fact) => fact.path === "person/vehicle" && /21-ft campervan/.test(fact.text))).toBe(true);
-    expect(facts.some((fact) => fact.path === "person/location" && /94901/.test(fact.text))).toBe(true);
-    expect(inferProfile("what is the weather?")).toEqual([]);
+  test("generic graph claims are inferred without domain knowledge", () => {
+    const claims = inferClaims('I have a campervan (21") near 94901');
+    expect(claims.some((claim) => claim.path === "me/has/campervan-21" && /campervan \(21"\)/.test(claim.text))).toBe(true);
+    expect(claims.some((claim) => claim.path === "me/near/94901")).toBe(true);
+    expect(claims.every((claim) => claim.scope.kind === "workspace")).toBe(true);
+    expect(inferClaims("what is the weather?")).toEqual([]);
+    expect(inferClaims("I work at Acme").map((claim) => claim.path)).toEqual(["me/works_at/acme"]);
   });
 
-  test("a new profile fact schedules one generic follow-up", () => {
+  test("the memory graph is generic and person is one projection", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const ws = ledger.createWorkspace("Graph", "app");
+    const input = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "chat.owner", actor: "owner", text: "seed",
+    });
+    memory.rememberFact(ws.id, "me/has/campervan", "Owner has a campervan.", { kind: "workspace" }, input.id);
+    memory.rememberFact(ws.id, "person/friend", "A friend.", { kind: "person", person: "owner" }, input.id);
+    memory.rememberFact(ws.id, "project/obot/stack", "Obot uses bun.", { kind: "workspace" }, input.id);
+
+    const all = memory.graph(ws.id);
+    expect(all.roots).toEqual(["me", "person", "project"]);
+    expect(all.edges.some((edge) =>
+      edge.from === "me" && edge.relation === "has" && edge.to === "me/has")).toBe(true);
+    expect(all.nodes.some((node) => node.id === "me/has/campervan" && node.notes.length === 1)).toBe(true);
+
+    const person = memory.graph(ws.id, "person");
+    expect(person.root).toBe("person");
+    expect(person.nodes.map((node) => node.id)).toEqual(["person", "person/friend"]);
+    expect(person.edges.map((edge) => edge.to)).toEqual(["person/friend"]);
+
+    const project = memory.graph(ws.id, "project");
+    expect(project.edges.map((edge) => edge.to)).toEqual(["project/obot", "project/obot/stack"]);
+  });
+
+  test("a new graph claim schedules one generic follow-up", () => {
     const dir = tmp();
     const cfg = config(dir, { engage: "suggest", engageDelayMs: 60_000 });
     const ledger = ledgerFor(dir);
@@ -834,13 +939,13 @@ describe("skills, generic profile memory and engagement", () => {
     const input = ledger.appendLedgerEntry({
       workspace: ws.id, kind: "chat.owner", actor: "owner", text: 'I have a campervan (21") near 94901',
     });
-    const facts = memory.observeProfile(ws.id, 'I have a campervan (21") near 94901', input.id);
+    const facts = memory.observeClaims(ws.id, 'I have a campervan (21") near 94901', input.id);
     expect(facts.length).toBe(2);
     engagement.afterFacts(ws.id, facts);
     const checks = ledger.listTriggers({ workspace: ws.id }).data.filter((trigger) => trigger.kind === "check");
     expect(checks.length).toBe(1);
     const check = checks[0] as Extract<Trigger, { kind: "check" }>;
-    expect(check.reason).toContain("21-ft campervan");
+    expect(check.reason).toContain("campervan");
     expect(Date.parse(check.at)).toBeGreaterThan(Date.now() + 30_000);
   });
 
@@ -851,7 +956,7 @@ describe("skills, generic profile memory and engagement", () => {
     const memory = new MemoryService(ledger);
     const engagement = new EngagementService(ledger, cfg);
     const ws = ledger.createWorkspace("Quiet", "app");
-    const facts = memory.observeProfile(ws.id, "campervan 21 ft near 94901");
+    const facts = memory.observeClaims(ws.id, "I have a campervan 21 ft near 94901");
     expect(facts.length).toBe(2);
     engagement.afterFacts(ws.id, facts);
     expect(ledger.listTriggers({ workspace: ws.id }).data.some((trigger) => trigger.kind === "check")).toBe(false);
@@ -1475,14 +1580,19 @@ describe("external provider config", () => {
     // Skills default to the workspace's .obot/skills directory and can be
     // pointed elsewhere by config or environment.
     expect(loaded.skillsRoot).toBe(join(loaded.workspaceRoot, ".obot/skills"));
+    expect(loaded.skillsCache).toBe(join(loaded.workspaceRoot, ".obot/skills-cache"));
     const skillDir = join(dir, "skills");
     const skillsCfgPath = join(dir, "skills-config.json");
     writeFileSync(skillsCfgPath, JSON.stringify({
       provider: "local", runtimeDefault: "fake", workspaceRoot: dir, skillsRoot: skillDir,
     }));
     expect(loadConfig({ configPath: skillsCfgPath, env: {} }).skillsRoot).toBe(skillDir);
-    expect(loadConfig({ configPath: skillsCfgPath, env: { OBOT_SKILLS_ROOT: join(dir, "env-skills") } }).skillsRoot)
-      .toBe(join(dir, "env-skills"));
+    const envSkills = loadConfig({
+      configPath: skillsCfgPath,
+      env: { OBOT_SKILLS_ROOT: join(dir, "env-skills"), OBOT_SKILLS_CACHE: join(dir, "env-cache") },
+    });
+    expect(envSkills.skillsRoot).toBe(join(dir, "env-skills"));
+    expect(envSkills.skillsCache).toBe(join(dir, "env-cache"));
 
     // Environment overrides beat config file values.
     const overridden = loadConfig({

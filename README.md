@@ -70,13 +70,14 @@ workspace or starts empty.
 
 ## What it does
 
-- **Memory is inferred.** “remember”, “always”, “never”, “from now on”,
-  preferences and frustration become pinned, cited notes. There are no memory
-  buttons in the room.
+- **Memory is a graph, inferred.** “remember”, “always”, “never”, “from now on”,
+  preferences and frustration become pinned, cited notes. Ordinary language also
+  adds edges such as `me/has/campervan`; `person` is just one projection over the
+  same nodes, not a schema. There are no memory buttons in the room.
 - **Dreaming is background.** A periodic cycle consolidates notes, cites ledger
-  entries, and never drops what the owner pinned. Repeated manual work can
-  become a skill bundle the agent injects into later sessions.
-- **Motivation is decoupled.** Profile facts inferred at message time can carry
+  entries, and never drops what the owner pinned. Skills are git-versioned
+  bundles the agent injects into later sessions.
+- **Motivation is decoupled.** Graph claims inferred at message time can carry
   a durable follow-up (`OBOT_ENGAGE`): the *what to ask* is decided when the
   memory forms, and a check trigger wakes it later.
 - **Rooms and DMs are explicit.** A bot joins a room only when added; the lead
@@ -126,7 +127,7 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **72 app tests / 418 assertions**, **66 app e2e checks**, **66
+Current results: **76 app tests / 442 assertions**, **66 app e2e checks**, **69
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 
@@ -146,7 +147,8 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_CLI` | `opencode` | CLI harness: `opencode`, `codex` or `claude` |
 | `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
-| `OBOT_SKILLS_ROOT` | `<workspaceRoot>/.obot/skills` | Directory of injectable skill bundles |
+| `OBOT_SKILLS_ROOT` | `<workspaceRoot>/.obot/skills` | Directory, local git repository, or git URL (`#ref` allowed) of skill bundles |
+| `OBOT_SKILLS_CACHE` | `<workspaceRoot>/.obot/skills-cache` | Clone directory for git skills roots |
 | `OBOT_ENGAGE` | `suggest` | Proactive follow-up: `off`, `suggest` or `act` |
 | `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before a proactive follow-up wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
