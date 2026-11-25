@@ -7,6 +7,7 @@ import { defaultChoices, RuntimeRegistry, type AnyRuntimeChoice, type DetachedRu
 import { compileBrief, compileDelta, correctivePrompt, dispositionInstructions, recoveryNote } from "./context.ts";
 import { parseDisposition, toDisposition, type AgentDisposition } from "./domain.ts";
 import type { Config } from "./config.ts";
+import type { SkillStore } from "./skills.ts";
 
 export { defaultChoices };
 
@@ -45,6 +46,7 @@ export class Supervisor {
     private readonly runtimes: RuntimeRegistry,
     private readonly cfg: Config,
     opts: Partial<SupervisorOptions> = {},
+    private readonly skills?: SkillStore,
   ) {
     this.#opts = {
       leaseMs: opts.leaseMs ?? cfg.leaseMs,
@@ -381,6 +383,7 @@ export class Supervisor {
       this.ledger.appendTranscript(session.ref, "brief", `${brief.id} ${brief.bytes}B`);
       const prompt = [
         brief.text,
+        this.skills?.inject(this.ledger.getAgent(task.agent)!) ?? "",
         dispositionInstructions(role),
         compileDelta(inputs, this.ledger.listRuns(task.id), Date.parse(session.warmUntil ?? run.startedAt)),
         recoveryNote(redeliver),
@@ -507,6 +510,7 @@ export class Supervisor {
       };
       const prompt = [
         brief.text,
+        this.skills?.inject(this.ledger.getAgent(task.agent)!) ?? "",
         dispositionInstructions(role),
         compileDelta(inputs, this.ledger.listRuns(task.id), Date.parse(session.warmUntil ?? run.startedAt)),
         recoveryNote(redeliver),

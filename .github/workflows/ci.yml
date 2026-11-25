@@ -27,8 +27,7 @@ jobs:
       - run: cd contract && bun install
       - run: cd spikes/outer-loop && bun install
       - run: cd app && bun install
-      - run: cd app && bun run typecheck
-      - run: cd app && bun test
+      - run: cd app && bun run check
 
   studio:
     runs-on: ubuntu-latest
@@ -39,8 +38,7 @@ jobs:
           bun-version: latest
       - run: cd contract && bun install
       - run: cd app/studio && bun install
-      - run: cd app/studio && bun run typecheck
-      - run: cd app/studio && bun run build
+      - run: cd app/studio && bun run check
 
   studio-e2e:
     runs-on: ubuntu-latest

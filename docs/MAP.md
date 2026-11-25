@@ -239,7 +239,7 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun test --cwd app` | 70 pass / 415 assertions |
+| App tests | `bun test --cwd app` | 72 pass / 418 assertions |
 | App e2e | `bun run --cwd app e2e` | 66 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 65 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |

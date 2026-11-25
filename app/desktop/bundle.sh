@@ -16,6 +16,10 @@ echo "[bundle] copying Studio assets"
 rm -rf app/desktop/build/dist
 cp -R app/studio/dist app/desktop/build/dist
 
+echo "[bundle] copying skill bundles"
+rm -rf app/desktop/build/skills
+cp -R skills app/desktop/build/skills
+
 echo "[bundle] assembling obot.app"
 RELEASE="$ROOT/app/desktop/release"
 APP="$RELEASE/obot.app"

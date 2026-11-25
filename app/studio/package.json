@@ -7,6 +7,7 @@
     "build": "tsc --noEmit && vite build",
     "serve": "bun serve.ts",
     "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run build",
     "e2e": "bun e2e.ts"
   },
   "dependencies": {

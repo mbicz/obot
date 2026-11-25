@@ -7,7 +7,8 @@ import { Supervisor } from "./supervisor.ts";
 import { discoverRunners, RuntimeRegistry } from "./runtime.ts";
 import { AmbientLoop } from "./ambient.ts";
 import { MemoryService } from "./memory.ts";
-import { LeisureService } from "./leisure.ts";
+import { SkillStore } from "./skills.ts";
+import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
@@ -45,10 +46,11 @@ if (cfg.dreamMs > 0) {
   const first = setTimeout(dream, Math.min(15_000, cfg.dreamMs));
   (first as { unref?: () => void }).unref?.();
 }
-const leisure = new LeisureService(ledger, memory, cfg);
-const chatService = new ChatService(ledger, provider, memory, leisure);
+const skills = new SkillStore(cfg.skillsRoot);
+const engagement = new EngagementService(ledger, cfg);
+const chatService = new ChatService(ledger, provider, memory, skills, engagement);
 const runtimes = new RuntimeRegistry(cfg, provider);
-const supervisor = new Supervisor(ledger, runtimes, cfg);
+const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
 chatService.onHandoff = (task) => {
   void supervisor.startTask(task, "start").catch((error) => console.error(`[chat] handoff ${task.id} failed`, error)).finally(flush);
@@ -1120,6 +1122,15 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       flush();
       return json(role);
     }
+  }
+
+  // ───────── skills (disk-backed bundles) ─────────
+
+  if (path === "/v1/skills" && method === "GET") return json({ data: skills.list() });
+  const skillMatch = /^\/v1\/skills\/([^/]+)$/.exec(path);
+  if (skillMatch && method === "GET") {
+    const bundle = skills.get(decodeURIComponent(skillMatch[1]!));
+    return bundle ? json(bundle) : apiError("not_found", "Skill not found", 404);
   }
 
   // ───────── tasks, inputs, runs, sessions ─────────

@@ -1,0 +1,92 @@
+[
+  {
+    "name": "China Camp State Park",
+    "area": "San Rafael",
+    "lat": 38.0065,
+    "lon": -122.4915,
+    "maxRvFt": 24,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Samuel P. Taylor State Park",
+    "area": "Lagunitas",
+    "lat": 38.0205,
+    "lon": -122.7274,
+    "maxRvFt": 27,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Mount Tamalpais State Park",
+    "area": "Mill Valley",
+    "lat": 37.9235,
+    "lon": -122.5965,
+    "maxRvFt": 20,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Bothe-Napa Valley State Park",
+    "area": "Calistoga",
+    "lat": 38.5769,
+    "lon": -122.5786,
+    "maxRvFt": 24,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Half Moon Bay State Beach",
+    "area": "Half Moon Bay",
+    "lat": 37.4716,
+    "lon": -122.4444,
+    "maxRvFt": 30,
+    "hookups": true,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "New Brighton State Beach",
+    "area": "Capitola",
+    "lat": 36.9797,
+    "lon": -121.9312,
+    "maxRvFt": 30,
+    "hookups": true,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Sunset State Beach",
+    "area": "Watsonville",
+    "lat": 36.8836,
+    "lon": -121.8283,
+    "maxRvFt": 30,
+    "hookups": true,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Pfeiffer Big Sur State Park",
+    "area": "Big Sur",
+    "lat": 36.2505,
+    "lon": -121.7827,
+    "maxRvFt": 24,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Sugar Pine Point State Park",
+    "area": "Tahoma",
+    "lat": 39.0626,
+    "lon": -120.1513,
+    "maxRvFt": 24,
+    "hookups": false,
+    "url": "https://www.reservecalifornia.com"
+  },
+  {
+    "name": "Morro Bay State Park",
+    "area": "Morro Bay",
+    "lat": 35.3538,
+    "lon": -120.8467,
+    "maxRvFt": 30,
+    "hookups": true,
+    "url": "https://www.reservecalifornia.com"
+  }
+]

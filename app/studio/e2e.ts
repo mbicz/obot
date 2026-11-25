@@ -101,6 +101,7 @@ try {
       OBOT_DB: join(tmp, "studio.db"),
       OBOT_CONFIG: "none",
       OBOT_RUNTIME: "fake",
+      OBOT_SKILLS_ROOT: join(APP_DIR, "..", "skills"),
       OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
       OBOT_LITELLM_KEY: "test-key",
       OBOT_MODEL: "studio-test-model",
@@ -362,31 +363,33 @@ try {
     check("studio shows the memories used by a reply", Boolean(document.querySelector('[data-testid="memory-badge"]')));
     await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "memory turn complete");
 
-    // Leisure: profile facts inferred at message time plus a decoupled follow-up.
-    nativeSet(roomInput, 'I am searching for camping 200 mi near 94901. I have a campervan (21")');
+    // Generic profile memory: the server stores a durable fact from ordinary
+    // language and schedules one follow-up without knowing the subject.
+    nativeSet(roomInput, 'I have a campervan (21") near 94901');
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
-    await waitFor(() => document.body.textContent?.includes("China Camp"), 15_000, "campsite reply");
-    check("studio answers a leisure search", true);
-    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "leisure turn complete");
-    const campNotes = await json<{ data: Array<{ path: string; text: string; cites: string[] }> }>(
-      `${api}/v1/notes?workspace=${workspace.id}`,
+    await waitFor(async () => {
+      const page = await json<{ data: Array<{ path: string }> }>(`${api}/v1/notes?workspace=${workspace.id}`);
+      return page.data.some((entry) => entry.path === "person/vehicle");
+    }, 15_000, "profile fact");
+    check("studio stores a generic profile fact", true);
+    const triggers = await json<{ data: Array<{ kind: string; reason: string }> }>(
+      `${api}/v1/triggers?workspace=${workspace.id}`,
     );
-    check("leisure stores vehicle and home facts",
-      campNotes.data.some((entry) => entry.path === "person/vehicle" && /21-ft/.test(entry.text))
-        && campNotes.data.some((entry) => entry.path === "person/home" && /San Rafael/.test(entry.text)));
+    check("profile fact schedules one decoupled follow-up",
+      triggers.data.some((trigger) => trigger.kind === "check" && trigger.reason.includes("campervan")));
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "profile turn complete");
 
-    document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
-    await waitFor(() => document.body.textContent?.includes("ask about leisure ideas"), 10_000, "leisure check trigger");
-    check("leisure schedules a decoupled follow-up", true);
-
-    document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
-    await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page after leisure");
-    document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
-    await waitFor(() => document.body.textContent?.includes("Skill: campsite search"), 20_000, "skill proposed");
-    check("dream proposes a campsite skill", true);
+    // Skills are disk bundles. The server lists them and injects SKILL.md into
+    // the agent prompt; it never imports the skill's domain code.
+    const skillPage = await json<{ data: Array<{ id: string; name: string }> }>(`${api}/v1/skills`);
+    check("studio lists the injectable skill",
+      skillPage.data.some((skill) => skill.id === "skill_reserve_california"));
+    const skill = await json<{ instructions: string; files: string[] }>(`${api}/v1/skills/skill_reserve_california`);
+    check("skill bundle carries instructions and files",
+      skill.instructions.includes("Reserve California") && skill.files.includes("search.ts"));
 
     document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
-    await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after leisure");
+    await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after skills");
     const roomAgain = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')!;
 
     // Stop a live turn over the Management API (the LAN-safe path).

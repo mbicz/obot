@@ -60,6 +60,7 @@ export interface UserConfigFile {
   cliAllow?: string[];
   envAllow?: string[];
   workspaceRoot?: string;
+  skillsRoot?: string;
   dreamMs?: number;
   engage?: "off" | "suggest" | "act";
   engageDelayMs?: number;
@@ -101,6 +102,8 @@ export interface Config {
   leaseMs: number;
   maxConcurrentRuns: number;
   workspaceRoot: string;
+  /** Directory of injectable skills. Each subdirectory is one skill. */
+  skillsRoot: string;
   cliAllow: string[];
   envAllow: string[];
   actionCommand?: string[];
@@ -322,6 +325,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     throw new Error("OBOT_ENGAGE must be 'off', 'suggest' or 'act'");
   }
 
+  const workspaceRoot = env.OBOT_WORKSPACE_ROOT ?? (user.workspaceRoot ? expand(user.workspaceRoot) : process.cwd());
+
   const actionCommand = env.OBOT_ACTION_COMMAND;
   const acpCommand = parseCommand(env.OBOT_ACP_COMMAND, user.acpCommand?.length ? user.acpCommand : DEFAULT_ACP_COMMAND);
   const runnerDiscoverCommand = env.OBOT_RUNNER_DISCOVER
@@ -353,7 +358,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     watchdogMs: Number(env.OBOT_WATCHDOG_MS ?? 300_000),
     leaseMs: Number(env.OBOT_LEASE_MS ?? 60_000),
     maxConcurrentRuns: Number(env.OBOT_MAX_CONCURRENT ?? 2),
-    workspaceRoot: env.OBOT_WORKSPACE_ROOT ?? (user.workspaceRoot ? expand(user.workspaceRoot) : process.cwd()),
+    workspaceRoot,
+    skillsRoot: env.OBOT_SKILLS_ROOT ?? (user.skillsRoot ? expand(user.skillsRoot) : join(workspaceRoot, ".obot/skills")),
     cliAllow: list(env.OBOT_CLI_ALLOW, user.cliAllow ?? ["opencode", "codex", "claude", "bun", "node"]),
     envAllow: list(env.OBOT_ENV_ALLOW, user.envAllow ?? ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,

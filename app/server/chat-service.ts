@@ -5,7 +5,8 @@ import type {
 import { CommandConflict, Ledger, agentSlug, hash, newId } from "./ledger.ts";
 import { COORDINATOR_SOUL, type InferenceProvider, type Turn } from "./providers.ts";
 import type { MemoryInjection, MemoryService } from "./memory.ts";
-import type { LeisureService } from "./leisure.ts";
+import type { SkillStore } from "./skills.ts";
+import type { EngagementService } from "./engagement.ts";
 
 export class IdempotencyMismatch extends Error {}
 export class TurnCancelled extends Error {}
@@ -129,7 +130,8 @@ export class ChatService {
     private readonly ledger: Ledger,
     private readonly provider: InferenceProvider,
     private readonly memory?: MemoryService,
-    private readonly leisure?: LeisureService,
+    private readonly skills?: SkillStore,
+    private readonly engagement?: EngagementService,
   ) {}
 
   /** Stop the live turn in a workspace. Returns idle when there is nothing to stop. */
@@ -241,23 +243,14 @@ export class ChatService {
       return this.ledger.messageById(replyEntryId)!;
     }
 
-    // Leisure search is deterministic at message time: it replies, stores the
-    // inferred profile facts, and schedules a decoupled follow-up.
-    const leisureReply = this.leisure?.handle({ workspace, room, text, inputId: id });
-    if (leisureReply) {
-      const replyEntryId = replyIdFor(id);
-      const message = this.ledger.completeChat(key, requestHash, {
-        id: replyEntryId, workspace, room, kind: "chat.agent", actor: coordinator,
-        text: leisureReply.text, cards: [{ kind: "markdown", text: leisureReply.text }], via,
-      });
-      this.onEvents?.([message.event]);
-      this.#closeRound(workspace, room, turnId, ownerAt);
-      return this.ledger.messageById(replyEntryId)!;
-    }
-
     // Ordinary language can carry a durable memory without a command prefix:
     // "always", "never", "from now on", preferences and frustration.
     this.memory?.observeOwnerMessage(workspace, text, id);
+
+    // Generic profile facts (a vehicle, a home ZIP) can carry one proactive
+    // follow-up. The server does not decide the subject; the agent does.
+    const facts = this.memory?.observeProfile(workspace, text, id) ?? [];
+    if (facts.length > 0) this.engagement?.afterFacts(workspace, facts);
 
     const roomRow = this.ledger.getRoom(room);
     if (!roomRow) throw new Error("unknown room");
@@ -503,6 +496,7 @@ export class ChatService {
       });
       const system = [
         agent.soul.text,
+        this.skills?.inject(agent) ?? "",
         agent.id === coordinator ? COORDINATOR_SOUL : "",
         `You are in the room "${row.name}" with the owner and these agents: ${roster.join("; ")}.`,
         agent.id === row.lead ? "You lead this room: answer when no one is mentioned." : "",

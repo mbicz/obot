@@ -102,6 +102,37 @@ export function inferMemory(text: string): MemoryIntent | undefined {
   return undefined;
 }
 
+/**
+ * Generic profile facts inferred from ordinary language. The server knows about
+ * durable shapes (a vehicle, a home ZIP), not about any domain such as camping.
+ */
+export interface ProfileFact {
+  path: string;
+  text: string;
+  scope: Scope;
+}
+
+export function inferProfile(text: string): ProfileFact[] {
+  const facts: ProfileFact[] = [];
+  const vehicle = /\b(campervan|motorhome|rv|trailer|travel trailer)\b[^.]{0,40}?\b(\d{1,2})\s*(?:ft|feet|foot|'|")?/i.exec(text);
+  if (vehicle) {
+    facts.push({
+      path: "person/vehicle",
+      text: `Owns a ${vehicle[2]}-ft ${vehicle[1]!.toLowerCase()}.`,
+      scope: { kind: "person", person: "owner" },
+    });
+  }
+  const zip = /\b(\d{5})\b/.exec(text);
+  if (zip) {
+    facts.push({
+      path: "person/location",
+      text: `Lives near ZIP ${zip[1]}.`,
+      scope: { kind: "person", person: "owner" },
+    });
+  }
+  return facts;
+}
+
 /** A local, deterministic memory store over the ledger's notes table. */
 export class MemoryService {
   readonly #dreaming = new Map<WorkspaceId, Promise<Consolidation>>();
@@ -160,6 +191,11 @@ export class MemoryService {
     const intent = inferMemory(text);
     if (!intent) return undefined;
     return { note: this.remember(workspace, intent.text, inputId), reason: intent.reason };
+  }
+
+  /** Store generic profile facts inferred from the same message. */
+  observeProfile(workspace: WorkspaceId, text: string, inputId?: string): Note[] {
+    return inferProfile(text).map((fact) => this.rememberFact(workspace, fact.path, fact.text, fact.scope, inputId));
   }
 
   /** Retire matching owner notes. This is the only path that forgets a pinned note. */

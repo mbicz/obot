@@ -74,8 +74,8 @@ workspace or starts empty.
   preferences and frustration become pinned, cited notes. There are no memory
   buttons in the room.
 - **Dreaming is background.** A periodic cycle consolidates notes, cites ledger
-  entries, and never drops what the owner pinned. A repeated manual operation
-  can become a pinned skill note with instructions.
+  entries, and never drops what the owner pinned. Repeated manual work can
+  become a skill bundle the agent injects into later sessions.
 - **Motivation is decoupled.** Profile facts inferred at message time can carry
   a durable follow-up (`OBOT_ENGAGE`): the *what to ask* is decided when the
   memory forms, and a check trigger wakes it later.
@@ -119,13 +119,14 @@ replaceable. See [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md).
 ## Gates
 
 ```sh
-bun test --cwd app
+bun run --cwd app check          # typecheck + tests on every compile
 bun run --cwd app e2e
+bun run --cwd app/studio check   # typecheck + build
 bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **70 app tests / 415 assertions**, **66 app e2e checks**, **65
+Current results: **72 app tests / 418 assertions**, **66 app e2e checks**, **65
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 
@@ -145,6 +146,7 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_CLI` | `opencode` | CLI harness: `opencode`, `codex` or `claude` |
 | `OBOT_RUNTIME` | `completion` | Task runtime: `fake`, `completion`, `acp`, `cli` |
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
+| `OBOT_SKILLS_ROOT` | `<workspaceRoot>/.obot/skills` | Directory of injectable skill bundles |
 | `OBOT_ENGAGE` | `suggest` | Proactive follow-up: `off`, `suggest` or `act` |
 | `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before a proactive follow-up wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |

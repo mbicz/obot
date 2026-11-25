@@ -1,85 +1,97 @@
-# The camping demo: memory, motivation and a skill
+# The camping demo: a skill, not server code
 
-This is a two-minute demo that proves three claims at once:
+The server knows nothing about camping. It lists skill bundles, injects a
+skill's `SKILL.md` into an agent's prompt, and stores generic profile memory.
+The Reserve California catalog, parser and search live in the skill:
 
-1. The agent infers durable profile facts from ordinary language, with citations.
-2. It forms the intention to follow up at memory time, not when the follow-up fires.
-3. A dream cycle turns a repeated manual operation into a skill.
+```
+skills/skill_reserve_california/
+  SKILL.md
+  search.ts
+  campgrounds.json
+```
 
 ## Run
 
+The agent must run the skill's script, so use a harness provider, not a pure
+completion provider.
+
+Server:
+
 ```sh
-OBOT_PROVIDER=litellm \
-OBOT_ENGAGE=suggest \
-OBOT_ENGAGE_DELAY_MS=120000 \
+OBOT_SKILLS_ROOT=skills \
+OBOT_PROVIDER=cli \
+OBOT_CLI=opencode \
+OBOT_WORKSPACE_ROOT=. \
 bun run --cwd app server
 ```
 
-`OBOT_ENGAGE` is the engagement level:
+Desktop app (the packaged bundle ships `skills/` next to the server binary):
 
-| Value | Behaviour |
-|---|---|
-| `off` | Store facts, never schedule a follow-up. |
-| `suggest` | Store facts and schedule a durable check that asks later (default). |
-| `act` | Store facts and wake the follow-up immediately. |
+```sh
+OBOT_PROVIDER=cli OBOT_CLI=opencode open app/desktop/release/obot.app
+```
 
-`OBOT_ENGAGE_DELAY_MS` is how long the agent waits before it brings the topic up
-again. Use `120000` for a demo, `86400000` for a real day.
+Attach the skill to the coordinator once:
+
+```sh
+WS=$(curl -s http://127.0.0.1:8787/v1/workspaces | sed -n 's/.*"id":"\(ws_[^"]*\)".*/\1/p' | head -1)
+COORDINATOR=$(curl -s "http://127.0.0.1:8787/v1/agents?workspace=$WS" | sed -n 's/.*"id":"\(agt_coord_[^"]*\)".*/\1/p' | head -1)
+curl -X PUT "http://127.0.0.1:8787/v1/agents/$COORDINATOR/manifest" \
+  -H 'content-type: application/json' \
+  -d '{"skills":["skill_reserve_california"]}'
+```
+
+The manifest call preserves the existing subscriptions, plugins and handlers.
 
 ## 1. Ask
 
-In the Lobby:
-
 > I'm searching for camping 200 mi near 94901. I have a campervan (21")
 
-The agent answers from the Reserve California demo catalog: campsites within
-200 miles of San Rafael that accept a 21-foot rig, with distance, hookups and a
-link. It also says what it saved.
-
-## 2. Watch the memory form
-
-Open **Memory**. Three facts appear immediately, each citing the owner message:
+The server stores two generic profile facts at message time:
 
 - `person/vehicle` — Owns a 21-ft campervan.
-- `person/home` — Lives near ZIP 94901 (San Rafael, CA).
-- `person/leisure` — Looks for camping within 200 mi of home.
+- `person/location` — Lives near ZIP 94901.
 
-The citation chip is the ledger entry that produced the fact. This is inferred
-at message time, not when a later question is asked.
+It does not know what to do with them. If `OBOT_ENGAGE` is `suggest` (default),
+it creates one generic follow-up task and a check trigger due at
+`OBOT_ENGAGE_DELAY_MS`. The agent decides the question later.
 
-## 3. Show the decoupled intention
+## 2. The agent runs the skill
 
-Open **Schedules & triggers**. A `check` trigger is already there:
+The coordinator's prompt contains the skill's `SKILL.md`. The agent runs:
 
-> New profile: 21-ft campervan near San Rafael, CA; ask about leisure ideas.
+```sh
+bun skills/skill_reserve_california/search.ts --zip 94901 --radius 200 --length 21
+```
 
-It points at a durable task with the goal of asking whether the owner wants
-campsite or hiking ideas, and it has a due time set when the memory was written.
-The owner did not ask for this. When the due time arrives, the ambient loop adds
-the check to the task and wakes the coordinator; the question lands in **Needs
-you** (or the task timeline). Nothing about the question is computed at fire
-time — the *what* was inferred when the memory formed.
+The script prints JSON with campsites within 200 miles that fit a 21-ft rig.
+The agent turns that into the reply. The server never imports `search.ts` or
+`campgrounds.json`.
 
-## 4. Dream turns the manual search into a skill
+## 3. Memory and motivation are separate
 
-Open **Memory** and press **Dream now**. The dream cycle sees the observation
-`manual campsite search: ZIP 94901, 200 mi, 21-ft campervan` and stages a skill:
+The facts are durable notes with citations. The follow-up is a durable task plus
+a `check` trigger. The *what to ask* is fixed when the memory forms; the trigger
+only wakes it later. `OBOT_ENGAGE=off` stores facts without a follow-up;
+`OBOT_ENGAGE=act` wakes immediately.
 
-> Skill: campsite search. When the owner asks for campsites near home, use the
-> Reserve California adapter with the saved home ZIP and vehicle length, filter
-> by radius and max RV length, and cite the profile notes. Prefer parks with
-> hookups for a campervan.
+## 4. Skills can be created
 
-Adopt it. The note is pinned, path `skill/campsite-search`, and cites the manual
-search observation. The next search can follow the instruction instead of being
-manual.
+A skill is just a directory with `SKILL.md`. An agent with write access can
+create one during a run:
+
+```sh
+mkdir -p skills/skill_reserve_california
+# write SKILL.md, search.ts, campgrounds.json
+```
+
+`GET /v1/skills` lists it immediately. Attach it to an agent and the next run
+injects it. The server's only role is discovery and injection.
 
 ## What is real and what is demo
 
-- The ledger, notes, citations, check trigger, task, attention and consolidation
-  are real durable rows.
-- The Reserve California catalog is a local demo adapter: distances and rig
-  limits are representative, availability is not live. The reply says so.
-- The skill is a pinned memory note with instructions, not a packaged
-  `SKILL.md` bundle. That is the smallest honest step; packaging skills is a
-  later slice.
+- The ledger, notes, citations, check trigger, task and consolidation are real.
+- The skill bundle is a local demo catalog. Availability is not live; the
+  script says so.
+- The server has no camping constants, parsers or search code.

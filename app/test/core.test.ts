@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeModel, loadConfig, type Config } from "../server/config.ts";
@@ -11,8 +11,9 @@ import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRun
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
-import { MemoryService, inferMemory } from "../server/memory.ts";
-import { LeisureService, parseLeisure, searchCampsites } from "../server/leisure.ts";
+import { MemoryService, inferMemory, inferProfile } from "../server/memory.ts";
+import { SkillStore } from "../server/skills.ts";
+import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
 import { normalizeSourceEvent } from "../server/sources.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
@@ -50,6 +51,7 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     engageDelayMs: 60_000,
     authRequired: false,
     workspaceRoot: dir,
+    skillsRoot: join(dir, ".obot/skills"),
     cliAllow: ["bun"],
     envAllow: ["PATH", "HOME", "LANG", "TERM", "USER"],
     ...patch,
@@ -780,66 +782,78 @@ describe("memory and dreaming", () => {
   });
 });
 
-describe("leisure, profile memory and proactive engagement", () => {
-  test("parses a campsite request and filters by radius and rig length", () => {
-    const request = parseLeisure('I am searching for camping 200 mi near 94901. I have a campervan (21")');
-    expect(request?.zip).toBe("94901");
-    expect(request?.city).toBe("San Rafael, CA");
-    expect(request?.radiusMi).toBe(200);
-    expect(request?.vehicleFt).toBe(21);
-    const hits = searchCampsites(request!);
-    expect(hits.length).toBeGreaterThan(0);
-    expect(hits.every((hit) => hit.distanceMi <= 200 && hit.maxRvFt >= 21)).toBe(true);
+describe("skills, generic profile memory and engagement", () => {
+  test("a disk skill is listed and injected into an agent prompt", () => {
+    const dir = tmp();
+    const skillsRoot = join(dir, "skills");
+    mkdirSync(join(skillsRoot, "skill_demo"), { recursive: true });
+    writeFileSync(join(skillsRoot, "skill_demo", "SKILL.md"), "# Demo skill\n\nRun demo.ts.\n");
+    writeFileSync(join(skillsRoot, "skill_demo", "demo.ts"), "console.log('ok');\n");
+    const store = new SkillStore(skillsRoot);
+    const bundle = store.get("skill_demo");
+    expect(bundle?.name).toBe("Demo skill");
+    expect(bundle?.files).toContain("demo.ts");
+
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Skills", "app");
+    const agent = ledger.createAgent({ workspace: ws.id, name: "Skilled", soul: "Use skills.", skills: ["skill_demo" as never] });
+    const injected = store.inject(agent);
+    expect(injected).toContain("Demo skill");
+    expect(injected).toContain("Run demo.ts");
+    expect(store.list().length).toBe(1);
   });
 
-  test("a leisure message stores profile facts and schedules a decoupled follow-up", async () => {
+  test("the skill script searches by radius and rig length", () => {
+    const script = join(APP_DIR, "..", "skills", "skill_reserve_california", "search.ts");
+    const run = Bun.spawnSync(["bun", script, "--zip", "94901", "--radius", "200", "--length", "21"]);
+    expect(run.exitCode).toBe(0);
+    const out = JSON.parse(run.stdout.toString()) as {
+      city: string;
+      campsites: Array<{ name: string; distanceMi: number; maxRvFt: number }>;
+    };
+    expect(out.city).toBe("San Rafael, CA");
+    expect(out.campsites.length).toBeGreaterThan(0);
+    expect(out.campsites.every((camp) => camp.distanceMi <= 200 && camp.maxRvFt >= 21)).toBe(true);
+    expect(out.campsites.some((camp) => camp.name === "China Camp State Park")).toBe(true);
+  });
+
+  test("generic profile facts are inferred without domain knowledge", () => {
+    const facts = inferProfile('I have a campervan (21") near 94901');
+    expect(facts.some((fact) => fact.path === "person/vehicle" && /21-ft campervan/.test(fact.text))).toBe(true);
+    expect(facts.some((fact) => fact.path === "person/location" && /94901/.test(fact.text))).toBe(true);
+    expect(inferProfile("what is the weather?")).toEqual([]);
+  });
+
+  test("a new profile fact schedules one generic follow-up", () => {
     const dir = tmp();
     const cfg = config(dir, { engage: "suggest", engageDelayMs: 60_000 });
     const ledger = ledgerFor(dir);
     const memory = new MemoryService(ledger);
-    const leisure = new LeisureService(ledger, memory, cfg);
-    const chat = new ChatService(ledger, provider, memory, leisure);
-    const ws = ledger.createWorkspace("Camping", "app");
-    const lobby = ledger.ensureLobby(ws.id);
-
-    const reply = await chat.submit({
-      id: "in_camp", workspace: ws.id, room: lobby.id,
-      text: 'I am searching for camping 200 mi near 94901. I have a campervan (21")', via: "api",
+    const engagement = new EngagementService(ledger, cfg);
+    const ws = ledger.createWorkspace("Follow", "app");
+    const input = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "chat.owner", actor: "owner", text: 'I have a campervan (21") near 94901',
     });
-    expect(reply.text).toContain("China Camp");
-    expect(reply.text).toContain("campervan");
-
-    const notes = ledger.listNotes({ workspace: ws.id }).data;
-    expect(notes.some((note) => note.path === "person/vehicle" && /21-ft/.test(note.text))).toBe(true);
-    expect(notes.some((note) => note.path === "person/home" && /San Rafael/.test(note.text))).toBe(true);
-    expect(notes.filter((note) => note.path.startsWith("person/")).every((note) => note.cites.length > 0)).toBe(true);
-
+    const facts = memory.observeProfile(ws.id, 'I have a campervan (21") near 94901', input.id);
+    expect(facts.length).toBe(2);
+    engagement.afterFacts(ws.id, facts);
     const checks = ledger.listTriggers({ workspace: ws.id }).data.filter((trigger) => trigger.kind === "check");
     expect(checks.length).toBe(1);
     const check = checks[0] as Extract<Trigger, { kind: "check" }>;
-    expect(check.reason).toContain("campervan");
+    expect(check.reason).toContain("21-ft campervan");
     expect(Date.parse(check.at)).toBeGreaterThan(Date.now() + 30_000);
-
-    const consolidation = await memory.dream(ws.id, "manual", { autoAdopt: true });
-    expect(consolidation.state).toBe("adopted");
-    const skill = ledger.listNotes({ workspace: ws.id }).data.find((note) => note.path === "skill/campsite-search");
-    expect(skill?.text).toContain("Skill: campsite search");
-    expect(skill?.cites.length).toBeGreaterThan(0);
   });
 
-  test("engagement off stores facts but schedules nothing", async () => {
+  test("engagement off stores facts but schedules nothing", () => {
     const dir = tmp();
     const cfg = config(dir, { engage: "off" });
     const ledger = ledgerFor(dir);
     const memory = new MemoryService(ledger);
-    const chat = new ChatService(ledger, provider, memory, new LeisureService(ledger, memory, cfg));
+    const engagement = new EngagementService(ledger, cfg);
     const ws = ledger.createWorkspace("Quiet", "app");
-    const lobby = ledger.ensureLobby(ws.id);
-    await chat.submit({
-      id: "in_quiet", workspace: ws.id, room: lobby.id,
-      text: "camping 50 mi near 94901 campervan 21 ft", via: "api",
-    });
-    expect(ledger.listNotes({ workspace: ws.id }).data.some((note) => note.path === "person/vehicle")).toBe(true);
+    const facts = memory.observeProfile(ws.id, "campervan 21 ft near 94901");
+    expect(facts.length).toBe(2);
+    engagement.afterFacts(ws.id, facts);
     expect(ledger.listTriggers({ workspace: ws.id }).data.some((trigger) => trigger.kind === "check")).toBe(false);
   });
 });
@@ -1457,6 +1471,16 @@ describe("external provider config", () => {
     expect(loaded.local).toEqual({ base: "http://127.0.0.1:9090/v1", model: "small-local", key: "tok-123" });
     expect(loaded.cliPresets?.["custom-harness"]?.env).toEqual({ HARNESS_FLAG: "yes" });
     expect(activeModel(loaded)).toBe("vendor/model-x");
+
+    // Skills default to the workspace's .obot/skills directory and can be
+    // pointed elsewhere by config or environment.
+    expect(loaded.skillsRoot).toBe(join(loaded.workspaceRoot, ".obot/skills"));
+    const skillDir = join(dir, "skills");
+    const skillsCfgPath = join(dir, "skills-config.json");
+    writeFileSync(skillsCfgPath, JSON.stringify({ workspaceRoot: dir, skillsRoot: skillDir }));
+    expect(loadConfig({ configPath: skillsCfgPath, env: {} }).skillsRoot).toBe(skillDir);
+    expect(loadConfig({ configPath: skillsCfgPath, env: { OBOT_SKILLS_ROOT: join(dir, "env-skills") } }).skillsRoot)
+      .toBe(join(dir, "env-skills"));
 
     // Environment overrides beat config file values.
     const overridden = loadConfig({
