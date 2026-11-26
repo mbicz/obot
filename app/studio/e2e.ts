@@ -564,6 +564,8 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="task-row"]'), 10_000, "task row");
   check("studio creates a durable task", Boolean(document.querySelector('[data-testid="task-row"]')));
+  await waitFor(() => document.querySelector('[data-testid="task-brief"]'), 10_000, "task brief");
+  check("studio shows the task brief", true);
 
   // A loop task keeps running until satisfied, then asks the owner when its budget ends.
   const loopTask = await json<{ id: string }>(`${api}/v1/tasks`, {

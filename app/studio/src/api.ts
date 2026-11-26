@@ -80,6 +80,17 @@ export interface TaskDetail extends Task {
   session?: Session;
 }
 
+export interface TaskBrief {
+  task: string;
+  goal: string;
+  state: string;
+  role: string;
+  contracts: Task["contracts"];
+  subscriptions: Task["subscriptions"];
+  entries: Array<{ seq: number; kind: string; text: string; at?: string }>;
+  memory: Note[];
+}
+
 export interface TranscriptEntry {
   seq: number;
   session: Session["ref"];
@@ -366,6 +377,10 @@ export class ApiClient {
 
   task(task: Task["id"]): Promise<TaskDetail> {
     return this.get<TaskDetail>(`/v1/tasks/${encodeURIComponent(task)}`);
+  }
+
+  taskBrief(task: Task["id"]): Promise<TaskBrief> {
+    return this.get<TaskBrief>(`/v1/tasks/${encodeURIComponent(task)}/brief`);
   }
 
   taskAction(

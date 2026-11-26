@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Run, Task, Workspace } from "../../../../contract/index.ts";
-import type { ApiClient, TaskDetail, TranscriptEntry } from "../api.ts";
+import type { ApiClient, TaskBrief, TaskDetail, TranscriptEntry } from "../api.ts";
 import { Empty, ErrorLine, StateBadge, formatTime, shortId, usePolling } from "../ui.tsx";
 
 interface TasksPageProps {
@@ -20,6 +20,7 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   const [maxRounds, setMaxRounds] = useState("5");
   const [priority, setPriority] = useState<Task["priority"]>("normal");
   const [detail, setDetail] = useState<TaskDetail>();
+  const [brief, setBrief] = useState<TaskBrief>();
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -33,13 +34,15 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   useEffect(() => {
     if (!selectedTask) {
       setDetail(undefined);
+      setBrief(undefined);
       setTranscript([]);
       return;
     }
     let cancelled = false;
-    void api.task(selectedTask).then(async (next) => {
+    void Promise.all([api.task(selectedTask), api.taskBrief(selectedTask)]).then(async ([next, nextBrief]) => {
       if (cancelled) return;
       setDetail(next);
+      setBrief(nextBrief);
       const latest = next.runs[0];
       const entries = latest ? (await api.transcript(latest.id)).data : [];
       if (!cancelled) setTranscript(entries);
@@ -130,12 +133,17 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
           ))}
         </div>
       </section>
-      <TaskInspector detail={detail} transcript={transcript} onClose={() => onSelectTask(undefined)} />
+      <TaskInspector detail={detail} brief={brief} transcript={transcript} onClose={() => onSelectTask(undefined)} />
     </div>
   );
 }
 
-function TaskInspector({ detail, transcript, onClose }: { detail?: TaskDetail; transcript: TranscriptEntry[]; onClose: () => void }) {
+function TaskInspector({ detail, brief, transcript, onClose }: {
+  detail?: TaskDetail;
+  brief?: TaskBrief;
+  transcript: TranscriptEntry[];
+  onClose: () => void;
+}) {
   if (!detail) return <aside className="inspector"><Empty>Select a task for runs, session and transcript.</Empty></aside>;
   return (
     <aside className="inspector" data-testid="task-detail">
@@ -143,6 +151,41 @@ function TaskInspector({ detail, transcript, onClose }: { detail?: TaskDetail; t
       <p className="item-meta">{shortId(detail.id)} · {shortId(detail.agent)} · {detail.role}</p>
       {loopLabel(detail) && <div className="key-value"><span>Loop</span><span>{loopLabel(detail)}</span></div>}
       {detail.session && <div className="key-value"><span>Session</span><span>{shortId(detail.session.ref)} · {detail.session.runtime.kind}</span></div>}
+
+      {brief && (
+        <details className="task-truth" data-testid="task-brief">
+          <summary>Brief <span className="meta-faint">{brief.entries.length} entries</span></summary>
+          <div className="key-value"><span>Goal</span><span>{brief.goal}</span></div>
+          <div className="key-value"><span>State</span><span>{brief.state}</span></div>
+          <div className="key-value"><span>Role</span><span>{brief.role}</span></div>
+          <h4>Contracts</h4>
+          {brief.contracts.length === 0 ? <Empty>No completion contract.</Empty> : brief.contracts.map((contract, index) => (
+            <div className="key-value" key={index}><span>{contract.kind}</span><code>{JSON.stringify(contract)}</code></div>
+          ))}
+          <h4>Subscriptions</h4>
+          {brief.subscriptions.length === 0 ? <Empty>No thread subscriptions.</Empty> : (
+            <div className="profile-chips">{brief.subscriptions.map((thread) => <code key={thread}>{thread}</code>)}</div>
+          )}
+          <h4>Recent entries</h4>
+          {brief.entries.length === 0 ? <Empty>No entries.</Empty> : brief.entries.slice(-8).map((entry) => (
+            <div className="transcript-entry" key={entry.seq}><span>{entry.kind}</span><pre>{entry.text}</pre></div>
+          ))}
+          <h4>Memory</h4>
+          {brief.memory.length === 0 ? <Empty>No workspace notes.</Empty> : brief.memory.map((note) => (
+            <div className="key-value" key={note.id}><code>{note.path}</code><span>{note.text}</span></div>
+          ))}
+        </details>
+      )}
+
+      {detail.children.length > 0 && (
+        <details className="task-truth" data-testid="task-children">
+          <summary>Children <span className="meta-faint">{detail.children.length}</span></summary>
+          {detail.children.map((child) => (
+            <div className="key-value" key={child.id}><StateBadge state={child.state} /><span>{child.goal}</span></div>
+          ))}
+        </details>
+      )}
+
       <h4>Runs</h4>
       <div className="run-list">
         {detail.runs.length === 0 ? <Empty>No runs yet.</Empty> : detail.runs.map((run) => <RunRow key={run.id} run={run} />)}

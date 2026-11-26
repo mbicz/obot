@@ -1763,3 +1763,23 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   .nav-more .more-nav { flex-direction: row; flex-wrap: wrap; padding-left: 0; }
   .room-main { padding: 14px 14px 0; }
 }
+
+/* ───────── task truth ───────── */
+.task-truth { margin: 10px 0; border-top: 1px solid var(--line); padding-top: 6px; }
+.task-truth summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.task-truth summary::-webkit-details-marker { display: none; }
+.task-truth[open] summary { color: var(--text); }
+.task-truth > * { margin-top: 6px; }
