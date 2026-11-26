@@ -816,6 +816,22 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent);
   background: var(--surface); border-radius: 22px;
   box-shadow: var(--inset-deep);
 }
+.composer { flex-direction: column; align-items: stretch; gap: 6px; }
+.composer-row { display: flex; align-items: flex-end; gap: 10px; }
+.composer-row textarea { flex: 1; min-width: 0; }
+.attach {
+  display: grid; place-items: center; flex: none;
+  width: 32px; height: 32px; border-radius: 10px;
+  color: var(--faint); cursor: pointer; font-size: 18px; line-height: 1;
+}
+.attach:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.attachment-chip {
+  display: flex; align-items: center; gap: 8px; align-self: flex-start;
+  padding: 4px 10px; border-radius: 10px;
+  border: 1px solid var(--line); font-size: 11px; color: var(--muted);
+}
+.attachment-chip button { border: 0; background: transparent; color: var(--faint); cursor: pointer; font-size: 14px; }
+.md-image { display: block; max-width: 100%; max-height: 320px; margin: 6px 0; border-radius: 10px; border: 1px solid var(--line); }
 .composer textarea { min-height: 42px; max-height: 160px; padding: 9px 8px; border: 0; background: transparent; box-shadow: none; resize: none; }
 .composer textarea:focus { box-shadow: none; }
 .composer .send {

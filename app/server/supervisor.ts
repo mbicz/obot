@@ -8,6 +8,7 @@ import { compileBrief, compileDelta, correctivePrompt, dispositionInstructions, 
 import { parseDisposition, toDisposition, type AgentDisposition } from "./domain.ts";
 import type { Config } from "./config.ts";
 import type { SkillStore } from "./skills.ts";
+import { causeCard, causeFromEnv } from "./cause.ts";
 
 export { defaultChoices };
 
@@ -564,9 +565,13 @@ export class Supervisor {
         actor: task.agent,
         text: body.slice(0, 4_000),
       });
-      const cards = attention
-        ? [{ kind: "approval" as const, attention: attention.id, question: attention.question, options: attention.options ?? [] }]
-        : [{ kind: "markdown" as const, text: body }];
+      const cause = causeFromEnv(task.env);
+      const cards = [
+        ...(attention
+          ? [{ kind: "approval" as const, attention: attention.id, question: attention.question, options: attention.options ?? [] }]
+          : [{ kind: "markdown" as const, text: body }]),
+        ...(cause ? [causeCard(cause)] : []),
+      ];
       this.ledger.appendFeedItem({
         workspace: task.workspace,
         agent: task.agent,
@@ -592,9 +597,14 @@ export class Supervisor {
       const entry = this.ledger.appendLedgerEntry({
         workspace: task.workspace, kind: "disposition", actor: task.agent, text: why.slice(0, 4_000),
       });
+      const cause = causeFromEnv(task.env);
       this.ledger.appendFeedItem({
         workspace: task.workspace, agent: task.agent, task: task.id, kind: "failed",
-        text: why.slice(0, 400), cards: [{ kind: "approval", attention: attention.id, question: attention.question, options: attention.options ?? [] }],
+        text: why.slice(0, 400),
+        cards: [
+          { kind: "approval", attention: attention.id, question: attention.question, options: attention.options ?? [] },
+          ...(cause ? [causeCard(cause)] : []),
+        ],
         urgency: "urgent", entry: entry.id,
       });
       this.#event("run.failed", task.id, ended.id, why);

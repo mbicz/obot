@@ -495,6 +495,16 @@ export class ApiClient {
     return this.delete<{ removed: boolean }>(`/v1/rooms/${encodeURIComponent(id)}`);
   }
 
+  uploadAttachment(body: { dataUrl: string; name?: string }): Promise<{ id: string; url: string; mime: string; bytes: number }> {
+    return this.post("/v1/attachments", body);
+  }
+
+  /** Same-origin URL for an <img>; the bearer token rides in the query. */
+  attachmentUrl(url: string): string {
+    if (!this.token) return `${this.base}${url}`;
+    return `${this.base}${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(this.token)}`;
+  }
+
   roomChat(room: RoomId): Promise<Page<ChatMessage>> {
     return this.get<Page<ChatMessage>>(`/v1/rooms/${encodeURIComponent(room)}/chat?tail=1&limit=100`);
   }

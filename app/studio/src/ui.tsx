@@ -143,9 +143,16 @@ export function Markdown({ text }: { text: string }): ReactNode {
   return <div className="md">{blocks}</div>;
 }
 
+let attachmentSrc: (url: string) => string = (url) => url;
+
+/** App wires this to the API client so local attachments carry the bearer token. */
+export function setAttachmentSrc(fn: (url: string) => string): void {
+  attachmentSrc = fn;
+}
+
 function inline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!\[[^\]]*\]\(([^)\s]+)\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
@@ -153,8 +160,21 @@ function inline(text: string): ReactNode[] {
     const token = match[0];
     if (token.startsWith("`")) {
       nodes.push(<code key={nodes.length}>{token.slice(1, -1)}</code>);
-    } else {
+    } else if (token.startsWith("**")) {
       nodes.push(<strong key={nodes.length}>{token.slice(2, -2)}</strong>);
+    } else {
+      const url = match[2]!;
+      const alt = /^!\[([^\]]*)\]/.exec(token)?.[1] ?? "";
+      nodes.push(
+        <img
+          key={nodes.length}
+          className="md-image"
+          src={attachmentSrc(url)}
+          alt={alt}
+          loading="lazy"
+          data-testid="chat-image"
+        />,
+      );
     }
     last = pattern.lastIndex;
   }

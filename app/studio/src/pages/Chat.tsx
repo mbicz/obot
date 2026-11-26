@@ -35,6 +35,8 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
 }) {
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [attachment, setAttachment] = useState<{ url: string; name: string } | undefined>(undefined);
+  const [uploading, setUploading] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [newMembers, setNewMembers] = useState<Agent["id"][]>([]);
@@ -150,7 +152,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     if (!text || sending) return;
     setStreamed("");
     if (room.name === "New ask") {
-      const title = text.replace(/\s+/g, " ").trim().slice(0, 60);
+      const title = text.replace(/!\[[^\]]*\]\([^)\s]+\)/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "Image";
       void api.updateRoom(room.id, { name: title })
         .then((updated) => onRenameRoom(updated.id, updated.name))
         .catch(() => {});
@@ -181,9 +183,36 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     }
   };
 
-  const send = () => sendText(draft);
+  /** Markdown attachment syntax keeps the ledger small; the server resolves it. */
+  const outgoing = (text: string): string =>
+    attachment ? `${text}\n\n![${attachment.name}](${attachment.url})`.trim() : text;
+
+  const send = () => {
+    const text = outgoing(draft);
+    if (!text.trim() || sending) return;
+    sendText(text);
+    setAttachment(undefined);
+  };
   const live = Boolean(active || pending);
   const liveAhp = Boolean(ahp && ahpStatus === "connected" && !preferRest);
+
+  const attachImage = (file?: File) => {
+    if (!file) return;
+    setError(undefined);
+    setUploading(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      void api.uploadAttachment({ dataUrl: String(reader.result ?? ""), name: file.name })
+        .then((stored) => setAttachment({ url: stored.url, name: file.name }))
+        .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+        .finally(() => setUploading(false));
+    };
+    reader.onerror = () => {
+      setUploading(false);
+      setError("Could not read that image.");
+    };
+    reader.readAsDataURL(file);
+  };
 
   /**
    * Steering is an interrupt plus a corrected turn. AHP gets an explicit
@@ -191,8 +220,8 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
    * the host aborts the live generation and treats the new text as a correction.
    */
   const steer = () => {
-    const text = draft.trim();
-    if (!text || sending || stopping) return;
+    const text = outgoing(draft.trim());
+    if (!text.trim() || sending || stopping) return;
     setStreamed("");
     if (ackTimer.current) clearTimeout(ackTimer.current);
     if (liveAhp && active) {
@@ -203,6 +232,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
         ahp!.cancelTurn(active.id);
         ahp!.startTurn(turn.id, text, { steered: true });
         setDraft("");
+        setAttachment(undefined);
         setPending(turn);
         setRestNote("Steering the live turn…");
       } catch {
@@ -211,6 +241,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
       return;
     }
     void sendRest(text, undefined, "steer");
+    setAttachment(undefined);
   };
 
   const stop = () => {
@@ -426,23 +457,43 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
 
         <ErrorLine>{error ?? polling.error}</ErrorLine>
         <form className="composer" onSubmit={submit} data-testid="chat-form">
-          <textarea
-            ref={inputRef}
-            data-testid="chat-input"
-            value={draft}
-            rows={1}
-            placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention`}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (live) steer(); else send(); }
-            }}
-          />
-          {live && (
-            <button type="button" className="send stop" data-testid="chat-stop" onClick={stop} disabled={stopping} aria-label="Stop the live turn">Stop</button>
+          {attachment && (
+            <div className="attachment-chip" data-testid="chat-attachment">
+              <span>{attachment.name}</span>
+              <button type="button" aria-label="Remove attachment" onClick={() => setAttachment(undefined)}>×</button>
+            </div>
           )}
-          <button type="submit" className="send" data-testid="chat-send" disabled={sending || stopping || !draft.trim()} aria-label={live ? "Steer the live turn" : "Send message"}>
-            {live ? "Steer" : "Send"}
-          </button>
+          <div className="composer-row">
+            <label className="attach" data-testid="chat-attach" title="Attach an image">
+              {uploading ? "…" : "+"}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                hidden
+                onChange={(event) => {
+                  attachImage(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+            <textarea
+              ref={inputRef}
+              data-testid="chat-input"
+              value={draft}
+              rows={1}
+              placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention`}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (live) steer(); else send(); }
+              }}
+            />
+            {live && (
+              <button type="button" className="send stop" data-testid="chat-stop" onClick={stop} disabled={stopping} aria-label="Stop the live turn">Stop</button>
+            )}
+            <button type="submit" className="send" data-testid="chat-send" disabled={sending || stopping || uploading || (!draft.trim() && !attachment)} aria-label={live ? "Steer the live turn" : "Send message"}>
+              {live ? "Steer" : "Send"}
+            </button>
+          </div>
         </form>
         {(restNote || live) && <div className="composer-hint">{restNote || "Enter to steer · Stop to cancel"}</div>}
       </div>

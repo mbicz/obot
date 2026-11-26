@@ -93,7 +93,7 @@ add surface without proving the ledger's value.
 | P0 | Live token deltas for a room | done (`ChatStreamHub`, `/v1/rooms/{id}/stream`, `Chat.tsx`) |
 | P0 | Task inspector: contracts, brief, children | done (`Tasks.tsx`, `/v1/tasks/{id}/brief`) |
 | P0 | Activity shows the wake cause: source, subscription, trigger, decision | next (`FeedItem`, ambient disposition) |
-| P1 | Image input: composer attachment, provider content parts, chat rendering | next (`Turn`, `providers.ts`, `Chat.tsx`) |
+| P1 | Image input: composer attachment, provider content parts, chat rendering | done (`/v1/attachments`, `providers.ts`, `Chat.tsx`) |
 | P1 | Skill authoring + git commit view + refresh button | next (`skills.ts`, new Skills page) |
 | P1 | Slack channel adapter with link codes | next (`sources.ts`, `ambient.ts`) |
 | P1 | Calendar/Drive/Notion command connectors | next (`mail.ts` generalizes to `poll.ts`) |

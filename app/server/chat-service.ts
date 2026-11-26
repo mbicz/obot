@@ -3,7 +3,7 @@ import type {
   Agent, ChatMessage, RoleId, Room, RoomId, ServerEvent, Task, WorkspaceId,
 } from "../../contract/index.ts";
 import { CommandConflict, Ledger, agentSlug, hash, newId } from "./ledger.ts";
-import { COORDINATOR_SOUL, type InferenceProvider, type Turn } from "./providers.ts";
+import { COORDINATOR_SOUL, extractImages, type InferenceProvider, type Turn } from "./providers.ts";
 import type { MemoryInjection, MemoryService } from "./memory.ts";
 import type { SkillStore } from "./skills.ts";
 import type { EngagementService } from "./engagement.ts";
@@ -134,6 +134,8 @@ export class ChatService {
     private readonly memory?: MemoryService,
     private readonly skills?: SkillStore,
     private readonly engagement?: EngagementService,
+    /** Resolves local attachment URLs to data URLs for model input. */
+    private readonly attachments?: (urls: string[]) => string[],
   ) {}
 
   /** Stop the live turn in a workspace. Returns idle when there is nothing to stop. */
@@ -525,8 +527,10 @@ export class ChatService {
       const turns: Turn[] = [{ role: "system", text: system }];
       if (injection?.text) turns.push({ role: "system", text: injection.text });
       for (const message of history) {
-        if (message.from === "owner") turns.push({ role: "user", text: message.text });
-        else if (message.from === agent.id) turns.push({ role: "assistant", text: message.text });
+        if (message.from === "owner") {
+          const images = this.attachments?.(extractImages(message.text)) ?? [];
+          turns.push({ role: "user", text: message.text, ...(images.length ? { images } : {}) });
+        } else if (message.from === agent.id) turns.push({ role: "assistant", text: message.text });
         else {
           const speaker = this.ledger.getAgent(message.from);
           turns.push({ role: "user", text: `@${speaker?.chat.handles[0] ?? agentSlug(speaker?.name ?? "agent")}: ${message.text}` });

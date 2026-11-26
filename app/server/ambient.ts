@@ -7,6 +7,7 @@ import { Ledger, newId } from "./ledger.ts";
 import type { InferenceProvider } from "./providers.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { cronNext } from "./ledger.ts";
+import { causeCard, causeEnv, type WakeCause } from "./cause.ts";
 
 const at = (): string => new Date().toISOString();
 
@@ -84,7 +85,9 @@ export class AmbientLoop {
         this.#advanceSchedule(trigger, now);
         continue;
       }
-      const task = await this.#startAction(trigger.action, trigger.workspace, "schedule");
+      const task = await this.#startAction(trigger.action, trigger.workspace, "schedule", {
+        kind: "schedule", trigger: trigger.id, detail: trigger.cron,
+      });
       if (task) {
         this.ledger.db.query("UPDATE firings SET task = ? WHERE id = ?").run(task.id, recorded.id);
       }
@@ -109,7 +112,10 @@ export class AmbientLoop {
         text: `Scheduled check: ${trigger.reason}`,
         source: { trust: "system", kind: "system" },
       });
-      this.ledger.updateTask(trigger.task, { state: "queued" });
+      this.ledger.updateTask(trigger.task, {
+        state: "queued",
+        env: { ...task.env, ...causeEnv({ kind: "check", trigger: trigger.id, detail: trigger.reason }) },
+      });
       this.ledger.advanceTrigger(trigger.id, null);
       await this.supervisor.startTask(this.ledger.getTask(trigger.task)!, "check");
     }
@@ -144,9 +150,16 @@ export class AmbientLoop {
           continue;
         }
         const goal = subscriptionGoal(subscription, envelope);
+        const cause: WakeCause = {
+          kind: "event",
+          source: envelope.source,
+          subscription: subscription.id,
+          event: envelope.id,
+          where: envelope.where,
+        };
         const task = subscription.handler === "orchestrator"
-          ? this.#spawnCoordinatorTask(workspace, agent, goal)
-          : this.#spawnTask(workspace, agent.id, goal, subscription.role ?? (agent.roles[0] ?? "role_worker") as never);
+          ? this.#spawnCoordinatorTask(workspace, agent, goal, cause)
+          : this.#spawnTask(workspace, agent.id, goal, subscription.role ?? (agent.roles[0] ?? "role_worker") as never, "normal", cause);
         if (subscription.mode === "queue") this.ledger.updateTask(task.id, { state: "queued" });
         else await this.supervisor.startTask(task, "event");
         started.push(task.id);
@@ -172,13 +185,18 @@ export class AmbientLoop {
     // Deterministic first: an explicit trigger or an addressed agent starts work with no model call.
     const explicit = matched.find((m) => m.explicit && m.trigger.action);
     if (explicit?.trigger.action) {
-      const task = await this.#startAction(explicit.trigger.action, workspace, "event");
+      const task = await this.#startAction(explicit.trigger.action, workspace, "event", {
+        kind: "event", trigger: explicit.trigger.id, event: envelope.id, where: envelope.where,
+      });
       return this.#dispose(envelope, workspace, { kind: "started", task: (task?.id ?? newId("task")) as TaskId, trigger: explicit.trigger.id });
     }
 
     if (envelope.addressed.length > 0) {
       const agent = envelope.addressed[0]!;
-      const task = this.#spawnTask(workspace, agent, envelope.text || `${envelope.kind} from ${envelope.where}`);
+      const task = this.#spawnTask(
+        workspace, agent, envelope.text || `${envelope.kind} from ${envelope.where}`, "role_worker", "normal",
+        { kind: "event", event: envelope.id, where: envelope.where },
+      );
       await this.supervisor.startTask(task, "event");
       return this.#dispose(envelope, workspace, {
         kind: "delivered",
@@ -194,7 +212,10 @@ export class AmbientLoop {
 
     const decision = await this.#route(envelope, candidates.map((c) => c.trigger.id));
     if (decision.choice.kind === "spawn") {
-      const task = this.#spawnTask(workspace, decision.choice.agent, decision.choice.goal);
+      const task = this.#spawnTask(
+        workspace, decision.choice.agent, decision.choice.goal, "role_worker", "normal",
+        { kind: "decision", event: envelope.id, where: envelope.where, decision: decision.choice.kind },
+      );
       await this.supervisor.startTask(task, "event");
       return this.#dispose(envelope, workspace, { kind: "decided", decision });
     }
@@ -209,7 +230,10 @@ export class AmbientLoop {
     }
     if (decision.choice.kind === "ask") {
       const coordinator = this.ledger.coordinatorFor(workspace);
-      const task = this.#spawnTask(workspace, coordinator, `Decide: ${envelope.text || envelope.kind}`);
+      const task = this.#spawnTask(
+        workspace, coordinator, `Decide: ${envelope.text || envelope.kind}`, "role_worker", "normal",
+        { kind: "decision", event: envelope.id, where: envelope.where, decision: decision.choice.kind },
+      );
       this.ledger.createAttention({
         workspace, task: task.id, kind: "question", question: decision.choice.question,
         options: [], urgency: "action",
@@ -291,8 +315,17 @@ export class AmbientLoop {
       workspace, kind: "event", actor: agent.id, text: text.slice(0, 4_000), via: "subscription",
     });
     this.ledger.appendFeedItem({
-      workspace, agent: agent.id, kind: "observed", text, cards: [], urgency: "info",
-      entry: entry.id, at: entry.at,
+      workspace, agent: agent.id, kind: "observed", text,
+      cards: [causeCard({
+        kind: "event",
+        source: envelope.source,
+        subscription: subscription.id,
+        event: envelope.id,
+        where: envelope.where,
+      })],
+      urgency: "info",
+      entry: entry.id,
+      at: entry.at,
     });
   }
 
@@ -303,6 +336,32 @@ export class AmbientLoop {
     const disposition: EventDisposition = { envelope: envelope.id, entry: entry.id, outcome };
     this.ledger.putEventDisposition(envelope.id, workspace, entry.id, outcome);
     this.ledger.appendEvent("event.disposed", workspace, { disposition });
+
+    // Every non-dropped event leaves one Activity row with its cause, so a
+    // filtered event is explainable instead of invisible.
+    if (outcome.kind !== "dropped") {
+      const cause: WakeCause = {
+        kind: "event",
+        source: envelope.source,
+        event: envelope.id,
+        where: envelope.where,
+        ...(outcome.kind === "decided" ? { decision: outcome.decision.choice.kind } : {}),
+        ...(outcome.kind === "started" && outcome.trigger ? { trigger: outcome.trigger } : {}),
+      };
+      const text = outcome.kind === "filtered"
+        ? `No subscription matched ${envelope.kind} from ${envelope.where}`
+        : `Woke on ${envelope.kind} from ${envelope.where}`;
+      this.ledger.appendFeedItem({
+        workspace,
+        agent: envelope.addressed[0] ?? this.ledger.coordinatorFor(workspace),
+        kind: "observed",
+        text,
+        cards: [causeCard(cause)],
+        urgency: "info",
+        entry: entry.id,
+        at: entry.at,
+      });
+    }
     return disposition;
   }
 
@@ -315,7 +374,12 @@ export class AmbientLoop {
     const recorded = this.ledger.recordFiring({ trigger: trigger.id, outcome: "started", detail: JSON.stringify(body).slice(0, 500) });
     const action = trigger.action;
     const override = typeof body.goal === "string" ? body.goal : typeof body.text === "string" ? body.text : undefined;
-    const task = await this.#startAction(override ? { ...action, goal: override } as TriggerAction : action, trigger.workspace, "event");
+    const task = await this.#startAction(
+      override ? { ...action, goal: override } as TriggerAction : action,
+      trigger.workspace,
+      "event",
+      { kind: "webhook", trigger: trigger.id },
+    );
     const firing: Firing = {
       id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: at(), catchUp: false,
       outcome: "started", task: task?.id,
@@ -327,7 +391,12 @@ export class AmbientLoop {
     const trigger = this.ledger.getTrigger(triggerId);
     if (!trigger) throw new Error("not_found");
     const recorded = this.ledger.recordFiring({ trigger: trigger.id, outcome: "started" });
-    const task = await this.#startAction(triggerAction(trigger, this.ledger.workerFor(trigger.workspace)), trigger.workspace, "schedule");
+    const task = await this.#startAction(
+      triggerAction(trigger, this.ledger.workerFor(trigger.workspace)),
+      trigger.workspace,
+      "schedule",
+      { kind: "schedule", trigger: trigger.id, detail: trigger.kind === "schedule" ? trigger.cron : trigger.kind },
+    );
     return {
       id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: at(), catchUp: false,
       outcome: "started", task: task?.id,
@@ -336,20 +405,29 @@ export class AmbientLoop {
 
   // ───────── actions ─────────
 
-  async #startAction(action: TriggerAction, workspace: WorkspaceId, reason: "schedule" | "event"): Promise<Task | undefined> {
+  async #startAction(
+    action: TriggerAction,
+    workspace: WorkspaceId,
+    reason: "schedule" | "event",
+    cause?: WakeCause,
+  ): Promise<Task | undefined> {
     if (action.kind === "task") {
-      const task = this.#spawnTask(workspace, action.agent, action.goal, action.role, action.visibility);
+      const task = this.#spawnTask(workspace, action.agent, action.goal, action.role, action.visibility, cause);
       await this.supervisor.startTask(task, reason);
       return task;
     }
     if (action.kind === "input") {
       this.ledger.addInput({ task: action.task, text: action.text, source: { trust: "system", kind: "system" } });
-      this.ledger.updateTask(action.task, { state: "queued" });
+      const current = this.ledger.getTask(action.task);
+      this.ledger.updateTask(action.task, {
+        state: "queued",
+        env: cause && current ? { ...current.env, ...causeEnv(cause) } : undefined,
+      });
       const task = this.ledger.getTask(action.task);
       if (task) await this.supervisor.startTask(task, reason);
       return task;
     }
-    const task = this.#spawnTask(workspace, this.ledger.workerFor(workspace), `Run template ${action.template}`);
+    const task = this.#spawnTask(workspace, this.ledger.workerFor(workspace), `Run template ${action.template}`, "role_worker", "normal", cause);
     await this.supervisor.startTask(task, reason);
     return task;
   }
@@ -359,7 +437,7 @@ export class AmbientLoop {
    * the decision; the subscribed agent is named in the goal so the decision can
    * route or hand off. This run cannot spawn work from a disposition yet.
    */
-  #spawnCoordinatorTask(workspace: WorkspaceId, subscribed: Agent, goal: string): Task {
+  #spawnCoordinatorTask(workspace: WorkspaceId, subscribed: Agent, goal: string, cause?: WakeCause): Task {
     const coordinator = this.ledger.coordinatorFor(workspace);
     return this.ledger.createTask({
       workspace,
@@ -367,17 +445,26 @@ export class AmbientLoop {
       role: "role_coordinator" as never,
       goal: `Route for @${subscribed.chat.handles[0]}: ${goal}`,
       visibility: "normal",
+      env: cause ? causeEnv(cause) : undefined,
       mandate: { strength: "inferred", scope: "triggered work", grantedBy: "ent_trigger" as never, policyVersion: "v1" },
       createdBy: { trust: "system" },
     });
   }
 
-  #spawnTask(workspace: WorkspaceId, agent: AgentId, goal: string, role = "role_worker", visibility: Task["visibility"] = "normal"): Task {
+  #spawnTask(
+    workspace: WorkspaceId,
+    agent: AgentId,
+    goal: string,
+    role = "role_worker",
+    visibility: Task["visibility"] = "normal",
+    cause?: WakeCause,
+  ): Task {
     const executingAgent = agent === this.ledger.coordinatorFor(workspace)
       ? this.ledger.workerFor(workspace)
       : agent;
     return this.ledger.createTask({
       workspace, agent: executingAgent, role, goal, visibility,
+      env: cause ? causeEnv(cause) : undefined,
       mandate: { strength: "inferred", scope: "triggered work", grantedBy: "ent_trigger" as never, policyVersion: "v1" },
       createdBy: { trust: "system" },
     });

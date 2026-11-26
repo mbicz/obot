@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeModel, loadConfig, type Config } from "../server/config.ts";
 import type { InferenceProvider } from "../server/providers.ts";
-import { CliProvider, LocalProvider, makeProviders } from "../server/providers.ts";
+import { CliProvider, LocalProvider, makeProviders, contentForTurn, extractImages, type Turn } from "../server/providers.ts";
+import { readAttachment, resolveAttachmentUrls, saveAttachment } from "../server/attachments.ts";
 import { Ledger, cronNext, newId } from "../server/ledger.ts";
 import { Supervisor, defaultChoices } from "../server/supervisor.ts";
 import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRunners } from "../server/runtime.ts";
@@ -686,6 +687,65 @@ describe("direct ACP runtime", () => {
   });
 });
 
+describe("chat attachments", () => {
+  test("stored images round-trip, resolve to data URLs and reject junk", () => {
+    const dir = tmp();
+    const store = join(dir, "attachments");
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    const stored = saveAttachment(store, { dataUrl: png, name: "shot.png" });
+    expect(stored.url).toBe(`/v1/attachments/${stored.id}`);
+    expect(stored.mime).toBe("image/png");
+    expect(stored.bytes).toBeGreaterThan(0);
+
+    const read = readAttachment(store, stored.id);
+    expect(read?.mime).toBe("image/png");
+    expect(read?.bytes.toString("base64")).toBe("iVBORw0KGgoAAAANSUhEUg==");
+    expect(resolveAttachmentUrls(store, [stored.url])).toEqual([png]);
+    expect(resolveAttachmentUrls(store, ["/v1/attachments/att_00000000000000000000000000000000"])).toEqual([]);
+
+    expect(() => saveAttachment(store, { dataUrl: "data:text/plain;base64,aGk=" })).toThrow();
+    expect(() => saveAttachment(store, { dataUrl: "not a data url" })).toThrow();
+    expect(readAttachment(store, "../../etc/passwd")).toBeUndefined();
+  });
+
+  test("an owner message with an image reaches the model as content parts", async () => {
+    const dir = tmp();
+    const store = join(dir, "attachments");
+    const stored = saveAttachment(store, { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==" });
+    const seen: Turn[][] = [];
+    const capture: InferenceProvider = {
+      id: "litellm",
+      label: "capture",
+      reply: async (turns) => {
+        seen.push(turns);
+        return { text: "I see the image.", ms: 0 };
+      },
+      close: async () => {},
+    };
+    const ledger = ledgerFor(dir);
+    const chat = new ChatService(ledger, capture, undefined, undefined, undefined,
+      (urls) => resolveAttachmentUrls(store, urls));
+    const ws = ledger.createWorkspace("Images", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+
+    const reply = await chat.submit({
+      id: "in_image", workspace: ws.id, room: lobby.id,
+      text: `what is this?\n\n![shot.png](${stored.url})`, via: "api",
+    });
+    expect(reply.text).toBe("I see the image.");
+    const owner = seen[0]!.find((turn) => turn.role === "user");
+    expect(owner?.images).toEqual(["data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="]);
+    const parts = contentForTurn(owner!);
+    expect(Array.isArray(parts)).toBe(true);
+    expect((parts as Array<{ type: string }>).map((part) => part.type)).toEqual(["text", "image_url"]);
+
+    // A plain text turn stays a string, so providers without vision keep working.
+    expect(contentForTurn({ role: "user", text: "hello" })).toBe("hello");
+    expect(extractImages("![a](https://example.com/a.png) and ![b](https://example.com/a.png)"))
+      .toEqual(["https://example.com/a.png"]);
+  });
+});
+
 describe("memory and dreaming", () => {
   test("owner remember and forget are durable commands", async () => {
     const dir = tmp();
@@ -1232,6 +1292,37 @@ describe("ambient loop", () => {
     expect(ledger.listTasks({ workspace: ws.id }).data.some((t) => t.goal === "Handle push")).toBe(true);
     const duplicate = await ambient.intake(envelope, ws.id);
     expect(duplicate.outcome).toEqual({ kind: "dropped", reason: "duplicate" });
+  });
+
+  test("an event wake records its cause on the task and the feed", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Cause", "app");
+    const role = ledger.defaultRole();
+    const event: Trigger = {
+      id: "trg_cause" as never, workspace: ws.id, kind: "event", enabled: true,
+      when: "e.kind == 'push'", mode: "explicit", priority: 1,
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "Cause goal" },
+    };
+    ledger.putTrigger(event);
+    const envelope = {
+      id: "env_cause", source: "src_hook" as never, kind: "push", where: "repo",
+      actor: { id: "alice", isBot: false, isSelf: false }, addressed: [] as never[],
+      text: "deploy", ts: 1, threads: [] as never[],
+    };
+    await ambient.intake(envelope, ws.id);
+    await supervisor.drain();
+
+    const task = ledger.listTasks({ workspace: ws.id }).data.find((entry) => entry.goal === "Cause goal");
+    expect(task?.env?.["obot.cause"]).toContain("trg_cause");
+    const feed = ledger.feed(ws.id).data;
+    expect(feed.some((item) => item.cards.some((card) =>
+      card.kind === "table" && card.columns.includes("why") && card.rows.some((row) => row[0] === "trigger")))).toBe(true);
   });
 
   test("a due task schedule with a live prior task respects skip overlap", async () => {

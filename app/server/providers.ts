@@ -7,6 +7,33 @@ import { DEFAULT_ACP_COMMAND, type Config, type ProviderId } from "./config.ts";
 export interface Turn {
   role: "system" | "user" | "assistant";
   text: string;
+  /** Data URLs or https URLs attached to a user turn. */
+  images?: string[];
+}
+
+const IMAGE_MARKDOWN = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+const IMAGE_SOURCE = /^(?:data:image\/|https?:\/\/|\/v1\/attachments\/att_[a-f0-9]{32}$)/;
+
+/** Pull markdown image attachments out of a chat message for model input. */
+export function extractImages(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(IMAGE_MARKDOWN)) {
+    const url = match[1]!;
+    if (!IMAGE_SOURCE.test(url)) continue;
+    if (!found.includes(url)) found.push(url);
+  }
+  return found;
+}
+
+/** OpenAI-compatible content: a string, or text plus image parts. */
+export function contentForTurn(turn: Turn): string | Array<
+  { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
+> {
+  if (!turn.images?.length) return turn.text;
+  return [
+    { type: "text", text: turn.text },
+    ...turn.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
 }
 
 export interface Reply {
@@ -75,7 +102,7 @@ export class OpenAiCompatibleProvider implements InferenceProvider {
         },
         body: JSON.stringify({
           model: this.model,
-          messages: turns.map((t) => ({ role: t.role, content: t.text })),
+          messages: turns.map((t) => ({ role: t.role, content: contentForTurn(t) })),
           max_tokens: 900,
           temperature: 0.4,
           stream,

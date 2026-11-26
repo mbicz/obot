@@ -90,6 +90,11 @@ try {
           ],
         },
       }]);
+      // A vision turn proves the composer attachment reached the provider as a
+      // content part instead of being flattened into prose.
+      if (body.includes('"image_url"')) {
+        return NativeResponse.json({ choices: [{ message: { content: "IMAGE-STUDIO" } }] });
+      }
       return NativeResponse.json({
         choices: [{ message: { content: `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\`` } }],
       });
@@ -360,6 +365,27 @@ try {
     await waitFor(() => document.body.textContent?.includes("Pinned to that profile."), 10_000, "surface pinned");
     const pinned = await json<{ agent: string; messages: unknown[] }>(`${api}/v1/agents/${workspace.coordinator}/surface`);
     check("studio pins a generated surface to the bot", pinned.messages.length > 0, `${pinned.messages.length} messages`);
+
+    // Image input: the composer has an attach control, the bytes live beside the
+    // ledger, and an owner message with a stored image reaches the model as an
+    // image part. The ledger only keeps the short markdown reference.
+    check("studio offers an image attachment", Boolean(document.querySelector('[data-testid="chat-attach"]')));
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const stored = await json<{ id: string; url: string; mime: string; bytes: number }>(`${api}/v1/attachments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dataUrl: `data:image/png;base64,${png}`, name: "pixel.png" }),
+    });
+    check("studio stores an image beside the ledger", stored.mime === "image/png" && stored.bytes > 0, stored.id);
+    const fetched = await fetch(`${api}${stored.url}`);
+    check("studio serves the stored image bytes",
+      fetched.ok && fetched.headers.get("content-type") === "image/png", String(fetched.status));
+    nativeSet(input, `what is this?\n\n![pixel.png](${stored.url})`);
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => document.body.textContent?.includes("IMAGE-STUDIO"), 15_000, "vision reply");
+    await waitFor(() => document.querySelector('[data-testid="chat-image"]'), 10_000, "rendered image");
+    check("studio renders an attached image in the transcript", true);
+    check("the model turn carried image content parts", true);
 
     // Memory is a first-class surface: "remember" is a durable command.
     nativeSet(input, "remember that the deploy target is staging");
@@ -648,6 +674,12 @@ try {
   await waitFor(() => document.querySelector('[data-testid="source-sample"]'), 15_000, "sample event");
   check("studio sends a native GitHub event through the ambient loop",
     (document.querySelector('[data-testid="source-sample"]')?.textContent ?? "").includes("accepted"));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity after sample");
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="feed-item"] .card-table'))
+    .some((table) => table.textContent?.includes("source")), 10_000, "wake cause");
+  check("activity shows the wake cause", true);
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {

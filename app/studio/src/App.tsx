@@ -3,7 +3,7 @@ import type { RootState, SessionState, ChatState } from "@microsoft/agent-host-p
 import type { Agent, Health, Room, RoomId, Task, Workspace } from "../../../contract/index.ts";
 import { ApiClient, defaultAhpUrl, defaultApiBase, wsToken } from "./api.ts";
 import { AhpConnection, type AhpStatus } from "./ahp.ts";
-import { Icon, usePolling } from "./ui.tsx";
+import { Icon, setAttachmentSrc, usePolling } from "./ui.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
 import { AttentionPage } from "./pages/Attention.tsx";
 import { TasksPage } from "./pages/Tasks.tsx";
@@ -46,6 +46,9 @@ export interface StudioProps {
 
 export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: StudioProps) {
   const api = useMemo(() => new ApiClient(apiBase, wsToken()), [apiBase]);
+  useEffect(() => {
+    setAttachmentSrc((url) => (url.startsWith("/v1/attachments/") ? api.attachmentUrl(url) : url));
+  }, [api]);
   const sessionUrl = ahpUrl ?? defaultAhpUrl(apiBase);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspacesLoaded, setWorkspacesLoaded] = useState(false);

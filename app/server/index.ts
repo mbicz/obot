@@ -12,6 +12,7 @@ import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { MailPoller } from "./mail.ts";
 import { ChatStreamHub } from "./stream.ts";
+import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
@@ -51,7 +52,9 @@ if (cfg.dreamMs > 0) {
 const skills = new SkillStore(cfg.skillsRoot, cfg.skillsCache);
 const engagement = new EngagementService(ledger, cfg);
 const streamHub = new ChatStreamHub();
-const chatService = new ChatService(ledger, provider, memory, skills, engagement);
+const attachmentsDir = attachmentDir(cfg.dbPath);
+const chatService = new ChatService(ledger, provider, memory, skills, engagement,
+  (urls) => resolveAttachmentUrls(attachmentsDir, urls));
 chatService.onDelta = (room, delta) => streamHub.publish(room, delta);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
@@ -725,6 +728,26 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       flush();
       return json(ledger.getWorkspace(ws.id));
     }
+  }
+
+  // ───────── chat attachments ─────────
+
+  if (path === "/v1/attachments" && method === "POST") {
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    try {
+      return json(saveAttachment(attachmentsDir, body), 201);
+    } catch (cause) {
+      return apiError("bad_request", cause instanceof Error ? cause.message : String(cause), 400);
+    }
+  }
+  const attachmentMatch = /^\/v1\/attachments\/(att_[a-f0-9]{32})$/.exec(path);
+  if (attachmentMatch && method === "GET") {
+    const stored = readAttachment(attachmentsDir, attachmentMatch[1]!);
+    if (!stored) return apiError("not_found", "Attachment not found", 404);
+    return new Response(new Uint8Array(stored.bytes), {
+      headers: { "content-type": stored.mime, "cache-control": "private, max-age=3600", ...CORS },
+    });
   }
 
   // ───────── rooms and DMs ─────────
