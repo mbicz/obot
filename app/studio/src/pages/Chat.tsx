@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ResponsePartKind, TurnState, type ActiveTurn, type ChatState, type RootState, type Turn } from "@microsoft/agent-host-protocol";
 import type { Agent, ChatMemory, ChatMessage, Room, RoomId, Workspace } from "../../../../contract/index.ts";
-import { ApiFailure, type ApiClient, type TriggerWithNext } from "../api.ts";
+import { ApiFailure, type ApiClient } from "../api.ts";
 import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
 import { A2uiSurfaces } from "../A2ui.tsx";
 import { hasSubtleCrypto, randomId } from "../ids.ts";
-import { Avatar, ErrorLine, Markdown, agentHandle, agentName, formatTime, partSpeaker, presenceLabel, usePolling } from "../ui.tsx";
+import { Avatar, ErrorLine, Markdown, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
@@ -31,7 +31,6 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
 }) {
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [triggers, setTriggers] = useState<TriggerWithNext[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [newMembers, setNewMembers] = useState<Agent["id"][]>([]);
@@ -59,12 +58,11 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   );
 
   const load = async () => {
-    const [page, agentPage, triggerPage] = await Promise.all([
-      api.roomChat(room.id), api.agents(workspace.id), api.triggers(workspace.id),
+    const [page, agentPage] = await Promise.all([
+      api.roomChat(room.id), api.agents(workspace.id),
     ]);
     setHistory(page.data);
     setAgents(agentPage.data);
-    setTriggers(triggerPage.data);
   };
   const polling = usePolling(load, 5000, [workspace.id]);
 
@@ -89,21 +87,6 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     const node = transcriptRef.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [history, chat, pending]);
-
-  const insertMention = (handle: string) => {
-    const token = `@${handle} `;
-    const input = inputRef.current;
-    if (!input) { setDraft((value) => value + token); return; }
-    const start = input.selectionStart ?? draft.length;
-    const end = input.selectionEnd ?? draft.length;
-    const next = `${draft.slice(0, start)}${token}${draft.slice(end)}`;
-    setDraft(next);
-    requestAnimationFrame(() => {
-      input.focus();
-      const at = start + token.length;
-      input.setSelectionRange(at, at);
-    });
-  };
 
   /**
    * The Management API runs the same ChatService round. It is the transport when
@@ -257,18 +240,20 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     <div className="room-page">
       <div className="room-main">
         <div className="room-switcher" data-testid="room-switcher">
-          {rooms.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={`room-chip${entry.id === room.id ? " active" : ""}`}
-              data-testid="room-chip"
-              onClick={() => onSelectRoom(entry.id)}
-            >
-              {entry.kind === "dm" ? "DM · " : ""}{entry.name}
-            </button>
-          ))}
-          <button type="button" className="room-chip add" data-testid="room-create-open" onClick={() => setShowCreate((value) => !value)}>+ Room</button>
+          <select
+            className="room-select"
+            data-testid="room-select"
+            aria-label="Room"
+            value={room.id}
+            onChange={(event) => onSelectRoom(event.target.value as RoomId)}
+          >
+            {rooms.map((entry) => (
+              <option key={entry.id} value={entry.id} data-testid="room-chip">
+                {entry.kind === "dm" ? `DM · ${entry.name}` : entry.name}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="room-add" data-testid="room-create-open" aria-label="New room" onClick={() => setShowCreate((value) => !value)}>+</button>
         </div>
 
         {showCreate && (
@@ -312,22 +297,37 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
         )}
 
         <div className="room-header" data-testid="chat-meta">
-          <div>
-            <span className="meta-label">{room.kind === "dm" ? "Direct message" : "Room"}</span>
-            <span className="meta-value">{room.name}</span>
-            <span className="meta-faint">{workspace.name}</span>
+          <div className="room-title">
+            <h2>{room.name}</h2>
+            <span className="meta-faint">{members.length} {members.length === 1 ? "bot" : "bots"} · {coordinator} leads</span>
           </div>
           <div className="room-people">
-            <div className="avatar-stack">
-              {members.filter((agent) => agent.state === "active").slice(0, 6).map((agent) => (
-                <Avatar key={agent.id} name={agent.name} id={agent.id} size="sm" state={agent.state} />
-              ))}
-            </div>
-            <span className="meta-faint">{members.length} {members.length === 1 ? "bot" : "bots"} · {coordinator} leads</span>
-            <button type="button" className="btn btn-small" data-testid="room-members-open" onClick={() => setShowMembers((value) => !value)}>Members</button>
-            <span className={`pill pill-${ahpStatus}`} title={ahpDetail || "session channel"} data-testid="ahp-status">
-              {ahpStatus === "connected" ? "Live" : ahpStatus}
-            </span>
+            <details className="room-roster" data-testid="room-roster">
+              <summary>
+                <span className="avatar-stack">
+                  {members.filter((agent) => agent.state === "active").slice(0, 5).map((agent) => (
+                    <Avatar key={agent.id} name={agent.name} id={agent.id} size="sm" state={agent.state} />
+                  ))}
+                </span>
+                <span>People</span>
+              </summary>
+              <div className="roster-panel">
+                {members.filter((agent) => agent.state !== "archived").map((agent) => (
+                  <button key={agent.id} type="button" className="room-person" data-testid="room-person" onClick={() => onOpenBot(agent.id)}>
+                    <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
+                    <span className="room-person-main">
+                      <strong>{agent.name}</strong>
+                      <span>@{agent.chat.handles[0] ?? agent.id}</span>
+                    </span>
+                  </button>
+                ))}
+                <div className="roster-actions">
+                  <button type="button" className="btn btn-small" data-testid="room-members-open" onClick={() => setShowMembers((value) => !value)}>Members</button>
+                  <button type="button" className="btn btn-small" onClick={onOpenBots}>Bots</button>
+                </div>
+              </div>
+            </details>
+            <span className={`status-dot status-${ahpStatus}`} title={ahpDetail || "session channel"} />
           </div>
         </div>
 
@@ -360,21 +360,13 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
         </div>
 
         <ErrorLine>{error ?? polling.error}</ErrorLine>
-        <div className="mention-bar" aria-label="Mention someone">
-          {members.filter((agent) => agent.state === "active").map((agent) => (
-            <button key={agent.id} type="button" className="mention-chip" onClick={() => insertMention(agent.chat.handles[0] ?? agent.id)}>
-              <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
-              <span>{agent.name}</span>
-            </button>
-          ))}
-        </div>
         <form className="composer" onSubmit={submit} data-testid="chat-form">
           <textarea
             ref={inputRef}
             data-testid="chat-input"
             value={draft}
             rows={1}
-            placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention someone`}
+            placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention`}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (live) steer(); else send(); }
@@ -387,51 +379,10 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             {live ? "Steer" : "Send"}
           </button>
         </form>
-        <div className="composer-hint">
-          {restNote || (live
-            ? "Enter to steer · Stop to cancel the live turn"
-            : activeStuck
-              ? "The last turn is taking a while; your next message will queue."
-              : "Enter to send · Shift+Enter for a new line · say “remember”, “always”, or correct me and I will keep it")}
-        </div>
+        {(restNote || live) && <div className="composer-hint">{restNote || "Enter to steer · Stop to cancel"}</div>}
       </div>
-
-      <aside className="room-rail" data-testid="room-roster">
-        <div className="rail-head">
-          <h3>In this room</h3>
-          <button type="button" className="rail-add" aria-label="Add a bot" onClick={() => setShowMembers(true)}>+</button>
-        </div>
-        <div className="rail-people">
-          {members.filter((agent) => agent.state !== "archived").map((agent) => (
-            <button key={agent.id} type="button" className="room-person" data-testid="room-person" onClick={() => onOpenBot(agent.id)}>
-              <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
-              <span className="room-person-main">
-                <strong>{agent.name}</strong>
-                <span>{presenceLabel(agent.state)} · @{agent.chat.handles[0] ?? agent.id}</span>
-                <span className="room-person-wake">{wakeLabel(agent, triggers)}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-        <button type="button" className="btn btn-small rail-manage" onClick={onOpenBots}>Manage bots</button>
-      </aside>
     </div>
   );
-}
-
-/** Plain-language summary of what wakes a bot, for the room rail. */
-function wakeLabel(agent: Agent, triggers: TriggerWithNext[]): string {
-  const rules = agent.subscriptions.filter((subscription) => subscription.enabled);
-  const schedules = triggers.filter((trigger) =>
-    trigger.enabled && trigger.kind === "schedule" && trigger.action.kind === "task" && trigger.action.agent === agent.id);
-  const channels = new Set<string>();
-  if (schedules.length) channels.add("time");
-  for (const rule of rules) {
-    const kind = rule.kinds?.[0]?.split(".")[0];
-    channels.add(kind === "github" || kind === "slack" || kind === "linear" ? kind : "events");
-  }
-  if (channels.size === 0) return "Direct messages only";
-  return `Wakes on ${[...channels].join(" · ")}`;
 }
 
 function RestMessage({ message, agents, onAction, onPin }: {
@@ -493,21 +444,21 @@ function AgentBubble({ agent, text, at, agents, onAction, onPin, memory }: {
 }) {
   const person = agent ? agents.find((entry) => entry.id === agent) : undefined;
   const name = agent ? agentName(agents, agent) : "Coordinator";
-  const handle = agent ? agentHandle(agents, agent) : "coordinator";
   const { text: prose, surfaces } = surfacesFrom(text);
   return (
     <article className="message message-agent" data-testid="message-agent">
       <div className="message-head">
         <Avatar name={name} id={agent ?? "coordinator"} size="sm" state={person?.state} />
         <span className="message-who">{name}</span>
-        <span className="message-time">@{handle}{at ? ` · ${formatTime(at)}` : ""}</span>
+        {at && <span className="message-time">{formatTime(at)}</span>}
         {memory && (memory.notes.length + memory.entries.length) > 0 && (
           <span
             className="memory-badge"
             data-testid="memory-badge"
+            aria-label={`${memory.notes.length + memory.entries.length} memories`}
             title={memory.labels.join(" · ")}
           >
-            {memory.notes.length + memory.entries.length} memories
+            ✦
           </span>
         )}
       </div>

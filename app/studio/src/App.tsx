@@ -16,16 +16,27 @@ import { SettingsPage } from "./pages/Settings.tsx";
 
 type Page = "room" | "agents" | "memory" | "activity" | "attention" | "tasks" | "schedules" | "settings";
 
-const NAV: Array<{ id: Page; label: string; hint: string; icon: Parameters<typeof Icon>[0]["name"] }> = [
-  { id: "room", label: "Room", hint: "One conversation, every bot", icon: "room" },
-  { id: "agents", label: "Bots", hint: "People, profiles and what wakes them", icon: "bot" },
-  { id: "memory", label: "Memory", hint: "Facts, citations and the dream cycle", icon: "memory" },
-  { id: "activity", label: "Activity", hint: "Typed results from your agents", icon: "activity" },
-  { id: "attention", label: "Needs you", hint: "Owner decisions", icon: "attention" },
-  { id: "tasks", label: "Tasks", hint: "Durable work and loops", icon: "task" },
-  { id: "schedules", label: "Schedules", hint: "Time-based wakes and checks", icon: "clock" },
-  { id: "settings", label: "Settings", hint: "Health and endpoints", icon: "settings" },
+type NavItem = { id: Page; label: string; icon: Parameters<typeof Icon>[0]["name"] };
+
+/**
+ * Quiet shell: four destinations carry the product. Everything an owner needs
+ * occasionally lives behind one implied "More" disclosure.
+ */
+const PRIMARY: NavItem[] = [
+  { id: "room", label: "Room", icon: "room" },
+  { id: "memory", label: "Memory", icon: "memory" },
+  { id: "tasks", label: "Work", icon: "task" },
+  { id: "settings", label: "Settings", icon: "settings" },
 ];
+
+const SECONDARY: NavItem[] = [
+  { id: "agents", label: "Bots", icon: "bot" },
+  { id: "activity", label: "Activity", icon: "activity" },
+  { id: "attention", label: "Needs you", icon: "attention" },
+  { id: "schedules", label: "Schedules", icon: "clock" },
+];
+
+const NAV = [...PRIMARY, ...SECONDARY];
 
 export interface StudioProps {
   apiBase?: string;
@@ -42,6 +53,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
   const [page, setPage] = useState<Page>("room");
   const [taskFocus, setTaskFocus] = useState<Task["id"]>();
   const [agentFocus, setAgentFocus] = useState<string>();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomId, setRoomId] = useState<RoomId | "">("");
   const [roomPrompt, setRoomPrompt] = useState("");
@@ -154,9 +166,11 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
     if (id === "attention" && health?.openAttention) return String(health.openAttention);
     return undefined;
   };
-  const runner = health?.components.find((component) => component.kind === "runner");
-  const model = runner?.detail?.match(/model=(\S+)/)?.[1] ?? "model —";
   const current = NAV.find((item) => item.id === page)!;
+
+  useEffect(() => {
+    if (SECONDARY.some((item) => item.id === page)) setMoreOpen(true);
+  }, [page]);
 
   if (workspacesLoaded && workspaces.length === 0 && !bootError) {
     return (
@@ -173,8 +187,6 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
 
   return (
     <>
-      <div className="ambient" aria-hidden="true"><i /><i /><i /></div>
-      <div className="dots" aria-hidden="true" />
       <div className="studio-shell">
       <aside className="sidebar">
         <div className="brand">
@@ -182,20 +194,18 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           <div className="brand-text"><strong>obot</strong><span>studio</span></div>
         </div>
         <div className="workspace-block">
-          <label className="workspace-label" htmlFor="workspace-select">Workspace</label>
-          <select id="workspace-select" data-testid="workspace-select" value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value); setTaskFocus(undefined); }}>
+          <select aria-label="Workspace" id="workspace-select" data-testid="workspace-select" value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value); setTaskFocus(undefined); }}>
             {workspaces.length === 0 && <option value="">Loading…</option>}
             {workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select>
         </div>
-        <nav className="main-nav" aria-label="Studio navigation">
-          {NAV.map((item) => (
+        <nav className="main-nav" data-testid="nav-primary" aria-label="Studio navigation">
+          {PRIMARY.map((item) => (
             <button
               key={item.id}
               type="button"
               className={page === item.id ? "active" : ""}
               data-testid={`nav-${item.id}`}
-              title={item.hint}
               onClick={() => setPage(item.id)}
             >
               <Icon name={item.icon} className="nav-icon" />
@@ -204,22 +214,41 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
             </button>
           ))}
         </nav>
-        <div className="sidebar-foot">
-          <div className="connection-row">
-            <span className={`status-dot status-${ahpStatus}`} />
-            <strong data-testid="ahp-status">{ahpStatus === "connected" ? "Live" : ahpStatus}</strong>
+        <details
+          className="nav-more"
+          data-testid="nav-more"
+          open={moreOpen}
+          onToggle={(event) => setMoreOpen((event.target as HTMLDetailsElement).open)}
+        >
+          <summary>
+            <span>More</span>
+            {navCount("attention") && <span className="nav-count">{navCount("attention")}</span>}
+          </summary>
+          <div className="more-nav">
+            {SECONDARY.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={page === item.id ? "active" : ""}
+                data-testid={`nav-${item.id}`}
+                onClick={() => setPage(item.id)}
+              >
+                <Icon name={item.icon} className="nav-icon" />
+                <span className="nav-text">{item.label}</span>
+              </button>
+            ))}
           </div>
-        </div>
+        </details>
       </aside>
       <main className="main-pane">
         <header className="topbar">
-          <div>
+          <div className="topbar-title">
             <h1>{workspace?.name ?? "obot studio"}</h1>
-            <span className="topbar-hint">{current.hint}</span>
+            <span className="topbar-page">{current.label}</span>
           </div>
           <div className="topbar-status">
-            <span className={`pill pill-${health?.status ?? "down"}`}>backend {health?.status ?? "connecting"}</span>
-            <span className="model-badge" data-testid="model-badge">{model}</span>
+            <span className={`status-dot status-${ahpStatus}`} />
+            <span className="topbar-live" data-testid="ahp-status">{ahpStatus === "connected" ? "Live" : ahpStatus}</span>
           </div>
         </header>
         <div className="page-body" data-testid={`page-${page}`}>

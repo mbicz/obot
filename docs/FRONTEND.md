@@ -17,25 +17,30 @@ client. The backend stays the two-API surface described in
 
 ## Pages
 
-The console is **room-first**: it lands in a room, not on a dashboard. The room
-selector is the primary navigation; the roster rail is the index for the current
-room.
+The console is **room-first** and quiet. Four destinations carry the product;
+everything occasional lives behind one **More** disclosure. The room is a single
+column with a room selector, a collapsed roster and one composer.
 
-1. **Room** — explicit rooms and DMs, a room switcher, the live roster rail
-   (presence, handle, what wakes each bot), and a composer with **Send**,
-   **Steer** and **Stop**. Memory, schedules and watches are inferred from
-   ordinary language, not exposed as command buttons.
-2. **Bots** — one roster and one profile: About, Working on, Wakes on (including
+1. **Room** — explicit rooms and DMs, a room selector, and a composer with
+   **Send**, **Steer** and **Stop**. The roster is a collapsed **People**
+   disclosure. Mentions are implied by the composer placeholder, not a row of
+   chips. Memory, schedules and watches are inferred from ordinary language, not
+   exposed as command buttons.
+2. **Memory** — one filterable list (All / Pinned / Learned) with provenance and
+   version. The graph and the last dream cycle are closed disclosures.
+3. **Work** — tasks, loops and the typed results that need attention.
+4. **Settings** — endpoints, health, workspace admin, demo seeding and owner
+   bearer tokens.
+
+Behind **More**:
+
+5. **Bots** — one roster and one profile: About, Working on, Wakes on (including
    time), Message, Customize. Skills, tools, hierarchy, IDs and lifecycle are
    collapsed under **Advanced**.
-3. **Memory** — pinned and learned notes with provenance and version, a search
-   box, and the last dream cycle with upserts, drops and violations.
-4. **Activity** — typed agent results (`said`, `asked`, `done`, `failed`) with
+6. **Activity** — typed agent results (`said`, `asked`, `done`, `failed`) with
    cards and the owner questions that block them.
-5. **Work** — Needs you, Tasks and their loops.
-6. **Schedules** — time-based wakes and checks.
-7. **Settings** — endpoints, health, workspace admin, demo seeding and owner
-   bearer tokens.
+7. **Needs you** — owner decisions.
+8. **Schedules** — time-based wakes and checks.
 
 A fresh install with no workspace lands on **Welcome**, not an empty shell. It
 offers a seeded demo workspace (team, rooms, a task, a schedule and memories) or
@@ -292,7 +297,7 @@ token.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 69
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 79
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;

@@ -294,9 +294,25 @@ try {
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live") ?? false);
   await waitFor(() => document.querySelector('[data-testid="room-roster"]'), 10_000, "room roster");
   await waitFor(() => document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder"), 10_000, "room roster bots");
-  check("room rail shows the bots and what wakes them",
+  check("room roster shows the bots",
     document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false,
     document.querySelector('[data-testid="room-roster"]')?.textContent?.slice(0, 160));
+
+  // Design: four destinations carry the product, everything else is implied
+  // behind one disclosure. The room is one column: collapsed roster, one
+  // composer, no persistent mention chips, no backend/model chrome.
+  const primary = document.querySelectorAll('[data-testid="nav-primary"] [data-testid^="nav-"]');
+  check("design keeps four primary destinations", primary.length === 4, String(primary.length));
+  const more = document.querySelector<HTMLDetailsElement>('[data-testid="nav-more"]');
+  check("design hides secondary destinations behind More", Boolean(more) && !more!.open);
+  const roster = document.querySelector<HTMLDetailsElement>('[data-testid="room-roster"]');
+  check("design collapses the room roster", Boolean(roster) && !roster!.open);
+  check("design keeps one composer", document.querySelectorAll('[data-testid="chat-input"]').length === 1);
+  check("design implies mentions instead of chips", document.querySelectorAll(".mention-chip").length === 0);
+  check("design keeps the topbar to one status line",
+    !document.querySelector('[data-testid="model-badge"]') && document.querySelectorAll(".topbar .pill").length === 0);
+  const roomControls = document.querySelectorAll(".room-page button").length;
+  check("design keeps the room under twelve controls", roomControls <= 12, String(roomControls));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
@@ -350,6 +366,13 @@ try {
     await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page");
     check("studio renders the memory page", Boolean(document.querySelector('[data-testid="memory-note"]')));
     check("studio shows what cited a memory", Boolean(document.querySelector('[data-testid="memory-cites"]')));
+    check("design filters one memory list instead of two columns",
+      Boolean(document.querySelector('[data-testid="memory-filter-all"]'))
+        && !document.querySelector(".memory-grid"));
+    const graphDetails = document.querySelector<HTMLDetailsElement>('[data-testid="memory-graph"]');
+    check("design keeps the graph behind a disclosure", Boolean(graphDetails) && !graphDetails!.open);
+    const dreamDetails = document.querySelector<HTMLDetailsElement>('[data-testid="memory-consolidations"]');
+    check("design keeps the dream cycle behind a disclosure", Boolean(dreamDetails) && !dreamDetails!.open);
     document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
     await waitFor(() => document.body.textContent?.includes("adopted"), 15_000, "dream adopted");
     check("studio runs a dream cycle and keeps the pinned note", Boolean(document.querySelector('[data-testid="memory-note"]')));

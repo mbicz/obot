@@ -15,6 +15,7 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
   const [graph, setGraph] = useState<MemoryGraph>();
   const [root, setRoot] = useState<string>();
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "pinned" | "learned">("all");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [dreaming, setDreaming] = useState(false);
@@ -91,7 +92,8 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
 
   const latest = consolidations[0];
   const pinned = notes.filter((note) => note.pinned);
-  const rest = notes.filter((note) => !note.pinned);
+  const learned = notes.filter((note) => !note.pinned);
+  const visible = filter === "pinned" ? pinned : filter === "learned" ? learned : notes;
 
   return (
     <div className="memory-page" data-testid="page-memory">
@@ -129,36 +131,41 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
         </div>
       )}
 
-      <section className="memory-grid">
-        <div className="memory-column">
-          <div className="memory-column-head">
-            <h2>Pinned</h2>
-            <span className="meta-faint">{pinned.length}</span>
-          </div>
-          {pinned.length === 0 && <p className="profile-muted">Say “remember …” in the room to pin a fact.</p>}
-          {pinned.map((note) => (
-            <NoteCard key={note.id} note={note} busy={busy} onPin={() => void togglePin(note)} onForget={() => void forget(note)} />
+      <section className="memory-list" data-testid="memory-list">
+        <div className="memory-filters" data-testid="memory-filters">
+          {([
+            ["all", "All", notes.length],
+            ["pinned", "Pinned", pinned.length],
+            ["learned", "Learned", learned.length],
+          ] as const).map(([value, label, count]) => (
+            <button
+              key={value}
+              type="button"
+              className={`btn btn-small${filter === value ? " active" : ""}`}
+              data-testid={`memory-filter-${value}`}
+              onClick={() => setFilter(value)}
+            >
+              {label} <span className="meta-faint">{count}</span>
+            </button>
           ))}
         </div>
-        <div className="memory-column">
-          <div className="memory-column-head">
-            <h2>Learned</h2>
-            <span className="meta-faint">{rest.length}</span>
-          </div>
-          {rest.length === 0 && <p className="profile-muted">The dream cycle adds facts here with citations.</p>}
-          {rest.map((note) => (
-            <NoteCard key={note.id} note={note} busy={busy} onPin={() => void togglePin(note)} onForget={() => void forget(note)} />
-          ))}
-        </div>
+        {visible.length === 0 && (
+          <p className="profile-muted">
+            {filter === "pinned" ? "Say “remember …” in the room to pin a fact." : "The dream cycle adds facts here with citations."}
+          </p>
+        )}
+        {visible.map((note) => (
+          <NoteCard key={note.id} note={note} busy={busy} onPin={() => void togglePin(note)} onForget={() => void forget(note)} />
+        ))}
       </section>
 
-      <section className="memory-graph" data-testid="memory-graph">
-        <div className="memory-column-head">
-          <h2>Graph</h2>
+      <details className="memory-graph" data-testid="memory-graph">
+        <summary>
+          <span>Graph</span>
           <span className="meta-faint">
             {graph ? `${graph.nodes.length} nodes · ${graph.edges.length} edges` : "loading"}
           </span>
-        </div>
+        </summary>
         <div className="memory-graph-roots" data-testid="memory-graph-roots">
           <button
             type="button"
@@ -193,13 +200,13 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
         ) : (
           <p className="profile-muted">No graph facts yet. Ordinary language adds edges here.</p>
         )}
-      </section>
+      </details>
 
-      <section className="memory-dream" data-testid="memory-consolidations">
-        <div className="memory-column-head">
-          <h2>Dream cycle</h2>
+      <details className="memory-dream" data-testid="memory-consolidations">
+        <summary>
+          <span>Dream cycle</span>
           <span className="meta-faint">{latest ? latest.state : "not run yet"}</span>
-        </div>
+        </summary>
         {latest ? (
           <div className="memory-dream-card">
             <div className="memory-dream-row">
@@ -229,7 +236,7 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
         ) : (
           <p className="profile-muted">No dream has run yet. The cycle also runs automatically after enough new ledger entries.</p>
         )}
-      </section>
+      </details>
     </div>
   );
 }
