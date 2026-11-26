@@ -16,7 +16,7 @@ import { MemoryService, inferClaims, inferMemory, parseScheduleIntent } from "..
 import { SkillStore } from "../server/skills.ts";
 import { ChatStreamHub } from "../server/stream.ts";
 import { SlackChannel } from "../server/slack.ts";
-import { MailPoller, mailEnvelope, parseMailJson } from "../server/mail.ts";
+import { CommandPoller, mailEnvelope, parseMailJson } from "../server/poll.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
 import { normalizeSourceEvent } from "../server/sources.ts";
@@ -1235,7 +1235,7 @@ describe("email intake", () => {
       id: "m1", from: "ada@example.com", subject: "Camping", text: "I found a site", thread: "t1",
     });
     const envelope = mailEnvelope(
-      { id: "src_mail" as never, config: { mailbox: "inbox" } },
+      { id: "src_mail" as never, kind: "gmail", config: { mailbox: "inbox" } },
       messages[0]!,
     );
     expect(envelope.id).toBe("email:m1");
@@ -1244,7 +1244,7 @@ describe("email intake", () => {
     expect(envelope.threads).toEqual(["email:t1"]);
     expect(envelope.text).toContain("Camping");
     expect(parseMailJson("not json")).toEqual([]);
-    expect(parseMailJson(JSON.stringify([{ id: "bad" }]))).toEqual([]);
+    expect(parseMailJson(JSON.stringify([{ subject: "no id" }]))).toEqual([]);
   });
 
   test("polls a command on an interval, delivers new mail and advances the cursor", async () => {
@@ -1264,7 +1264,7 @@ describe("email intake", () => {
     });
 
     const delivered: Envelope[] = [];
-    const poller = new MailPoller(ledger, {
+    const poller = new CommandPoller(ledger, {
       everyMs: 60_000,
       deliver: async (envelope) => { delivered.push(envelope); },
     });
@@ -1278,6 +1278,43 @@ describe("email intake", () => {
     expect(await poller.tick(Date.parse("2026-01-01T00:00:10Z"))).toBe(0);
     // After the interval, the cursor suppresses the same message.
     expect(await poller.tick(Date.parse("2026-01-01T00:02:00Z"))).toBe(0);
+    expect(delivered).toHaveLength(1);
+  });
+
+  test("a calendar source polls a command with generic placeholders", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Calendar", "app");
+    const script = join(dir, "calendar.ts");
+    writeFileSync(script, `const [calendar, cursor] = process.argv.slice(2);
+console.log(JSON.stringify([{
+  id: "e1", title: "Standup", description: "Daily sync",
+  start: "2026-02-01T09:00:00Z", calendarId: "primary", organizer: "ada@example.com",
+  htmlLink: "https://calendar.example/e1", cursor
+}]));`);
+    const source = ledger.createSource({
+      workspace: ws.id,
+      kind: "calendar",
+      credential: "command-managed",
+      config: { command: ["bun", script, "{calendar}", "{cursor}"], pollMs: 60_000, calendar: "primary" },
+    });
+
+    const delivered: Envelope[] = [];
+    const poller = new CommandPoller(ledger, {
+      everyMs: 60_000,
+      deliver: async (envelope) => { delivered.push(envelope); },
+    });
+
+    expect(await poller.tick(Date.parse("2026-02-01T00:00:00Z"))).toBe(1);
+    expect(delivered[0]!.id).toBe("calendar:e1");
+    expect(delivered[0]!.where).toBe("calendar:primary");
+    expect(delivered[0]!.text).toContain("Standup");
+    expect(delivered[0]!.actor.id).toBe("ada@example.com");
+    expect(delivered[0]!.threads).toEqual(["calendar:primary"]);
+    expect(Date.parse(String(ledger.getSource(source.id)?.config.cursor))).toBe(Date.parse("2026-02-01T09:00:00Z"));
+
+    // The cursor suppresses the same event on the next poll.
+    expect(await poller.tick(Date.parse("2026-02-01T01:00:00Z"))).toBe(0);
     expect(delivered).toHaveLength(1);
   });
 });

@@ -5050,6 +5050,9 @@
               "linear",
               "email-imap",
               "gmail",
+              "calendar",
+              "drive",
+              "notion",
               "webhook"
             ]
           },

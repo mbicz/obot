@@ -377,7 +377,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ? { url: env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: env.OBOT_MEM0_KEY }
       : undefined,
     dreamMs: Number(env.OBOT_DREAM_MS ?? user.dreamMs ?? 300_000),
-    mailCommand: parseCommand(env.OBOT_MAIL_CMD, user.mailCommand ?? []),
+    mailCommand: parseCommand(env.OBOT_POLL_CMD ?? env.OBOT_MAIL_CMD, user.mailCommand ?? []),
     mailPollMs: Number(env.OBOT_MAIL_POLL_MS ?? user.mailPollMs ?? 300_000),
     engage,
     engageDelayMs: Number(env.OBOT_ENGAGE_DELAY_MS ?? user.engageDelayMs ?? 120_000),

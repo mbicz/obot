@@ -21,7 +21,7 @@ export interface Source {
   state: "active" | "paused" | "error";
 }
 
-export type SourceKind = "slack-socket" | "github" | "linear" | "email-imap" | "gmail" | "webhook";
+export type SourceKind = "slack-socket" | "github" | "linear" | "email-imap" | "gmail" | "calendar" | "drive" | "notion" | "webhook";
 
 /**
  * Normalized event. `id` is the idempotency key; `threads[0]` is home, the rest correlations.

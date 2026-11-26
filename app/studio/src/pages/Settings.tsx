@@ -142,12 +142,13 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
     if (!workspace || busy) return;
     setBusy(true); setError(undefined); setSample("");
     try {
-      const email = sourceKind === "gmail" || sourceKind === "email-imap";
+      const polled = sourceKind === "gmail" || sourceKind === "email-imap" || sourceKind === "calendar" || sourceKind === "drive" || sourceKind === "notion";
+      const scopeKey = sourceKind === "calendar" ? "calendar" : sourceKind === "drive" ? "drive" : sourceKind === "notion" ? "database" : "mailbox";
       const config = sourceKind === "github" ? { repo: sourceConfig.trim() || "acme/launch" }
         : sourceKind === "slack-socket" ? { channel: sourceConfig.trim() || "C1" }
         : sourceKind === "linear" ? { team: sourceConfig.trim() || "ENG" }
-        : email ? {
-          mailbox: sourceConfig.trim() || "inbox",
+        : polled ? {
+          [scopeKey]: sourceConfig.trim() || (scopeKey === "mailbox" ? "inbox" : "default"),
           command: sourceCommand.trim() ? sourceCommand.trim().split(/\s+/) : [],
           pollMs: 300_000,
         }
@@ -249,18 +250,32 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           <select data-testid="source-kind" value={sourceKind} onChange={(event) => {
             const kind = event.target.value as Source["kind"];
             setSourceKind(kind);
-            setSourceConfig(kind === "github" ? "acme/launch" : kind === "slack-socket" ? "C1" : kind === "linear" ? "ENG" : kind === "gmail" || kind === "email-imap" ? "inbox" : "");
+            setSourceConfig(kind === "github" ? "acme/launch"
+              : kind === "slack-socket" ? "C1"
+              : kind === "linear" ? "ENG"
+              : kind === "gmail" || kind === "email-imap" ? "inbox"
+              : kind === "calendar" ? "primary"
+              : kind === "drive" ? "root"
+              : kind === "notion" ? "database-id"
+              : "");
+            setSourceCommand(kind === "calendar" ? "gcal list --json --calendar {calendar} --after {cursor}"
+              : kind === "drive" ? "gdrive list --json --folder {drive} --after {cursor}"
+              : kind === "notion" ? "notion query --json --database {database} --after {cursor}"
+              : "gog inbox --json --limit 25");
           }}>
             <option value="github">GitHub</option>
             <option value="slack-socket">Slack</option>
             <option value="linear">Linear</option>
             <option value="gmail">Gmail</option>
             <option value="email-imap">Email (IMAP)</option>
+            <option value="calendar">Calendar</option>
+            <option value="drive">Drive</option>
+            <option value="notion">Notion</option>
             <option value="webhook">Webhook</option>
           </select>
-          <input data-testid="source-config" value={sourceConfig} placeholder="repo, channel, team or mailbox" onChange={(event) => setSourceConfig(event.target.value)} />
-          {(sourceKind === "gmail" || sourceKind === "email-imap") && (
-            <input data-testid="source-command" value={sourceCommand} placeholder="command that prints JSON, e.g. gog inbox --json" onChange={(event) => setSourceCommand(event.target.value)} />
+          <input data-testid="source-config" value={sourceConfig} placeholder="repo, channel, team, mailbox, calendar or database" onChange={(event) => setSourceConfig(event.target.value)} />
+          {(sourceKind === "gmail" || sourceKind === "email-imap" || sourceKind === "calendar" || sourceKind === "drive" || sourceKind === "notion") && (
+            <input data-testid="source-command" value={sourceCommand} placeholder="command that prints JSON; {cursor}, {limit}, {calendar}, {drive}, {database} are substituted" onChange={(event) => setSourceCommand(event.target.value)} />
           )}
           <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace} onClick={() => void connect()}>Connect</button>
         </div>

@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -686,6 +686,9 @@ try {
   const kindSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-kind"]');
   check("studio offers a Gmail source",
     Array.from(kindSelect?.options ?? []).some((option) => option.value === "gmail"));
+  check("studio offers Calendar, Drive and Notion pollers",
+    ["calendar", "drive", "notion"].every((kind) =>
+      Array.from(kindSelect?.options ?? []).some((option) => option.value === kind)));
   if (kindSelect) {
     kindSelect.value = "gmail";
     kindSelect.dispatchEvent(new Event("change", { bubbles: true }));
@@ -757,6 +760,33 @@ try {
   check("a Slack retry coalesces instead of doubling the turn",
     retried.status === "replied" && dmMessages.data.filter((message) => message.via === "slack-dm").length === 2,
     `${dmMessages.data.filter((message) => message.via === "slack-dm").length} slack messages`);
+
+  // Calendar/Drive/Notion use the same command poller: a source names a command
+  // that owns auth and prints JSON; placeholders read the source config.
+  const calendarScript = join(tmp, "calendar.ts");
+  writeFileSync(calendarScript, `console.log(JSON.stringify([{
+    id: "e2e-event", title: "Studio standup", description: "Daily sync",
+    start: "2026-03-01T09:00:00Z", calendarId: "primary", organizer: "ada@example.com"
+  }]));`);
+  const calendarSource = await json<{ id: string }>(`${api}/v1/sources`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      workspace: workspace.id, kind: "calendar", credential: "command-managed",
+      config: { calendar: "primary", command: ["bun", calendarScript, "{calendar}", "{cursor}"], pollMs: 200 },
+    }),
+  });
+  await waitFor(async () => {
+    const feed = await json<{ data: Array<{ text: string }> }>(`${api}/v1/feed?workspace=${workspace.id}`);
+    return feed.data.some((item) => item.text.includes("calendar:primary"));
+  }, 20_000, "calendar poll");
+  check("a calendar source polls a command into the ambient loop", true);
+  const polled = await json<{ data: Array<{ id: string; config: { cursor?: string; lastError?: string } }> }>(
+    `${api}/v1/sources?workspace=${workspace.id}`,
+  );
+  const calendarRow = polled.data.find((source) => source.id === calendarSource.id);
+  check("the calendar poller records a cursor and no error",
+    Boolean(calendarRow?.config.cursor) && !calendarRow?.config.lastError, calendarRow?.config.cursor);
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity after sample");

@@ -10,7 +10,7 @@ import { MemoryService } from "./memory.ts";
 import { SkillStore } from "./skills.ts";
 import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
-import { MailPoller } from "./mail.ts";
+import { CommandPoller } from "./poll.ts";
 import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { SlackChannel, type SlackMessageEvent } from "./slack.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
@@ -61,7 +61,7 @@ chatService.onDelta = (room, delta, agent) => streamHub.publish(room, delta, age
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
-const mail = new MailPoller(ledger, {
+const poller = new CommandPoller(ledger, {
   command: cfg.mailCommand.length ? cfg.mailCommand : undefined,
   everyMs: cfg.mailPollMs,
   deliver: (envelope, workspace) => ambient.intake(envelope, workspace),
@@ -1927,7 +1927,7 @@ const loopTimer = setInterval(() => {
     try {
       await supervisor.tick();
       await ambient.tick();
-      await mail.tick();
+      await poller.tick();
     } catch (error) {
       console.error("[loop] tick failed", error);
     } finally {

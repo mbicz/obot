@@ -119,3 +119,28 @@ Each message becomes an `Envelope` with:
 
 Subscriptions and memory see the same text as any other ambient event, so the
 agent can bridge it to an existing task, a person note, or a follow-up.
+
+## Calendar, Drive and Notion
+
+The same poller handles `calendar`, `drive` and `notion` sources. Any `{name}`
+placeholder reads that source's config, so a connector can ask for `{calendar}`,
+`{drive}`, `{database}` or `{query}` without a server change.
+
+```json
+{
+  "kind": "calendar",
+  "config": {
+    "calendar": "primary",
+    "command": ["gcal", "list", "--json", "--calendar", "{calendar}", "--after", "{cursor}"],
+    "pollMs": 300000
+  }
+}
+```
+
+Items may use `title`, `description`, `start`, `organizer`, `htmlLink`,
+`calendarId` (Calendar), `name`, `author`, `updatedAt`, `parentId` (Drive) or
+`title`, `summary`, `pageId` (Notion). The envelope keeps the source label in
+`where`, e.g. `calendar:primary` or `notion:database-id`, and a stable
+`threads[0]` so a subscription can follow one calendar or database.
+
+`OBOT_POLL_CMD` is the generic fallback command; `OBOT_MAIL_CMD` still works.
