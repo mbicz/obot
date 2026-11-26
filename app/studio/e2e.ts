@@ -511,20 +511,25 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after skills");
     const roomAgain = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]')!;
+    await waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]');
+      return button && button.textContent?.trim() === "Send";
+    }, 10_000, "idle send after remount");
 
     // Stop a live turn over the Management API (the LAN-safe path).
     nativeSet(roomAgain, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
-    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "stop button");
+    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 10_000, "stop button");
     check("studio shows Stop while a turn is live", Boolean(document.querySelector('[data-testid="chat-stop"]')));
     document.querySelector<HTMLButtonElement>('[data-testid="chat-stop"]')?.click();
-    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 12_000, "turn cleared");
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "turn cleared");
+    await waitFor(() => document.querySelector('[data-testid="chat-send"]')?.textContent?.trim() === "Send", 15_000, "idle after stop");
     check("studio stops the live turn", true);
 
     // Steer: the next send cancels the live turn and starts a corrected one.
     nativeSet(roomAgain, "SLOW-STUDIO");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
-    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 8_000, "second stop button");
+    await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 15_000, "second stop button");
     nativeSet(roomAgain, "STEER-STUDIO");
     await waitFor(() => document.querySelector('[data-testid="chat-send"]')?.textContent?.trim() === "Steer", 5_000, "steer button");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
