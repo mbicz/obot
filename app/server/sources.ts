@@ -1,4 +1,5 @@
 import type { Envelope, Source } from "../../contract/index.ts";
+import { parseMailJson } from "./mail.ts";
 
 /** Normalize a native GitHub, Slack or Linear webhook into the shared envelope. */
 export function normalizeSourceEvent(source: Source, body: Record<string, unknown>): Partial<Envelope> | undefined {
@@ -42,6 +43,18 @@ export function normalizeSourceEvent(source: Source, body: Record<string, unknow
         actor: { id: event.user ?? "slack", isBot: false, isSelf: false },
       };
     }
+  }
+  if (source.kind === "gmail" || source.kind === "email-imap") {
+    const [message] = parseMailJson(JSON.stringify([body]));
+    if (!message) return undefined;
+    return {
+      kind: "message",
+      where: `email:${String(source.config.mailbox ?? "inbox")}`,
+      text: `${message.subject}\n\n${message.text}`,
+      url: message.url,
+      actor: { id: message.from, isBot: false, isSelf: false },
+      threads: [`email:${message.thread ?? message.id}`] as Envelope["threads"],
+    };
   }
   if (source.kind === "linear") {
     const data = body.data as { identifier?: string; title?: string; url?: string } | undefined;

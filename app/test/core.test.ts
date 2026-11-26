@@ -11,13 +11,14 @@ import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRun
 import { AuthorityBroker } from "../server/authority.ts";
 import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
-import { MemoryService, inferClaims, inferMemory } from "../server/memory.ts";
+import { MemoryService, inferClaims, inferMemory, parseScheduleIntent } from "../server/memory.ts";
 import { SkillStore } from "../server/skills.ts";
+import { MailPoller, mailEnvelope, parseMailJson } from "../server/mail.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
 import { normalizeSourceEvent } from "../server/sources.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
-import type { Trigger } from "../../contract/index.ts";
+import type { Envelope, Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
 
 const APP_DIR = join(import.meta.dir, "..");
@@ -47,6 +48,8 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     leaseMs: 60_000,
     maxConcurrentRuns: 2,
     dreamMs: 0,
+    mailCommand: [],
+    mailPollMs: 300_000,
     engage: "off",
     engageDelayMs: 60_000,
     authRequired: false,
@@ -713,6 +716,38 @@ describe("memory and dreaming", () => {
     expect(ledger.listNotes({ workspace: ws.id, status: "retired" }).data).toHaveLength(1);
   });
 
+  test("a periodic instruction in the prompt creates a durable schedule", async () => {
+    expect(parseScheduleIntent("every 5 minutes do x")).toEqual({ cron: "*/5 * * * *", tz: "UTC", goal: "x" });
+    expect(parseScheduleIntent("every 2 hours in America/Los_Angeles run the backup"))
+      .toEqual({ cron: "0 */2 * * *", tz: "America/Los_Angeles", goal: "run the backup" });
+    expect(parseScheduleIntent("daily at 09:30 send the digest"))
+      .toEqual({ cron: "30 9 * * *", tz: "UTC", goal: "send the digest" });
+    expect(parseScheduleIntent("every weekday at 8:15 review the queue")?.cron).toBe("15 8 * * 1-5");
+    expect(parseScheduleIntent("every day I go to the gym")).toBeUndefined();
+    expect(parseScheduleIntent("what is the weather?")).toBeUndefined();
+
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const chat = new ChatService(ledger, provider, memory);
+    const ws = ledger.createWorkspace("Schedules", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+    const reply = await chat.submit({
+      id: "in_schedule", workspace: ws.id, room: lobby.id,
+      text: "every 5 minutes check the deploy", via: "api",
+    });
+    expect(reply.text).toContain("Scheduled");
+    expect(reply.text).toContain("Every 5 minutes");
+    const schedule = ledger.listTriggers({ workspace: ws.id }).data
+      .find((trigger) => trigger.kind === "schedule") as Extract<Trigger, { kind: "schedule" }> | undefined;
+    expect(schedule?.cron).toBe("*/5 * * * *");
+    expect(schedule?.action.kind).toBe("task");
+    if (schedule?.action.kind === "task") {
+      expect(schedule.action.goal).toBe("check the deploy");
+      expect(schedule.action.agent).toBe(ws.coordinator);
+    }
+  });
+
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {
     const dir = tmp();
     const cfg = config(dir);
@@ -960,6 +995,66 @@ describe("skills, generic profile memory and engagement", () => {
     expect(facts.length).toBe(2);
     engagement.afterFacts(ws.id, facts);
     expect(ledger.listTriggers({ workspace: ws.id }).data.some((trigger) => trigger.kind === "check")).toBe(false);
+  });
+});
+
+describe("email intake", () => {
+  test("parses gog-shaped JSON and normalizes a message into an envelope", () => {
+    const messages = parseMailJson(JSON.stringify({
+      messages: [{
+        id: "m1", from: { email: "ada@example.com" }, subject: "Camping",
+        snippet: "I found a site", internalDate: "1767225600000", threadId: "t1",
+      }],
+    }));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      id: "m1", from: "ada@example.com", subject: "Camping", text: "I found a site", thread: "t1",
+    });
+    const envelope = mailEnvelope(
+      { id: "src_mail" as never, config: { mailbox: "inbox" } },
+      messages[0]!,
+    );
+    expect(envelope.id).toBe("email:m1");
+    expect(envelope.kind).toBe("message");
+    expect(envelope.actor.id).toBe("ada@example.com");
+    expect(envelope.threads).toEqual(["email:t1"]);
+    expect(envelope.text).toContain("Camping");
+    expect(parseMailJson("not json")).toEqual([]);
+    expect(parseMailJson(JSON.stringify([{ id: "bad" }]))).toEqual([]);
+  });
+
+  test("polls a command on an interval, delivers new mail and advances the cursor", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Mail", "app");
+    const script = join(dir, "mail.ts");
+    writeFileSync(script, `console.log(JSON.stringify([{
+      id: "m1", from: "ada@example.com", subject: "Hi", text: "Body",
+      at: "2026-01-01T00:00:00Z", thread: "t1"
+    }]));`);
+    const source = ledger.createSource({
+      workspace: ws.id,
+      kind: "gmail",
+      credential: "command-managed",
+      config: { command: ["bun", script], pollMs: 60_000, mailbox: "inbox" },
+    });
+
+    const delivered: Envelope[] = [];
+    const poller = new MailPoller(ledger, {
+      everyMs: 60_000,
+      deliver: async (envelope) => { delivered.push(envelope); },
+    });
+
+    expect(await poller.tick(Date.parse("2026-01-01T00:00:00Z"))).toBe(1);
+    expect(delivered[0]!.id).toBe("email:m1");
+    expect(delivered[0]!.text).toContain("Hi");
+    expect(Date.parse(String(ledger.getSource(source.id)?.config.cursor))).toBe(Date.parse("2026-01-01T00:00:00Z"));
+
+    // The interval skips a tick that arrives too soon.
+    expect(await poller.tick(Date.parse("2026-01-01T00:00:10Z"))).toBe(0);
+    // After the interval, the cursor suppresses the same message.
+    expect(await poller.tick(Date.parse("2026-01-01T00:02:00Z"))).toBe(0);
+    expect(delivered).toHaveLength(1);
   });
 });
 

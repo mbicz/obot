@@ -17,6 +17,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceKind, setSourceKind] = useState<Source["kind"]>("github");
   const [sourceConfig, setSourceConfig] = useState("acme/launch");
+  const [sourceCommand, setSourceCommand] = useState("gog inbox --json --limit 25");
   const [sample, setSample] = useState("");
   const [exportInfo, setExportInfo] = useState<{ url: string; sha256: string }>();
   const [importUrl, setImportUrl] = useState("");
@@ -95,9 +96,15 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
     if (!workspace || busy) return;
     setBusy(true); setError(undefined); setSample("");
     try {
+      const email = sourceKind === "gmail" || sourceKind === "email-imap";
       const config = sourceKind === "github" ? { repo: sourceConfig.trim() || "acme/launch" }
         : sourceKind === "slack-socket" ? { channel: sourceConfig.trim() || "C1" }
         : sourceKind === "linear" ? { team: sourceConfig.trim() || "ENG" }
+        : email ? {
+          mailbox: sourceConfig.trim() || "inbox",
+          command: sourceCommand.trim() ? sourceCommand.trim().split(/\s+/) : [],
+          pollMs: 300_000,
+        }
         : {};
       await api.createSource({ workspace: workspace.id, kind: sourceKind, config, allow: [] });
       await load();
@@ -191,19 +198,24 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="workspace-list">{workspaces.length === 0 ? <Empty>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
       </Panel>
       <Panel title="Connections">
-        <p className="panel-note">Point a GitHub, Slack or Linear webhook at the ingest URL. Native payloads are normalized and routed through the same ambient loop.</p>
+        <p className="panel-note">Point a GitHub, Slack or Linear webhook at the ingest URL, or let a Gmail source poll a command that owns its auth. Native payloads are normalized and routed through the same ambient loop.</p>
         <div className="form-row">
-          <select value={sourceKind} onChange={(event) => {
+          <select data-testid="source-kind" value={sourceKind} onChange={(event) => {
             const kind = event.target.value as Source["kind"];
             setSourceKind(kind);
-            setSourceConfig(kind === "github" ? "acme/launch" : kind === "slack-socket" ? "C1" : kind === "linear" ? "ENG" : "");
+            setSourceConfig(kind === "github" ? "acme/launch" : kind === "slack-socket" ? "C1" : kind === "linear" ? "ENG" : kind === "gmail" || kind === "email-imap" ? "inbox" : "");
           }}>
             <option value="github">GitHub</option>
             <option value="slack-socket">Slack</option>
             <option value="linear">Linear</option>
+            <option value="gmail">Gmail</option>
+            <option value="email-imap">Email (IMAP)</option>
             <option value="webhook">Webhook</option>
           </select>
-          <input value={sourceConfig} placeholder="repo, channel or team" onChange={(event) => setSourceConfig(event.target.value)} />
+          <input data-testid="source-config" value={sourceConfig} placeholder="repo, channel, team or mailbox" onChange={(event) => setSourceConfig(event.target.value)} />
+          {(sourceKind === "gmail" || sourceKind === "email-imap") && (
+            <input data-testid="source-command" value={sourceCommand} placeholder="command that prints JSON, e.g. gog inbox --json" onChange={(event) => setSourceCommand(event.target.value)} />
+          )}
           <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace} onClick={() => void connect()}>Connect</button>
         </div>
         <div className="workspace-list">

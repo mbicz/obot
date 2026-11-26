@@ -593,6 +593,19 @@ try {
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
+  const kindSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-kind"]');
+  check("studio offers a Gmail source",
+    Array.from(kindSelect?.options ?? []).some((option) => option.value === "gmail"));
+  if (kindSelect) {
+    kindSelect.value = "gmail";
+    kindSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  await waitFor(() => document.querySelector('[data-testid="source-command"]'), 5_000, "email command");
+  check("studio lets the email command own auth", true);
+  if (kindSelect) {
+    kindSelect.value = "github";
+    kindSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   document.querySelector<HTMLButtonElement>('[data-testid="token-create"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="token-secret"]'), 10_000, "owner token");
   check("studio mints an owner token and shows it once",

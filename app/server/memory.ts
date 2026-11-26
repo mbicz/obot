@@ -520,6 +520,31 @@ export class MemoryService {
       // The caller runs the dream asynchronously; this command only acknowledges.
       return { text: "Dreaming now. I will keep the useful facts and carry the rest forward." };
     }
+    // A periodic instruction stated in the prompt itself: "every 5 minutes do X".
+    const scheduled = parseScheduleIntent(text);
+    if (scheduled) {
+      const target = this.ledger.getAgent(this.ledger.coordinatorFor(input.workspace));
+      if (!target) return { text: "No coordinator is available to schedule for." };
+      const trigger: Trigger = {
+        id: newId("trg") as TriggerId,
+        workspace: input.workspace,
+        kind: "schedule",
+        enabled: true,
+        cron: scheduled.cron,
+        tz: scheduled.tz,
+        misfire: "runOnce",
+        overlap: "skip",
+        action: {
+          kind: "task",
+          agent: target.id,
+          role: (target.roles[0] ?? "role_worker") as RoleId,
+          goal: scheduled.goal,
+        },
+      };
+      this.ledger.putTrigger(trigger);
+      return { text: `Scheduled: ${describeCadence(scheduled.cron, scheduled.tz)} — ${scheduled.goal}` };
+    }
+
     const wake = /^wake\s+@?([a-z0-9][a-z0-9-]*)\s+(.+?)\s+to\s+(.+)$/i.exec(text);
     if (wake) {
       const target = this.ledger.agentByHandle(input.workspace, wake[1]!);
@@ -665,26 +690,77 @@ export class MemoryService {
 
 /** Parse a plain-language cadence into a five-field cron expression. */
 export function parseCadence(text: string): { cron: string; tz: string } {
-  const value = text.toLowerCase().trim();
-  const tz = /(?:in|tz)\s+([a-z]+\/[a-z_]+)/i.exec(value)?.[1] ?? "UTC";
-  if (/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(value) && /[\d*]/.test(value)) return { cron: value, tz };
+  const raw = text.trim();
+  const tz = /(?:in|tz)\s+([A-Za-z]+\/[A-Za-z_]+)/i.exec(raw)?.[1] ?? "UTC";
+  const value = raw.toLowerCase();
+  if (/^[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+\s+[\d*,\-/]+$/.test(value)) return { cron: value, tz };
+
+  const clock = /\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i.exec(value);
+  const minute = clock ? Number(clock[2] ?? 0) : 0;
+  let hour = clock ? Number(clock[1]) : 9;
+  if (clock?.[3]?.toLowerCase() === "pm" && hour < 12) hour += 12;
+  if (clock?.[3]?.toLowerCase() === "am" && hour === 12) hour = 0;
+  const at = `${minute} ${hour}`;
+
   const minutes = /every\s+(\d+)\s+minutes?/.exec(value);
   if (minutes) return { cron: `*/${minutes[1]} * * * *`, tz };
   const hours = /every\s+(\d+)\s+hours?/.exec(value);
   if (hours) return { cron: `0 */${hours[1]} * * *`, tz };
-  if (/\b(weekday|weekdays)\b/.test(value)) return { cron: "0 9 * * 1-5", tz };
-  if (/\b(monday|mon)\b/.test(value)) return { cron: "0 9 * * 1", tz };
+  if (/\b(weekday|weekdays)\b/.test(value)) return { cron: `${at} * * 1-5`, tz };
+  if (/\b(monday|mon)\b/.test(value)) return { cron: `${at} * * 1`, tz };
   if (/\b(hour|hourly)\b/.test(value)) return { cron: "0 * * * *", tz };
-  if (/\b(day|daily)\b/.test(value)) return { cron: "0 9 * * *", tz };
-  return { cron: "0 9 * * *", tz };
+  if (/\b(day|daily)\b/.test(value)) return { cron: `${at} * * *`, tz };
+  return { cron: `${at} * * *`, tz };
+}
+
+function clockLabel(minute: string, hour: string): string {
+  return `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
 }
 
 export function describeCadence(cron: string, tz: string): string {
-  switch (cron) {
-    case "0 9 * * 1-5": return `Every weekday at 9 (${tz})`;
-    case "0 9 * * *": return `Every day at 9 (${tz})`;
-    case "0 * * * *": return `Every hour (${tz})`;
-    case "0 9 * * 1": return `Every Monday at 9 (${tz})`;
-    default: return `${cron} (${tz})`;
+  const minutes = /^\*\/(\d+) \* \* \* \*$/.exec(cron);
+  if (minutes) return `Every ${minutes[1]} minutes (${tz})`;
+  const hours = /^0 \*\/(\d+) \* \* \*$/.exec(cron);
+  if (hours) return `Every ${hours[1]} hours (${tz})`;
+  const weekday = /^(\d+) (\d+) \* \* 1-5$/.exec(cron);
+  if (weekday) return `Every weekday at ${clockLabel(weekday[1]!, weekday[2]!)} (${tz})`;
+  const monday = /^(\d+) (\d+) \* \* 1$/.exec(cron);
+  if (monday) return `Every Monday at ${clockLabel(monday[1]!, monday[2]!)} (${tz})`;
+  const daily = /^(\d+) (\d+) \* \* \*$/.exec(cron);
+  if (daily) return `Every day at ${clockLabel(daily[1]!, daily[2]!)} (${tz})`;
+  if (cron === "0 * * * *") return `Every hour (${tz})`;
+  return `${cron} (${tz})`;
+}
+
+/**
+ * A periodic instruction stated in ordinary language: "every 5 minutes do X".
+ * Only explicit action verbs qualify, so "every day I go to the gym" stays chat.
+ */
+export interface ScheduleIntent {
+  cron: string;
+  tz: string;
+  goal: string;
+}
+
+const ACTION_CUE = /^(?:do|to|check|send|run|post|remind|report|review|sync|update|fetch|clean|deploy|test|build|call|ask|ping|watch|summarize|collect|monitor|backup|rotate|refresh|poll|scan|read|draft|reply)\b/i;
+
+const CADENCE_PATTERNS: RegExp[] = [
+  /^(?:please\s+)?(?:schedule\s+)?(every\s+\d+\s+(?:minutes?|hours?)(?:\s+(?:in|tz)\s+[a-z]+\/[a-z_]+)?)[\s,:–—-]*(.+)$/i,
+  /^(?:please\s+)?(?:schedule\s+)?(every\s+(?:hour|day|weekday|monday|mon)(?:\s+at\s+\d{1,2}(?::\d{2})?)?(?:\s+(?:in|tz)\s+[a-z]+\/[a-z_]+)?)[\s,:–—-]*(.+)$/i,
+  /^(?:please\s+)?(?:schedule\s+)?((?:daily|hourly|weekly)(?:\s+at\s+\d{1,2}(?::\d{2})?)?(?:\s+(?:in|tz)\s+[a-z]+\/[a-z_]+)?)[\s,:–—-]*(.+)$/i,
+];
+
+export function parseScheduleIntent(text: string): ScheduleIntent | undefined {
+  for (const pattern of CADENCE_PATTERNS) {
+    const match = pattern.exec(text.trim());
+    if (!match) continue;
+    const cadence = match[1]!.trim();
+    const raw = match[2]!.trim();
+    const explicit = /^(?:do|to)\b/i.test(raw) || ACTION_CUE.test(raw);
+    if (!explicit) continue;
+    const goal = raw.replace(/^(?:do|to)\s+/i, "").trim();
+    if (!goal) continue;
+    return { ...parseCadence(cadence), goal };
   }
+  return undefined;
 }

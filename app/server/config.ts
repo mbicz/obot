@@ -63,6 +63,8 @@ export interface UserConfigFile {
   skillsRoot?: string;
   skillsCache?: string;
   dreamMs?: number;
+  mailCommand?: string[];
+  mailPollMs?: number;
   engage?: "off" | "suggest" | "act";
   engageDelayMs?: number;
   authRequired?: boolean;
@@ -114,6 +116,10 @@ export interface Config {
   mem0?: { url: string; key?: string };
   /** Background dream interval; 0 disables it. */
   dreamMs: number;
+  /** Default command used to poll an email source; auth is the command's job. */
+  mailCommand: string[];
+  /** Default email poll interval when a source does not set one. */
+  mailPollMs: number;
   /** Proactive engagement after a durable profile fact: off, suggest or act. */
   engage: "off" | "suggest" | "act";
   /** Delay before the proactive follow-up wakes, in milliseconds. */
@@ -371,6 +377,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ? { url: env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: env.OBOT_MEM0_KEY }
       : undefined,
     dreamMs: Number(env.OBOT_DREAM_MS ?? user.dreamMs ?? 300_000),
+    mailCommand: parseCommand(env.OBOT_MAIL_CMD, user.mailCommand ?? []),
+    mailPollMs: Number(env.OBOT_MAIL_POLL_MS ?? user.mailPollMs ?? 300_000),
     engage,
     engageDelayMs: Number(env.OBOT_ENGAGE_DELAY_MS ?? user.engageDelayMs ?? 120_000),
     authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),

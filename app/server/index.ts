@@ -10,6 +10,7 @@ import { MemoryService } from "./memory.ts";
 import { SkillStore } from "./skills.ts";
 import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
+import { MailPoller } from "./mail.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
@@ -52,6 +53,11 @@ const chatService = new ChatService(ledger, provider, memory, skills, engagement
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
+const mail = new MailPoller(ledger, {
+  command: cfg.mailCommand.length ? cfg.mailCommand : undefined,
+  everyMs: cfg.mailPollMs,
+  deliver: (envelope, workspace) => ambient.intake(envelope, workspace),
+});
 chatService.onHandoff = (task) => {
   void supervisor.startTask(task, "start").catch((error) => console.error(`[chat] handoff ${task.id} failed`, error)).finally(flush);
 };
@@ -1782,6 +1788,7 @@ const loopTimer = setInterval(() => {
     try {
       await supervisor.tick();
       await ambient.tick();
+      await mail.tick();
     } catch (error) {
       console.error("[loop] tick failed", error);
     } finally {
