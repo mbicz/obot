@@ -8,10 +8,11 @@ import type { AgentId, Cel, Duration, EntryId, FiringId, Instant, PolicyId, Role
 export interface Source {
   id: SourceId;
   workspace: WorkspaceId;
-  kind: SourceKind;
+  /** The plugin that produces this source's context. The core has no built-in kinds. */
+  plugin: string;
   /** Credential reference for the source's own bot identity; never readable. */
   credential: string;
-  /** Kind-specific config (channels, repos, mailbox, poll interval). */
+  /** Plugin-specific config (scope, command, interval). The core never interprets it. */
   config: Record<string, unknown>;
   /** Identities (in the source's own id space) allowed to originate work. Others are context only. @req AUT-8 */
   allow: string[];
@@ -20,8 +21,6 @@ export interface Source {
   poll?: { every: Duration; cursor?: string };
   state: "active" | "paused" | "error";
 }
-
-export type SourceKind = "slack-socket" | "github" | "linear" | "email-imap" | "gmail" | "calendar" | "drive" | "notion" | "webhook";
 
 /**
  * Normalized event. `id` is the idempotency key; `threads[0]` is home, the rest correlations.

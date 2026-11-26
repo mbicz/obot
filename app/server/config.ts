@@ -62,7 +62,12 @@ export interface UserConfigFile {
   workspaceRoot?: string;
   skillsRoot?: string;
   skillsCache?: string;
+  /** Directory of source plugins. Drop a `.ts`/`.js` module here to extend obot. */
+  pluginsDir?: string;
   dreamMs?: number;
+  pollCommand?: string[];
+  pollIntervalMs?: number;
+  /** Legacy names kept for existing config files. */
   mailCommand?: string[];
   mailPollMs?: number;
   engage?: "off" | "suggest" | "act";
@@ -109,6 +114,8 @@ export interface Config {
   skillsRoot: string;
   /** Directory where git skills roots are cloned. */
   skillsCache: string;
+  /** Directory scanned for source plugins. The core ships no integration kinds. */
+  pluginsDir: string;
   cliAllow: string[];
   envAllow: string[];
   actionCommand?: string[];
@@ -116,10 +123,10 @@ export interface Config {
   mem0?: { url: string; key?: string };
   /** Background dream interval; 0 disables it. */
   dreamMs: number;
-  /** Default command used to poll an email source; auth is the command's job. */
-  mailCommand: string[];
-  /** Default email poll interval when a source does not set one. */
-  mailPollMs: number;
+  /** Default command used to poll a command source; auth is the command's job. */
+  pollCommand: string[];
+  /** Default poll interval when a source does not set one. */
+  pollIntervalMs: number;
   /** Proactive engagement after a durable profile fact: off, suggest or act. */
   engage: "off" | "suggest" | "act";
   /** Delay before the proactive follow-up wakes, in milliseconds. */
@@ -370,6 +377,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     workspaceRoot,
     skillsRoot: env.OBOT_SKILLS_ROOT ?? (user.skillsRoot ? expand(user.skillsRoot) : join(workspaceRoot, ".obot/skills")),
     skillsCache: env.OBOT_SKILLS_CACHE ?? (user.skillsCache ? expand(user.skillsCache) : join(workspaceRoot, ".obot/skills-cache")),
+    pluginsDir: env.OBOT_PLUGINS_DIR ?? (user.pluginsDir ? expand(user.pluginsDir) : join(import.meta.dir, "../..", "plugins")),
     cliAllow: list(env.OBOT_CLI_ALLOW, user.cliAllow ?? ["opencode", "codex", "claude", "bun", "node"]),
     envAllow: list(env.OBOT_ENV_ALLOW, user.envAllow ?? ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,
@@ -377,8 +385,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ? { url: env.OBOT_MEM0_URL.replace(/\/+$/, ""), key: env.OBOT_MEM0_KEY }
       : undefined,
     dreamMs: Number(env.OBOT_DREAM_MS ?? user.dreamMs ?? 300_000),
-    mailCommand: parseCommand(env.OBOT_POLL_CMD ?? env.OBOT_MAIL_CMD, user.mailCommand ?? []),
-    mailPollMs: Number(env.OBOT_MAIL_POLL_MS ?? user.mailPollMs ?? 300_000),
+    pollCommand: parseCommand(env.OBOT_POLL_CMD ?? env.OBOT_MAIL_CMD, user.pollCommand ?? user.mailCommand ?? []),
+    pollIntervalMs: Number(env.OBOT_POLL_MS ?? env.OBOT_MAIL_POLL_MS ?? user.pollIntervalMs ?? user.mailPollMs ?? 300_000),
     engage,
     engageDelayMs: Number(env.OBOT_ENGAGE_DELAY_MS ?? user.engageDelayMs ?? 120_000),
     authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),

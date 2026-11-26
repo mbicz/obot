@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Health, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
-import { wsToken, type ApiClient, type ChannelLink } from "../api.ts";
+import { wsToken, type ApiClient, type ChannelLink, type PluginInfo } from "../api.ts";
 import { Empty, ErrorLine, Panel, StateBadge, formatTime, usePolling } from "../ui.tsx";
 
 export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; workspace?: Workspace; onWorkspaceCreated: (workspace: Workspace) => void }) {
@@ -15,13 +15,14 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [createdSecret, setCreatedSecret] = useState("");
   const [usage, setUsage] = useState<Usage>();
   const [sources, setSources] = useState<Source[]>([]);
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [links, setLinks] = useState<ChannelLink[]>([]);
   const [issuedLink, setIssuedLink] = useState<ChannelLink>();
   const [claimCode, setClaimCode] = useState("");
   const [claimHandle, setClaimHandle] = useState("");
-  const [sourceKind, setSourceKind] = useState<Source["kind"]>("github");
-  const [sourceConfig, setSourceConfig] = useState("acme/launch");
-  const [sourceCommand, setSourceCommand] = useState("gog inbox --json --limit 25");
+  const [pluginId, setPluginId] = useState("");
+  const [configFields, setConfigFields] = useState<Record<string, string>>({});
+  const [channelPlugin, setChannelPlugin] = useState("");
   const [sample, setSample] = useState("");
   const [exportInfo, setExportInfo] = useState<{ url: string; sha256: string }>();
   const [importUrl, setImportUrl] = useState("");
@@ -29,21 +30,27 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [importName, setImportName] = useState("Restored workspace");
 
   const load = async () => {
-    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage] = await Promise.all([
+    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage, pluginPage] = await Promise.all([
       api.health(), api.metrics(), api.workspaces(), api.tokens(), api.usage(workspace?.id),
       workspace ? api.sources(workspace.id) : Promise.resolve({ data: [] }),
       workspace ? api.channelLinks(workspace.id) : Promise.resolve({ data: [] }),
+      api.plugins(),
     ]);
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
-    setUsage(nextUsage); setSources(sourcePage.data); setLinks(linkPage.data);
+    setUsage(nextUsage); setSources(sourcePage.data); setLinks(linkPage.data); setPlugins(pluginPage.data);
+    if (!pluginId && pluginPage.data[0]) setPluginId(pluginPage.data[0].id);
+    if (!channelPlugin) setChannelPlugin(pluginPage.data.find((plugin) => plugin.channel)?.id ?? "");
   };
   const polling = usePolling(load, 5000, [api, epoch, workspace?.id]);
 
+  const selectedPlugin = plugins.find((plugin) => plugin.id === pluginId);
+  const channelPlugins = plugins.filter((plugin) => plugin.channel);
+
   const issueLink = async () => {
-    if (!workspace || busy) return;
+    if (!workspace || !channelPlugin || busy) return;
     setBusy(true); setError(undefined);
     try {
-      setIssuedLink(await api.issueChannelLink(workspace.id));
+      setIssuedLink(await api.issueChannelLink(workspace.id, channelPlugin));
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -139,50 +146,31 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   };
 
   const connect = async () => {
-    if (!workspace || busy) return;
+    if (!workspace || !selectedPlugin || busy) return;
     setBusy(true); setError(undefined); setSample("");
     try {
-      const polled = sourceKind === "gmail" || sourceKind === "email-imap" || sourceKind === "calendar" || sourceKind === "drive" || sourceKind === "notion";
-      const scopeKey = sourceKind === "calendar" ? "calendar" : sourceKind === "drive" ? "drive" : sourceKind === "notion" ? "database" : "mailbox";
-      const config = sourceKind === "github" ? { repo: sourceConfig.trim() || "acme/launch" }
-        : sourceKind === "slack-socket" ? { channel: sourceConfig.trim() || "C1" }
-        : sourceKind === "linear" ? { team: sourceConfig.trim() || "ENG" }
-        : polled ? {
-          [scopeKey]: sourceConfig.trim() || (scopeKey === "mailbox" ? "inbox" : "default"),
-          command: sourceCommand.trim() ? sourceCommand.trim().split(/\s+/) : [],
-          pollMs: 300_000,
-        }
-        : {};
-      await api.createSource({ workspace: workspace.id, kind: sourceKind, config, allow: [] });
+      const config: Record<string, unknown> = {};
+      for (const field of selectedPlugin.config) {
+        const value = configFields[field.key]?.trim();
+        if (!value) continue;
+        config[field.key] = field.type === "number" ? Number(value)
+          : field.type === "argv" ? value.split(/\s+/)
+            : value;
+      }
+      await api.createSource({ workspace: workspace.id, plugin: selectedPlugin.id, config, allow: [] });
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
 
-  const sampleFor = (source: Source): Record<string, unknown> => {
-    if (source.kind === "github") {
-      return {
-        action: "opened",
-        repository: { full_name: String(source.config.repo ?? "acme/launch") },
-        pull_request: { number: 1, title: "Sample pull request", html_url: "https://github.com/acme/launch/pull/1" },
-      };
-    }
-    if (source.kind === "slack-socket") {
-      return { type: "event_callback", event: { type: "message", text: "Sample message from Slack", user: "U1", channel: String(source.config.channel ?? "C1") } };
-    }
-    if (source.kind === "linear") {
-      return { data: { identifier: "ENG-1", title: "Sample issue", url: "https://linear.app/acme/issue/ENG-1" } };
-    }
-    return { text: "Sample event", kind: "message" };
-  };
-
   const test = async (source: Source) => {
     setError(undefined); setSample("");
     try {
-      const payload = sampleFor(source);
-      const result = await api.ingestSource(source.id, payload);
-      const disposition = result as { kind?: string; task?: string; reason?: string } | undefined;
-      setSample(`${payload.action ?? payload.type ?? "event"} accepted${disposition?.kind ? ` · ${disposition.kind}` : ""}${disposition?.task ? ` · ${disposition.task}` : ""}`);
+      const preview = await api.testSource(source.id);
+      const result = await api.ingestSource(source.id, preview.sample ?? { text: "Sample context" }) as {
+        status?: string; count?: number; outcome?: { kind?: string }; reason?: string;
+      };
+      setSample(`${preview.plugin ?? source.plugin}: ${result.status ?? "accepted"}${result.count ? ` · ${result.count}` : ""}${result.outcome?.kind ? ` · ${result.outcome.kind}` : ""}${result.reason ? ` · ${result.reason}` : ""}`);
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
@@ -245,47 +233,43 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="workspace-list">{workspaces.length === 0 ? <Empty>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
       </Panel>
       <Panel title="Connections">
-        <p className="panel-note">Point a GitHub, Slack or Linear webhook at the ingest URL, or let a Gmail source poll a command that owns its auth. Native payloads are normalized and routed through the same ambient loop.</p>
+        <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
         <div className="form-row">
-          <select data-testid="source-kind" value={sourceKind} onChange={(event) => {
-            const kind = event.target.value as Source["kind"];
-            setSourceKind(kind);
-            setSourceConfig(kind === "github" ? "acme/launch"
-              : kind === "slack-socket" ? "C1"
-              : kind === "linear" ? "ENG"
-              : kind === "gmail" || kind === "email-imap" ? "inbox"
-              : kind === "calendar" ? "primary"
-              : kind === "drive" ? "root"
-              : kind === "notion" ? "database-id"
-              : "");
-            setSourceCommand(kind === "calendar" ? "gcal list --json --calendar {calendar} --after {cursor}"
-              : kind === "drive" ? "gdrive list --json --folder {drive} --after {cursor}"
-              : kind === "notion" ? "notion query --json --database {database} --after {cursor}"
-              : "gog inbox --json --limit 25");
+          <select data-testid="source-plugin" value={pluginId} onChange={(event) => {
+            setPluginId(event.target.value);
+            setConfigFields({});
           }}>
-            <option value="github">GitHub</option>
-            <option value="slack-socket">Slack</option>
-            <option value="linear">Linear</option>
-            <option value="gmail">Gmail</option>
-            <option value="email-imap">Email (IMAP)</option>
-            <option value="calendar">Calendar</option>
-            <option value="drive">Drive</option>
-            <option value="notion">Notion</option>
-            <option value="webhook">Webhook</option>
+            {plugins.length === 0 && <option value="">No plugins loaded</option>}
+            {plugins.map((plugin) => (
+              <option key={plugin.id} value={plugin.id}>{plugin.name} · {plugin.mode}</option>
+            ))}
           </select>
-          <input data-testid="source-config" value={sourceConfig} placeholder="repo, channel, team, mailbox, calendar or database" onChange={(event) => setSourceConfig(event.target.value)} />
-          {(sourceKind === "gmail" || sourceKind === "email-imap" || sourceKind === "calendar" || sourceKind === "drive" || sourceKind === "notion") && (
-            <input data-testid="source-command" value={sourceCommand} placeholder="command that prints JSON; {cursor}, {limit}, {calendar}, {drive}, {database} are substituted" onChange={(event) => setSourceCommand(event.target.value)} />
-          )}
-          <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace} onClick={() => void connect()}>Connect</button>
+          <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace || !selectedPlugin} onClick={() => void connect()}>Connect</button>
         </div>
+        {selectedPlugin && (
+          <>
+            {selectedPlugin.description && <p className="panel-note">{selectedPlugin.description}</p>}
+            <div className="form-row">
+              {selectedPlugin.config.map((field) => (
+                <input
+                  key={field.key}
+                  data-testid={`source-config-${field.key}`}
+                  type={field.secret ? "password" : "text"}
+                  value={configFields[field.key] ?? ""}
+                  placeholder={field.placeholder ?? field.label ?? field.key}
+                  onChange={(event) => setConfigFields((current) => ({ ...current, [field.key]: event.target.value }))}
+                />
+              ))}
+            </div>
+          </>
+        )}
         <div className="workspace-list">
           {sources.length === 0 ? <Empty>No connected sources.</Empty> : sources.map((source) => (
             <div key={source.id}>
-              <strong>{source.kind}</strong><span>{Object.values(source.config).join(" · ")}</span>
+              <strong>{source.plugin}</strong><span>{Object.values(source.config).join(" · ")}</span>
               <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest${wsToken() ? `?token=${encodeURIComponent(wsToken()!)}` : ""}`}</code>
               <div className="form-row">
-                <button type="button" className="btn btn-small" data-testid={`source-test-${source.kind}`} onClick={() => void test(source)}>Send test event</button>
+                <button type="button" className="btn btn-small" data-testid={`source-test-${source.plugin}`} onClick={() => void test(source)}>Send test event</button>
                 <button type="button" className="btn btn-small" onClick={() => void disconnect(source)}>Remove</button>
               </div>
             </div>
@@ -293,10 +277,14 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         </div>
         {sample && <div className="token-secret" data-testid="source-sample">{sample}</div>}
       </Panel>
-      <Panel title="Slack">
-        <p className="panel-note">A Slack DM becomes a room turn only after its user claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
+      <Panel title="Channels">
+        <p className="panel-note">A channel message becomes a room turn only after its sender claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
         <div className="form-row">
-          <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace} onClick={() => void issueLink()}>Generate link code</button>
+          <select data-testid="channel-plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
+            {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
+            {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
+          </select>
+          <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace || !channelPlugin} onClick={() => void issueLink()}>Generate link code</button>
         </div>
         {issuedLink && (
           <div className="token-secret" data-testid="channel-link-code">
@@ -306,13 +294,13 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         )}
         <form className="form-row" onSubmit={claimLink}>
           <input value={claimCode} placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
-          <input value={claimHandle} placeholder="Slack user id, e.g. U0123" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
+          <input value={claimHandle} placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
           <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
         </form>
         <div className="workspace-list">
           {links.length === 0 ? <Empty>No channel links.</Empty> : links.map((link) => (
             <div key={link.code} data-testid="channel-link-row">
-              <strong>{link.system}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
+              <strong>{link.plugin}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
               <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
               <button type="button" className="btn btn-small" data-testid="channel-link-revoke" onClick={() => void revokeLink(link.code)}>Revoke</button>
             </div>

@@ -22,7 +22,7 @@ export const newId = <P extends string>(prefix: P): `${P}_${string}` =>
 export interface ChannelLink {
   code: string;
   workspace: WorkspaceId;
-  system: string;
+  plugin: string;
   agent?: AgentId;
   handle?: string;
   createdAt: Instant;
@@ -31,7 +31,7 @@ export interface ChannelLink {
 }
 
 interface ChannelLinkRow {
-  code: string; workspace: string; system: string; agent: string | null; handle: string | null;
+  code: string; workspace: string; plugin: string; agent: string | null; handle: string | null;
   created_at: string; expires_at: string; claimed_at: string | null;
 }
 
@@ -39,7 +39,7 @@ function toChannelLink(row: ChannelLinkRow): ChannelLink {
   return {
     code: row.code,
     workspace: row.workspace as WorkspaceId,
-    system: row.system,
+    plugin: row.plugin,
     ...(row.agent ? { agent: row.agent as AgentId } : {}),
     ...(row.handle ? { handle: row.handle } : {}),
     createdAt: row.created_at,
@@ -121,7 +121,7 @@ export interface AppendRow {
   actor: "owner" | AgentId;
   text: string;
   cards: Card[];
-  via: "web" | "api" | "slack-dm";
+  via: ChatMessage["via"];
   memory?: ChatMemory;
 }
 
@@ -1901,9 +1901,10 @@ export class Ledger {
     const entryMap = new Map<EntryId, EntryId>();
 
     for (const imported of source.sources ?? []) {
+      const legacy = imported as Source & { kind?: string };
       const created = this.createSource({
         workspace: ws.id,
-        kind: imported.kind,
+        plugin: imported.plugin ?? legacy.kind ?? "webhook",
         credential: imported.credential,
         config: imported.config,
         allow: imported.allow,
@@ -2218,20 +2219,20 @@ export class Ledger {
     return { data: rows.map((r) => ({ envelope: r.envelope, entry: r.entry, outcome: parse(r.outcome, {}), at: r.at })) };
   }
 
-  createSource(input: { workspace: WorkspaceId; kind: string; credential: string; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): { id: string; workspace: WorkspaceId; kind: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } {
+  createSource(input: { workspace: WorkspaceId; plugin: string; credential: string; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): { id: string; workspace: WorkspaceId; plugin: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } {
     const id = newId("src");
     this.db.query(
-      "INSERT INTO sources (id,workspace,kind,credential,config,allow_list,bots,state,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.workspace, input.kind, input.credential, JSON.stringify(input.config ?? {}), JSON.stringify(input.allow ?? []), JSON.stringify(input.bots ?? []), "active", now());
+      "INSERT INTO sources (id,workspace,plugin,credential,config,allow_list,bots,state,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.workspace, input.plugin, input.credential, JSON.stringify(input.config ?? {}), JSON.stringify(input.allow ?? []), JSON.stringify(input.bots ?? []), "active", now());
     return this.getSource(id)!;
   }
 
-  getSource(id: string): { id: string; workspace: WorkspaceId; kind: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } | undefined {
+  getSource(id: string): { id: string; workspace: WorkspaceId; plugin: string; credential: string; config: Record<string, unknown>; allow: string[]; bots: string[]; state: string } | undefined {
     const r = this.db.query("SELECT * FROM sources WHERE id = ?").get(id) as
-      | { id: string; workspace: string; kind: string; credential: string; config: string; allow_list: string; bots: string; state: string }
+      | { id: string; workspace: string; plugin: string; credential: string; config: string; allow_list: string; bots: string; state: string }
       | null;
     if (!r) return undefined;
-    return { id: r.id, workspace: r.workspace as WorkspaceId, kind: r.kind, credential: r.credential, config: parse(r.config, {}), allow: parse(r.allow_list, []), bots: parse(r.bots, []), state: r.state };
+    return { id: r.id, workspace: r.workspace as WorkspaceId, plugin: r.plugin, credential: r.credential, config: parse(r.config, {}), allow: parse(r.allow_list, []), bots: parse(r.bots, []), state: r.state };
   }
 
   updateSource(id: string, patch: { config?: Record<string, unknown>; allow?: string[]; bots?: string[]; state?: string }): ReturnType<Ledger["getSource"]> {
@@ -2265,13 +2266,13 @@ export class Ledger {
     return this.createRoom({ workspace, kind: "dm", name, lead: agent, members: [agent] });
   }
 
-  issueChannelLink(input: { workspace: WorkspaceId; system: string; agent?: AgentId; ttlMs?: number }): ChannelLink {
+  issueChannelLink(input: { workspace: WorkspaceId; plugin: string; agent?: AgentId; ttlMs?: number }): ChannelLink {
     const code = `obot-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
     const createdAt = now();
     const expiresAt = new Date(Date.now() + (input.ttlMs ?? 15 * 60_000)).toISOString();
     this.db.query(
-      "INSERT INTO channel_links (code,workspace,system,agent,handle,created_at,expires_at,claimed_at) VALUES (?,?,?,?,?,?,?,?)",
-    ).run(code, input.workspace, input.system, input.agent ?? null, null, createdAt, expiresAt, null);
+      "INSERT INTO channel_links (code,workspace,plugin,agent,handle,created_at,expires_at,claimed_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(code, input.workspace, input.plugin, input.agent ?? null, null, createdAt, expiresAt, null);
     return this.getChannelLink(code)!;
   }
 
@@ -2289,10 +2290,10 @@ export class Ledger {
   }
 
   /** The claimed, unexpired link for one external identity. */
-  channelLinkFor(system: string, handle: string): ChannelLink | undefined {
+  channelLinkFor(plugin: string, handle: string): ChannelLink | undefined {
     const row = this.db.query(
-      "SELECT * FROM channel_links WHERE system = ? AND handle = ? AND claimed_at IS NOT NULL AND expires_at > ? ORDER BY claimed_at DESC LIMIT 1",
-    ).get(system, handle, now()) as ChannelLinkRow | null;
+      "SELECT * FROM channel_links WHERE plugin = ? AND handle = ? AND claimed_at IS NOT NULL AND expires_at > ? ORDER BY claimed_at DESC LIMIT 1",
+    ).get(plugin, handle, now()) as ChannelLinkRow | null;
     return row ? toChannelLink(row) : undefined;
   }
 

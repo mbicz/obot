@@ -683,21 +683,20 @@ try {
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
-  const kindSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-kind"]');
-  check("studio offers a Gmail source",
-    Array.from(kindSelect?.options ?? []).some((option) => option.value === "gmail"));
-  check("studio offers Calendar, Drive and Notion pollers",
-    ["calendar", "drive", "notion"].every((kind) =>
-      Array.from(kindSelect?.options ?? []).some((option) => option.value === kind)));
-  if (kindSelect) {
-    kindSelect.value = "gmail";
-    kindSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  const pluginSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-plugin"]');
+  check("studio lists source plugins",
+    ["command", "webhook", "slack"].every((id) =>
+      Array.from(pluginSelect?.options ?? []).some((option) => option.value === id)),
+    Array.from(pluginSelect?.options ?? []).map((option) => option.value).join(","));
+  if (pluginSelect) {
+    pluginSelect.value = "command";
+    pluginSelect.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  await waitFor(() => document.querySelector('[data-testid="source-command"]'), 5_000, "email command");
-  check("studio lets the email command own auth", true);
-  if (kindSelect) {
-    kindSelect.value = "github";
-    kindSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid="source-config-command"]'), 5_000, "plugin config");
+  check("studio renders a plugin's own config fields", true);
+  if (pluginSelect) {
+    pluginSelect.value = "webhook";
+    pluginSelect.dispatchEvent(new Event("change", { bubbles: true }));
   }
   document.querySelector<HTMLButtonElement>('[data-testid="token-create"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="token-secret"]'), 10_000, "owner token");
@@ -710,20 +709,20 @@ try {
     (document.querySelector('[data-testid="export-info"]')?.textContent ?? "").includes("/v1/exports/"));
 
   document.querySelector<HTMLButtonElement>('[data-testid="source-connect"]')?.click();
-  await waitFor(() => document.querySelector('[data-testid="source-test-github"]'), 10_000, "connected source");
-  check("studio connects a GitHub source and shows its ingest URL",
+  await waitFor(() => document.querySelector('[data-testid="source-test-webhook"]'), 10_000, "connected source");
+  check("studio connects a plugin source and shows its ingest URL",
     (document.body.textContent ?? "").includes("/v1/sources/"));
-  document.querySelector<HTMLButtonElement>('[data-testid="source-test-github"]')?.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="source-test-webhook"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="source-sample"]'), 15_000, "sample event");
-  check("studio sends a native GitHub event through the ambient loop",
+  check("studio sends a generic event through the ambient loop",
     (document.querySelector('[data-testid="source-sample"]')?.textContent ?? "").includes("accepted"));
 
-  // Slack DMs become room turns only after a one-time link code binds the Slack
-  // user to the workspace. The room keeps the durable exchange.
+  // Channel DMs become room turns only after a one-time link code binds the
+  // sender to the workspace. The core owns the gate; the plugin owns identity.
   const slackSource = await json<{ id: string }>(`${api}/v1/sources`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ workspace: workspace.id, kind: "slack-socket", credential: "slack-test", config: { channel: "D1" }, allow: [] }),
+    body: JSON.stringify({ workspace: workspace.id, plugin: "slack", credential: "slack-test", config: { channel: "D1" }, allow: [] }),
   });
   const slackIngest = `${api}/v1/sources/${slackSource.id}/ingest`;
   const slackEvent = (ts: string) => JSON.stringify({
@@ -733,60 +732,61 @@ try {
   const unlinked = await json<{ status: string }>(slackIngest, {
     method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
   });
-  check("an unlinked Slack user cannot reach a room", unlinked.status === "link_required", unlinked.status);
+  check("an unlinked channel user cannot reach a room", unlinked.status === "link_required", unlinked.status);
 
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="channel-link-create"]')?.disabled, 10_000, "channel plugin ready");
   document.querySelector<HTMLButtonElement>('[data-testid="channel-link-create"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="channel-link-code"]'), 10_000, "channel link code");
   const linkCode = document.querySelector('[data-testid="channel-link-code"] strong')?.textContent?.trim() ?? "";
-  check("studio generates a Slack link code", linkCode.startsWith("obot-"), linkCode);
+  check("studio generates a channel link code", linkCode.startsWith("obot-"), linkCode);
   nativeSet(document.querySelector<HTMLInputElement>('[data-testid="channel-claim-code"]'), linkCode);
   nativeSet(document.querySelector<HTMLInputElement>('[data-testid="channel-claim-handle"]'), "U-STUDIO");
   await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="channel-claim"]')?.disabled, 5_000, "claim enabled");
   document.querySelector<HTMLButtonElement>('[data-testid="channel-claim"]')?.click();
   await waitFor(() => Array.from(document.querySelectorAll('[data-testid="channel-link-row"]'))
     .some((row) => row.textContent?.includes("U-STUDIO")), 10_000, "claimed link row");
-  check("studio claims a link code for a Slack user", true);
+  check("studio claims a link code for a channel user", true);
 
   const linked = await json<{ status: string; reply?: string; room?: string }>(slackIngest, {
     method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
   });
-  check("a linked Slack message becomes a room turn",
+  check("a linked channel message becomes a room turn",
     linked.status === "replied" && (linked.reply ?? "").includes("PONG-STUDIO"),
     `${linked.status}: ${(linked.reply ?? "").slice(0, 80)}`);
   const retried = await json<{ status: string }>(slackIngest, {
     method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
   });
   const dmMessages = await json<{ data: Array<{ via: string }> }>(`${api}/v1/rooms/${linked.room}/chat?tail=1`);
-  check("a Slack retry coalesces instead of doubling the turn",
-    retried.status === "replied" && dmMessages.data.filter((message) => message.via === "slack-dm").length === 2,
-    `${dmMessages.data.filter((message) => message.via === "slack-dm").length} slack messages`);
+  check("a channel retry coalesces instead of doubling the turn",
+    retried.status === "replied" && dmMessages.data.filter((message) => message.via === "channel:slack").length === 2,
+    `${dmMessages.data.filter((message) => message.via === "channel:slack").length} channel messages`);
 
-  // Calendar/Drive/Notion use the same command poller: a source names a command
-  // that owns auth and prints JSON; placeholders read the source config.
-  const calendarScript = join(tmp, "calendar.ts");
-  writeFileSync(calendarScript, `console.log(JSON.stringify([{
-    id: "e2e-event", title: "Studio standup", description: "Daily sync",
-    start: "2026-03-01T09:00:00Z", calendarId: "primary", organizer: "ada@example.com"
-  }]));`);
-  const calendarSource = await json<{ id: string }>(`${api}/v1/sources`, {
+  // A poll plugin runs a command that owns auth and prints generic context.
+  // Placeholders read the source config; nothing here knows the domain.
+  const pollScript = join(tmp, "poll.ts");
+  writeFileSync(pollScript, `const [scope] = process.argv.slice(2);
+console.log(JSON.stringify([{
+  id: "e2e-item", text: "Scope " + scope, where: scope, at: "2026-03-01T09:00:00Z"
+}]));`);
+  const pollSource = await json<{ id: string }>(`${api}/v1/sources`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      workspace: workspace.id, kind: "calendar", credential: "command-managed",
-      config: { calendar: "primary", command: ["bun", calendarScript, "{calendar}", "{cursor}"], pollMs: 200 },
+      workspace: workspace.id, plugin: "command", credential: "command-managed",
+      config: { scope: "primary", command: ["bun", pollScript, "{scope}", "{cursor}"], pollMs: 200 },
     }),
   });
   await waitFor(async () => {
     const feed = await json<{ data: Array<{ text: string }> }>(`${api}/v1/feed?workspace=${workspace.id}`);
-    return feed.data.some((item) => item.text.includes("calendar:primary"));
-  }, 20_000, "calendar poll");
-  check("a calendar source polls a command into the ambient loop", true);
+    return feed.data.some((item) => item.text.includes("command:primary"));
+  }, 20_000, "poll plugin");
+  check("a poll plugin feeds the ambient loop", true);
   const polled = await json<{ data: Array<{ id: string; config: { cursor?: string; lastError?: string } }> }>(
     `${api}/v1/sources?workspace=${workspace.id}`,
   );
-  const calendarRow = polled.data.find((source) => source.id === calendarSource.id);
-  check("the calendar poller records a cursor and no error",
-    Boolean(calendarRow?.config.cursor) && !calendarRow?.config.lastError, calendarRow?.config.cursor);
+  const pollRow = polled.data.find((source) => source.id === pollSource.id);
+  check("the poller records a cursor and no error",
+    Boolean(pollRow?.config.cursor) && !pollRow?.config.lastError, pollRow?.config.cursor);
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity after sample");

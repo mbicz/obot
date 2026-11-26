@@ -61,6 +61,7 @@ async function boot() {
       OBOT_PORT: String(serverPort),
       OBOT_DB: dbPath,
       ...(process.env.OBOT_SKILLS_ROOT ? {} : { OBOT_SKILLS_ROOT: packaged ? join(bundleDir, "skills") : join(root, "skills") }),
+      ...(process.env.OBOT_PLUGINS_DIR ? {} : { OBOT_PLUGINS_DIR: packaged ? join(bundleDir, "plugins") : join(root, "plugins") }),
       ...(process.env.OBOT_RUNTIME ? { OBOT_RUNTIME: process.env.OBOT_RUNTIME } : {}),
     });
   }

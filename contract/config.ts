@@ -62,8 +62,8 @@ export interface Agent {
   soul: VersionedText;
   roles: RoleId[];
   memory: { read: Scope[]; pinnedBudgetBytes: number };
-  /** Own identities per external system; never shared with another agent. @req AUT-6 */
-  identities: Array<{ system: "github" | "slack" | "linear" | "email"; handle: string; credential: string }>;
+  /** Own identities per external plugin; never shared with another agent. @req AUT-6 */
+  identities: Array<{ plugin: string; handle: string; credential: string }>;
   /**
    * The agent that owns this one. Omitted for the primary agent and for top-level
    * siblings; set for a child. The tree is derived from this field. @req IDN-1
@@ -329,7 +329,7 @@ export interface Budget {
 
 /** @req HUM-6 */
 export interface NotificationPrefs {
-  channels: Array<{ kind: "slack-dm" | "email" | "webhook"; target: string; minUrgency: "info" | "action" | "urgent" }>;
+  channels: Array<{ plugin: string; target: string; minUrgency: "info" | "action" | "urgent" }>;
   digest?: { cron: string; tz: string };
   quietHours?: ActiveHours;
 }

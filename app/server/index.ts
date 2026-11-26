@@ -12,10 +12,10 @@ import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { CommandPoller } from "./poll.ts";
 import { ChatStreamHub, type StreamDelta } from "./stream.ts";
-import { SlackChannel, type SlackMessageEvent } from "./slack.ts";
+import { ChannelRouter } from "./channels.ts";
+import { contextEnvelope, genericItems, loadPlugins } from "./plugin.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
-import { normalizeSourceEvent } from "./sources.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
@@ -27,6 +27,7 @@ import type {
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
+const plugins = await loadPlugins(cfg.pluginsDir);
 const ledger = new Ledger(cfg, cfg.dbPath);
 const providers = makeProviders(cfg, {
   get: (key) => ledger.getProviderSession(key),
@@ -56,14 +57,14 @@ const streamHub = new ChatStreamHub();
 const attachmentsDir = attachmentDir(cfg.dbPath);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls));
-const slack = new SlackChannel(ledger, chatService);
+const channels = new ChannelRouter(ledger, chatService, plugins);
 chatService.onDelta = (room, delta, agent) => streamHub.publish(room, delta, agent);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
-const poller = new CommandPoller(ledger, {
-  command: cfg.mailCommand.length ? cfg.mailCommand : undefined,
-  everyMs: cfg.mailPollMs,
+const poller = new CommandPoller(ledger, plugins, {
+  command: cfg.pollCommand.length ? cfg.pollCommand : undefined,
+  everyMs: cfg.pollIntervalMs,
   deliver: (envelope, workspace) => ambient.intake(envelope, workspace),
 });
 chatService.onHandoff = (task) => {
@@ -462,7 +463,9 @@ async function chat(ws: WorkspaceId, req: Request, roomId?: RoomId): Promise<Res
   if (!roomRow || roomRow.workspace !== ws) return apiError("not_found", "Room not found", 404);
 
   const via = body.via;
-  const channel: ChatMessage["via"] = via === "api" || via === "slack-dm" ? via : "web";
+  const channel: ChatMessage["via"] = typeof via === "string" && (via === "api" || /^channel:[a-z][a-z0-9-]*$/.test(via))
+    ? via as ChatMessage["via"]
+    : "web";
   const delivery: ChatCommand["delivery"] = body.delivery === "steer" || body.delivery === "interrupt" ? body.delivery : undefined;
 
   try {
@@ -1759,8 +1762,11 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     return json(await runtimes.probe());
   }
 
-  // ───────── channels and link codes ─────────
+  // ───────── plugins, channels and link codes ─────────
 
+  if (path === "/v1/plugins" && method === "GET") {
+    return json({ data: plugins.list() });
+  }
   if (path === "/v1/channels" && method === "GET") {
     const ws = url.searchParams.get("workspace") as WorkspaceId | null;
     return json(ledger.listChannelLinks(ws ?? undefined));
@@ -1772,13 +1778,18 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
     const workspace = ledger.getWorkspace(body.workspace as WorkspaceId);
     if (!workspace) return apiError("not_found", "Workspace not found", 404);
-    const system = typeof body.system === "string" ? body.system : "slack";
-    if (system !== "slack") return apiError("bad_request", "only slack links are supported", 400);
+    const pluginId = typeof body.plugin === "string" ? body.plugin
+      : typeof body.system === "string" ? body.system
+        : typeof body.kind === "string" ? body.kind
+          : undefined;
+    if (!pluginId) return apiError("bad_request", "plugin is required", 400);
+    const plugin = plugins.get(pluginId);
+    if (!plugin?.channel) return apiError("bad_request", `${pluginId} is not a channel plugin`, 400);
     const agent = typeof body.agent === "string" ? body.agent as AgentId : undefined;
     if (agent && (!ledger.getAgent(agent) || ledger.getAgent(agent)!.workspace !== workspace.id)) {
       return apiError("bad_request", "agent must belong to the workspace", 400);
     }
-    return json(ledger.issueChannelLink({ workspace: workspace.id, system, agent }), 201);
+    return json(ledger.issueChannelLink({ workspace: workspace.id, plugin: pluginId, agent }), 201);
   }
   if (path === "/v1/channels/link:claim" && method === "POST") {
     const body = await readBody(req);
@@ -1802,14 +1813,22 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   }
   if (path === "/v1/sources" && method === "POST") {
     const body = await readBody(req);
-    if (!body || typeof body.workspace !== "string" || typeof body.kind !== "string") {
-      return apiError("bad_request", "workspace and kind are required", 400);
+    const pluginId = body && typeof body.plugin === "string" ? body.plugin
+      : body && typeof body.kind === "string" ? body.kind
+        : undefined;
+    if (!body || typeof body.workspace !== "string" || !pluginId) {
+      return apiError("bad_request", "workspace and plugin are required", 400);
     }
+    const plugin = plugins.get(pluginId);
+    if (!plugin) return apiError("bad_request", `unknown plugin: ${pluginId}`, 400);
+    const config = (body.config as Record<string, unknown>) ?? {};
+    const problems = plugin.validate?.(config);
+    if (problems?.length) return apiError("bad_request", problems.join("; "), 400);
     const source = ledger.createSource({
       workspace: body.workspace as WorkspaceId,
-      kind: body.kind,
+      plugin: plugin.id,
       credential: typeof body.credential === "string" ? body.credential : "none",
-      config: (body.config as Record<string, unknown>) ?? {},
+      config,
       allow: (body.allow as string[]) ?? [],
       bots: (body.bots as string[]) ?? [],
     });
@@ -1823,31 +1842,10 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     const source = ledger.getSource(id) as Source | undefined;
     if (!source) return apiError("not_found", "Source not found", 404);
     if (sourceMatch[0].endsWith(":test") && method === "POST") {
-      const samplePayload: Record<string, unknown> = source.kind === "github"
-        ? {
-          action: "opened",
-          repository: { full_name: String(source.config.repo ?? "acme/launch") },
-          pull_request: { number: 1, title: "Sample pull request", html_url: "https://github.com/acme/launch/pull/1" },
-        }
-        : source.kind === "slack-socket"
-          ? { type: "event_callback", event: { type: "message", text: "Sample message", user: "U1", channel: String(source.config.channel ?? "C1") } }
-          : source.kind === "linear"
-            ? { data: { identifier: "ENG-1", title: "Sample issue", url: "https://linear.app/acme/issue/ENG-1" } }
-            : { text: "Sample event", kind: "message" };
-      const native = normalizeSourceEvent(source, samplePayload);
-      const envelope: Envelope = {
-        id: newId("evt"),
-        source: source.id,
-        kind: (native?.kind ?? "message") as Envelope["kind"],
-        where: native?.where ?? source.kind,
-        actor: native?.actor ?? { id: "sample", isBot: false, isSelf: false },
-        addressed: [],
-        text: native?.text ?? "Sample event",
-        ts: Date.now(),
-        threads: [],
-        url: native?.url,
-      };
-      return json({ ok: true, sample: envelope });
+      const plugin = plugins.get(source.plugin);
+      if (!plugin) return apiError("bad_request", `unknown plugin: ${source.plugin}`, 400);
+      const sample = plugin.sample?.(source.config) ?? { text: "Sample context", kind: "message" };
+      return json({ ok: true, plugin: plugin.id, sample });
     }
     if (method === "PATCH") {
       const body = await readBody(req);
@@ -1875,40 +1873,26 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     const body = await readBody(req);
     if (!body) return apiError("bad_request", "Expected a JSON object", 400);
 
-    // Slack DMs are room turns, but only for a linked identity. The link code is
-    // the gate: an unlinked user never reaches an agent.
-    if (source.kind === "slack-socket") {
-      const event = (body.event ?? {}) as SlackMessageEvent;
-      if (source.allow.length > 0 && event.user && !source.allow.includes(event.user)) {
-        return json({ status: "ignored", reason: "not allowed" }, 202);
-      }
-      const outcome = await slack.ingest(event);
+    const plugin = plugins.get(source.plugin);
+    if (!plugin) return apiError("bad_request", `unknown plugin: ${source.plugin}`, 400);
+    if (source.state !== "active") return apiError("bad_request", "source is not active", 409);
+
+    // A channel plugin owns the identity and text; the core owns the link gate
+    // and the room turn.
+    if (plugin.channel) {
+      const outcome = await channels.ingest(source, body);
       flush();
-      return json(outcome, outcome.status === "replied" ? 200 : 202);
+      return json(outcome, outcome?.status === "replied" ? 200 : 202);
     }
 
-    const native = normalizeSourceEvent(source, body);
-    const text = typeof body.text === "string" ? body.text.trim() : native?.text;
-    if (!text) return apiError("bad_request", "text must be a non-empty string", 400);
-    const envelope: Envelope = {
-      id: typeof body.id === "string" && body.id ? body.id : newId("evt"),
-      source: source.id as Source["id"],
-      kind: (typeof body.kind === "string" ? body.kind : native?.kind ?? "message") as Envelope["kind"],
-      where: typeof body.where === "string" ? body.where : native?.where ?? source.kind,
-      actor: native?.actor ?? {
-        id: typeof body.actor === "string" ? body.actor : "unknown",
-        isBot: body.isBot === true,
-        isSelf: false,
-      },
-      addressed: Array.isArray(body.addressed) ? body.addressed.filter((value): value is AgentId => typeof value === "string") : [],
-      text,
-      ts: typeof body.ts === "number" ? body.ts : Date.now(),
-      threads: Array.isArray(body.threads) ? body.threads.filter((value): value is Envelope["threads"][number] => typeof value === "string") : [],
-      url: typeof body.url === "string" ? body.url : native?.url,
-    };
-    const disposition = await ambient.intake(envelope, source.workspace);
+    const items = plugin.ingest?.({ body, config: source.config }) ?? genericItems(body);
+    if (!items.length) return apiError("bad_request", "the plugin produced no context items", 400);
+    let last: unknown;
+    for (const item of items) {
+      last = await ambient.intake(contextEnvelope(source, item), source.workspace);
+    }
     flush();
-    return json(disposition, 202);
+    return json({ status: "accepted", count: items.length, outcome: last }, 202);
   }
 
   return apiError("not_found", `No route for ${method} ${path}`, 404);

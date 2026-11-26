@@ -15,13 +15,14 @@ import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-se
 import { MemoryService, inferClaims, inferMemory, parseScheduleIntent } from "../server/memory.ts";
 import { SkillStore } from "../server/skills.ts";
 import { ChatStreamHub } from "../server/stream.ts";
-import { SlackChannel } from "../server/slack.ts";
-import { CommandPoller, mailEnvelope, parseMailJson } from "../server/poll.ts";
+import { ChannelRouter } from "../server/channels.ts";
+import { contextEnvelope, genericItems, loadPlugins, type SourcePlugin } from "../server/plugin.ts";
+import { CommandPoller } from "../server/poll.ts";
+import { parseContextItems } from "../../plugins/command.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
-import { normalizeSourceEvent } from "../server/sources.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
-import type { Envelope, Trigger } from "../../contract/index.ts";
+import type { Envelope, Source, Trigger } from "../../contract/index.ts";
 import { runUiHarness } from "./ui.ts";
 
 const APP_DIR = join(import.meta.dir, "..");
@@ -51,8 +52,9 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     leaseMs: 60_000,
     maxConcurrentRuns: 2,
     dreamMs: 0,
-    mailCommand: [],
-    mailPollMs: 300_000,
+    pluginsDir: join(APP_DIR, "..", "plugins"),
+    pollCommand: [],
+    pollIntervalMs: 300_000,
     engage: "off",
     engageDelayMs: 60_000,
     authRequired: false,
@@ -161,7 +163,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -890,7 +892,7 @@ describe("memory and dreaming", () => {
     expect(seen).toEqual([{ delta: "hi", speaker: "agt_1" }]);
   });
 
-  test("a slack user must claim a link code before reaching a room", async () => {
+  test("a channel plugin needs a claimed link before reaching a room", async () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
     const replying: InferenceProvider = {
@@ -900,14 +902,22 @@ describe("memory and dreaming", () => {
       close: async () => {},
     };
     const chat = new ChatService(ledger, replying);
-    const slack = new SlackChannel(ledger, chat);
-    const ws = ledger.createWorkspace("Slack", "app");
+    const registry = await loadPlugins(join(APP_DIR, "..", "plugins"));
+    const channels = new ChannelRouter(ledger, chat, registry);
+    const ws = ledger.createWorkspace("Channels", "app");
+    const source = ledger.createSource({
+      workspace: ws.id, plugin: "slack", credential: "slack-test", config: { channel: "D1" },
+    });
+    const event = (ts: string) => ({
+      type: "event_callback",
+      event: { type: "message", user: "U9", text: "hello", channel: "D1", ts },
+    });
 
-    const unlinked = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
-    expect(unlinked).toEqual({ status: "link_required", system: "slack" });
+    const unlinked = await channels.ingest(source as Source, event("1.1"));
+    expect(unlinked).toEqual({ status: "link_required", plugin: "slack" });
     expect(ledger.rooms(ws.id).some((room) => room.kind === "dm")).toBe(false);
 
-    const issued = ledger.issueChannelLink({ workspace: ws.id, system: "slack" });
+    const issued = ledger.issueChannelLink({ workspace: ws.id, plugin: "slack" });
     expect(issued.code.startsWith("obot-")).toBe(true);
     expect(ledger.channelLinkFor("slack", "U9")).toBeUndefined();
     expect(ledger.claimChannelLink("obot-missing", "U9")).toBeUndefined();
@@ -915,28 +925,62 @@ describe("memory and dreaming", () => {
     // A code is single-use.
     expect(ledger.claimChannelLink(issued.code, "U2")).toBeUndefined();
     // An expired code cannot be claimed.
-    const stale = ledger.issueChannelLink({ workspace: ws.id, system: "slack", ttlMs: -1 });
+    const stale = ledger.issueChannelLink({ workspace: ws.id, plugin: "slack", ttlMs: -1 });
     expect(ledger.claimChannelLink(stale.code, "U2")).toBeUndefined();
 
-    const replied = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
-    expect(replied.status).toBe("replied");
+    const replied = await channels.ingest(source as Source, event("1.1"));
+    expect(replied?.status).toBe("replied");
     const room = ledger.rooms(ws.id).find((entry) => entry.kind === "dm")!;
     const messages = ledger.chat(ws.id, 0, 50, room.id).data;
     expect(messages.map((message) => message.from)).toEqual(["owner", ws.coordinator]);
-    expect(messages[0]?.via).toBe("slack-dm");
+    expect(messages[0]?.via).toBe("channel:slack");
     expect(messages[1]?.text).toBe("Hi from the room.");
 
-    // Slack retries the same ts; the claim coalesces instead of doubling the turn.
-    const retry = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
-    expect(retry.status).toBe("replied");
+    // The channel retries the same message id; the turn coalesces.
+    const retry = await channels.ingest(source as Source, event("1.1"));
+    expect(retry?.status).toBe("replied");
     expect(ledger.chat(ws.id, 0, 50, room.id).data.length).toBe(2);
 
     // Bot messages and empty text never reach an agent.
-    expect((await slack.ingest({ type: "message", bot_id: "B1", user: "U1", text: "bot", ts: "2" })).status).toBe("ignored");
-    expect((await slack.ingest({ type: "message", user: "U9", text: "   ", ts: "3" })).status).toBe("ignored");
+    expect((await channels.ingest(source as Source, { type: "event_callback", event: { type: "message", bot_id: "B1", user: "U1", text: "bot", ts: "2" } }))?.status).toBe("ignored");
+    expect((await channels.ingest(source as Source, { type: "event_callback", event: { type: "message", user: "U9", text: "   ", ts: "3" } }))?.status).toBe("ignored");
 
     expect(ledger.revokeChannelLink(issued.code)).toBe(true);
     expect(ledger.channelLinkFor("slack", "U9")).toBeUndefined();
+  });
+
+  test("a plugin directory extends the core without changing it", async () => {
+    const dir = tmp();
+    const pluginDir = join(dir, "plugins");
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, "custom.ts"), `export default {
+      id: "custom",
+      name: "Custom",
+      mode: "push",
+      ingest: ({ body }) => [{ id: String(body.id), text: String(body.text), where: "room" }],
+      sample: () => ({ id: "c1", text: "custom sample" }),
+    };`);
+    const registry = await loadPlugins(pluginDir);
+    expect(registry.list().map((plugin) => plugin.id)).toEqual(["custom"]);
+    const plugin = registry.get("custom") as SourcePlugin;
+    const items = plugin.ingest!({ body: { id: "c1", text: "hello from a plugin" }, config: {} });
+    expect(items).toEqual([{ id: "c1", text: "hello from a plugin", where: "room" }]);
+
+    const source = {
+      id: "src_custom", workspace: "ws_x", plugin: "custom", credential: "none",
+      config: {}, allow: [], bots: [], state: "active",
+    } as unknown as Source;
+    const envelope = contextEnvelope(source, items![0]!);
+    expect(envelope.id).toBe("custom:c1");
+    expect(envelope.where).toBe("custom:room");
+    expect(envelope.actor.id).toBe("custom");
+    expect(registry.get("missing")).toBeUndefined();
+
+    // The built-in plugins are just modules in a directory.
+    const builtins = await loadPlugins(join(APP_DIR, "..", "plugins"));
+    expect(builtins.list().map((entry) => entry.id).sort()).toEqual(["command", "slack", "webhook"]);
+    expect(builtins.list().find((entry) => entry.id === "slack")?.channel).toBe(true);
+    expect(genericItems({ text: "plain body" })[0]?.text).toBe("plain body");
   });
 
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {
@@ -1222,98 +1266,98 @@ describe("skills, generic profile memory and engagement", () => {
   });
 });
 
-describe("email intake", () => {
-  test("parses gog-shaped JSON and normalizes a message into an envelope", () => {
-    const messages = parseMailJson(JSON.stringify({
-      messages: [{
-        id: "m1", from: { email: "ada@example.com" }, subject: "Camping",
-        snippet: "I found a site", internalDate: "1767225600000", threadId: "t1",
+describe("plugins and command polling", () => {
+  test("the generic command plugin maps items and the core labels the envelope", () => {
+    const items = parseContextItems(JSON.stringify({
+      items: [{
+        id: "m1", text: "I found a site", from: { email: "ada@example.com" },
+        at: "2026-01-01T00:00:00Z", thread: "t1", where: "inbox",
       }],
     }));
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
-      id: "m1", from: "ada@example.com", subject: "Camping", text: "I found a site", thread: "t1",
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: "m1", text: "I found a site", actor: "ada@example.com", where: "inbox", threads: ["t1"],
     });
-    const envelope = mailEnvelope(
-      { id: "src_mail" as never, kind: "gmail", config: { mailbox: "inbox" } },
-      messages[0]!,
-    );
-    expect(envelope.id).toBe("email:m1");
+    const source = {
+      id: "src_mail", workspace: "ws_x", plugin: "command", credential: "none",
+      config: {}, allow: [], bots: [], state: "active",
+    } as unknown as Source;
+    const envelope = contextEnvelope(source, items[0]!);
+    expect(envelope.id).toBe("command:m1");
     expect(envelope.kind).toBe("message");
+    expect(envelope.where).toBe("command:inbox");
     expect(envelope.actor.id).toBe("ada@example.com");
-    expect(envelope.threads).toEqual(["email:t1"]);
-    expect(envelope.text).toContain("Camping");
-    expect(parseMailJson("not json")).toEqual([]);
-    expect(parseMailJson(JSON.stringify([{ subject: "no id" }]))).toEqual([]);
+    expect(envelope.threads).toEqual(["command:t1"]);
+    expect(envelope.text).toContain("I found a site");
+    expect(parseContextItems("not json")).toEqual([]);
+    expect(parseContextItems(JSON.stringify([{ text: "no id" }]))).toEqual([]);
   });
 
-  test("polls a command on an interval, delivers new mail and advances the cursor", async () => {
+  test("polls a command on an interval, delivers new context and advances the cursor", async () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    const ws = ledger.createWorkspace("Mail", "app");
-    const script = join(dir, "mail.ts");
+    const ws = ledger.createWorkspace("Poll", "app");
+    const script = join(dir, "poll.ts");
     writeFileSync(script, `console.log(JSON.stringify([{
-      id: "m1", from: "ada@example.com", subject: "Hi", text: "Body",
-      at: "2026-01-01T00:00:00Z", thread: "t1"
+      id: "m1", text: "Hi", at: "2026-01-01T00:00:00Z", thread: "t1", where: "inbox"
     }]));`);
     const source = ledger.createSource({
       workspace: ws.id,
-      kind: "gmail",
+      plugin: "command",
       credential: "command-managed",
       config: { command: ["bun", script], pollMs: 60_000, mailbox: "inbox" },
     });
 
+    const registry = await loadPlugins(join(APP_DIR, "..", "plugins"));
     const delivered: Envelope[] = [];
-    const poller = new CommandPoller(ledger, {
+    const poller = new CommandPoller(ledger, registry, {
       everyMs: 60_000,
       deliver: async (envelope) => { delivered.push(envelope); },
     });
 
     expect(await poller.tick(Date.parse("2026-01-01T00:00:00Z"))).toBe(1);
-    expect(delivered[0]!.id).toBe("email:m1");
+    expect(delivered[0]!.id).toBe("command:m1");
+    expect(delivered[0]!.where).toBe("command:inbox");
     expect(delivered[0]!.text).toContain("Hi");
     expect(Date.parse(String(ledger.getSource(source.id)?.config.cursor))).toBe(Date.parse("2026-01-01T00:00:00Z"));
 
     // The interval skips a tick that arrives too soon.
     expect(await poller.tick(Date.parse("2026-01-01T00:00:10Z"))).toBe(0);
-    // After the interval, the cursor suppresses the same message.
+    // After the interval, the cursor suppresses the same item.
     expect(await poller.tick(Date.parse("2026-01-01T00:02:00Z"))).toBe(0);
     expect(delivered).toHaveLength(1);
   });
 
-  test("a calendar source polls a command with generic placeholders", async () => {
+  test("placeholders read any source config key, not a hardcoded domain", async () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    const ws = ledger.createWorkspace("Calendar", "app");
-    const script = join(dir, "calendar.ts");
-    writeFileSync(script, `const [calendar, cursor] = process.argv.slice(2);
+    const ws = ledger.createWorkspace("Placeholders", "app");
+    const script = join(dir, "scope.ts");
+    writeFileSync(script, `const [scope, cursor] = process.argv.slice(2);
 console.log(JSON.stringify([{
-  id: "e1", title: "Standup", description: "Daily sync",
-  start: "2026-02-01T09:00:00Z", calendarId: "primary", organizer: "ada@example.com",
-  htmlLink: "https://calendar.example/e1", cursor
+  id: "e1", text: "Scope " + scope, at: "2026-02-01T09:00:00Z", where: scope
 }]));`);
     const source = ledger.createSource({
       workspace: ws.id,
-      kind: "calendar",
+      plugin: "command",
       credential: "command-managed",
-      config: { command: ["bun", script, "{calendar}", "{cursor}"], pollMs: 60_000, calendar: "primary" },
+      config: { command: ["bun", script, "{scope}", "{cursor}"], pollMs: 60_000, scope: "primary" },
     });
 
+    const registry = await loadPlugins(join(APP_DIR, "..", "plugins"));
     const delivered: Envelope[] = [];
-    const poller = new CommandPoller(ledger, {
+    const poller = new CommandPoller(ledger, registry, {
       everyMs: 60_000,
       deliver: async (envelope) => { delivered.push(envelope); },
     });
 
     expect(await poller.tick(Date.parse("2026-02-01T00:00:00Z"))).toBe(1);
-    expect(delivered[0]!.id).toBe("calendar:e1");
-    expect(delivered[0]!.where).toBe("calendar:primary");
-    expect(delivered[0]!.text).toContain("Standup");
-    expect(delivered[0]!.actor.id).toBe("ada@example.com");
-    expect(delivered[0]!.threads).toEqual(["calendar:primary"]);
+    expect(delivered[0]!.id).toBe("command:e1");
+    expect(delivered[0]!.where).toBe("command:primary");
+    expect(delivered[0]!.text).toBe("Scope primary");
     expect(Date.parse(String(ledger.getSource(source.id)?.config.cursor))).toBe(Date.parse("2026-02-01T09:00:00Z"));
 
-    // The cursor suppresses the same event on the next poll.
+    // The cursor suppresses the same item on the next poll.
     expect(await poller.tick(Date.parse("2026-02-01T01:00:00Z"))).toBe(0);
     expect(delivered).toHaveLength(1);
   });
@@ -1349,60 +1393,6 @@ describe("workspace export and import", () => {
     const imported = ledger.importAgent(restored.id, file);
     expect(imported.name).toBe("Nia");
     expect(ledger.getAgent(imported.id)?.soul.text).toContain("engineer");
-  });
-});
-
-describe("source normalization", () => {
-  const source = {
-    id: "src_test" as never,
-    workspace: "ws_test" as never,
-    kind: "github" as const,
-    credential: "none",
-    config: {},
-    allow: ["alice"],
-    bots: [],
-    state: "active" as const,
-  };
-
-  test("GitHub pull requests, issues and checks become envelopes", () => {
-    const pr = normalizeSourceEvent(source, {
-      action: "opened",
-      repository: { full_name: "acme/launch" },
-      pull_request: { number: 42, title: "Add the launch page", html_url: "https://github.com/acme/launch/pull/42" },
-    });
-    expect(pr?.kind).toBe("pull_request");
-    expect(pr?.text).toContain("PR #42 opened");
-    expect(pr?.where).toBe("acme/launch");
-
-    const issue = normalizeSourceEvent(source, {
-      action: "labeled",
-      repository: { full_name: "acme/launch" },
-      issue: { number: 7, title: "Login is broken" },
-    });
-    expect(issue?.kind).toBe("issue");
-    expect(issue?.text).toContain("Issue #7 labeled");
-
-    const check = normalizeSourceEvent(source, {
-      repository: { full_name: "acme/launch" },
-      check_run: { name: "build", conclusion: "success" },
-    });
-    expect(check?.kind).toBe("ci");
-    expect(check?.text).toContain("build success");
-  });
-
-  test("Slack messages and Linear issues normalize", () => {
-    const slack = normalizeSourceEvent({ ...source, kind: "slack-socket" }, {
-      type: "event_callback",
-      event: { type: "message", text: "deploy is green", user: "U123", channel: "C9" },
-    });
-    expect(slack?.kind).toBe("message");
-    expect(slack?.actor?.id).toBe("U123");
-
-    const linear = normalizeSourceEvent({ ...source, kind: "linear" }, {
-      data: { identifier: "ENG-12", title: "Ship the launch", url: "https://linear.app/acme/issue/ENG-12" },
-    });
-    expect(linear?.kind).toBe("issue");
-    expect(linear?.text).toContain("ENG-12");
   });
 });
 

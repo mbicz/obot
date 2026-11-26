@@ -237,7 +237,7 @@ async function main(): Promise<void> {
   // 10c. standard event protocols: MCP push, CloudEvents, Standard Webhooks
   const secret = `whsec_${Buffer.from("e2e-webhook-secret").toString("base64")}`;
   const source = await post("/v1/sources", {
-    workspace: ws.id, kind: "webhook", credential: secret,
+    workspace: ws.id, plugin: "webhook", credential: secret,
     config: { requireSignature: true }, allow: ["github"], bots: [],
   });
   check("event source created", source.status === 201 && /^src_/.test(source.data.id), source.data.id);

@@ -1853,14 +1853,8 @@
                     "items": {
                       "type": "object",
                       "properties": {
-                        "system": {
-                          "type": "string",
-                          "enum": [
-                            "github",
-                            "slack",
-                            "linear",
-                            "email"
-                          ]
+                        "plugin": {
+                          "type": "string"
                         },
                         "handle": {
                           "type": "string"
@@ -1870,12 +1864,12 @@
                         }
                       },
                       "required": [
-                        "system",
+                        "plugin",
                         "handle",
                         "credential"
                       ]
                     },
-                    "description": "Own identities per external system; never shared with another agent."
+                    "description": "Own identities per external plugin; never shared with another agent."
                   },
                   "parent": {
                     "$ref": "#/components/schemas/AgentId",
@@ -2062,14 +2056,8 @@
                       "items": {
                         "type": "object",
                         "properties": {
-                          "system": {
-                            "type": "string",
-                            "enum": [
-                              "github",
-                              "slack",
-                              "linear",
-                              "email"
-                            ]
+                          "plugin": {
+                            "type": "string"
                           },
                           "handle": {
                             "type": "string"
@@ -2079,12 +2067,12 @@
                           }
                         },
                         "required": [
-                          "system",
+                          "plugin",
                           "handle",
                           "credential"
                         ]
                       },
-                      "description": "Own identities per external system; never shared with another agent."
+                      "description": "Own identities per external plugin; never shared with another agent."
                     },
                     "parent": {
                       "$ref": "#/components/schemas/AgentId",
@@ -2252,14 +2240,8 @@
                     "items": {
                       "type": "object",
                       "properties": {
-                        "system": {
-                          "type": "string",
-                          "enum": [
-                            "github",
-                            "slack",
-                            "linear",
-                            "email"
-                          ]
+                        "plugin": {
+                          "type": "string"
                         },
                         "handle": {
                           "type": "string"
@@ -2269,12 +2251,12 @@
                         }
                       },
                       "required": [
-                        "system",
+                        "plugin",
                         "handle",
                         "credential"
                       ]
                     },
-                    "description": "Own identities per external system; never shared with another agent."
+                    "description": "Own identities per external plugin; never shared with another agent."
                   },
                   "parent": {
                     "$ref": "#/components/schemas/AgentId",
@@ -5411,8 +5393,9 @@
                   "workspace": {
                     "$ref": "#/components/schemas/WorkspaceId"
                   },
-                  "kind": {
-                    "$ref": "#/components/schemas/SourceKind"
+                  "plugin": {
+                    "type": "string",
+                    "description": "The plugin that produces this source's context. The core has no built-in kinds."
                   },
                   "credential": {
                     "type": "string",
@@ -5421,7 +5404,7 @@
                   "config": {
                     "type": "object",
                     "additionalProperties": {},
-                    "description": "Kind-specific config (channels, repos, mailbox, poll interval)."
+                    "description": "Plugin-specific config (scope, command, interval). The core never interprets it."
                   },
                   "allow": {
                     "type": "array",
@@ -5454,7 +5437,7 @@
                 },
                 "required": [
                   "workspace",
-                  "kind",
+                  "plugin",
                   "credential",
                   "config",
                   "allow",
@@ -5544,6 +5527,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "description": "The plugin that produces this source's context. The core has no built-in kinds."
+                  },
                   "credential": {
                     "type": "string",
                     "description": "Credential reference for the source's own bot identity; never readable."
@@ -5551,7 +5538,7 @@
                   "config": {
                     "type": "object",
                     "additionalProperties": {},
-                    "description": "Kind-specific config (channels, repos, mailbox, poll interval)."
+                    "description": "Plugin-specific config (scope, command, interval). The core never interprets it."
                   },
                   "allow": {
                     "type": "array",
@@ -11425,16 +11412,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "enum": [
-                      "github-app",
-                      "github-token",
-                      "slack-bot",
-                      "linear",
-                      "imap",
-                      "gmail-oauth",
-                      "api-key",
-                      "ssh-key"
-                    ]
+                    "description": "Plugin-defined credential kind (an app, token, OAuth grant or key)."
                   },
                   "agent": {
                     "$ref": "#/components/schemas/AgentId",
@@ -14511,14 +14489,8 @@
             "items": {
               "type": "object",
               "properties": {
-                "system": {
-                  "type": "string",
-                  "enum": [
-                    "github",
-                    "slack",
-                    "linear",
-                    "email"
-                  ]
+                "plugin": {
+                  "type": "string"
                 },
                 "handle": {
                   "type": "string"
@@ -14528,12 +14500,12 @@
                 }
               },
               "required": [
-                "system",
+                "plugin",
                 "handle",
                 "credential"
               ]
             },
-            "description": "Own identities per external system; never shared with another agent."
+            "description": "Own identities per external plugin; never shared with another agent."
           },
           "parent": {
             "$ref": "#/components/schemas/AgentId",
@@ -17445,8 +17417,9 @@
           "workspace": {
             "$ref": "#/components/schemas/WorkspaceId"
           },
-          "kind": {
-            "$ref": "#/components/schemas/SourceKind"
+          "plugin": {
+            "type": "string",
+            "description": "The plugin that produces this source's context. The core has no built-in kinds."
           },
           "credential": {
             "type": "string",
@@ -17455,7 +17428,7 @@
           "config": {
             "type": "object",
             "additionalProperties": {},
-            "description": "Kind-specific config (channels, repos, mailbox, poll interval)."
+            "description": "Plugin-specific config (scope, command, interval). The core never interprets it."
           },
           "allow": {
             "type": "array",
@@ -17497,7 +17470,7 @@
         "required": [
           "id",
           "workspace",
-          "kind",
+          "plugin",
           "credential",
           "config",
           "allow",
@@ -17505,20 +17478,6 @@
           "state"
         ],
         "description": "A configured event stream. Each kind normalizes into Envelopes; push kinds receive via `POST /v1/sources/{id}/ingest` or a socket, poll kinds keep a cursor."
-      },
-      "SourceKind": {
-        "type": "string",
-        "enum": [
-          "slack-socket",
-          "github",
-          "linear",
-          "email-imap",
-          "gmail",
-          "calendar",
-          "drive",
-          "notion",
-          "webhook"
-        ]
       },
       "Envelope": {
         "type": "object",
@@ -19522,16 +19481,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "github-app",
-              "github-token",
-              "slack-bot",
-              "linear",
-              "imap",
-              "gmail-oauth",
-              "api-key",
-              "ssh-key"
-            ]
+            "description": "Plugin-defined credential kind (an app, token, OAuth grant or key)."
           },
           "agent": {
             "$ref": "#/components/schemas/AgentId",
@@ -19732,12 +19682,7 @@
             }
           },
           "via": {
-            "type": "string",
-            "enum": [
-              "web",
-              "slack-dm",
-              "api"
-            ]
+            "$ref": "#/components/schemas/MessageVia"
           },
           "at": {
             "$ref": "#/components/schemas/Instant"
@@ -19758,6 +19703,10 @@
           "at"
         ],
         "description": "A message in one room. Every message belongs to exactly one room."
+      },
+      "MessageVia": {
+        "type": "string",
+        "description": "How a message entered the room. Channels are plugins, not core kinds."
       },
       "ChatMemory": {
         "type": "object",
@@ -19943,13 +19892,8 @@
             "items": {
               "type": "object",
               "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "slack-dm",
-                    "email",
-                    "webhook"
-                  ]
+                "plugin": {
+                  "type": "string"
                 },
                 "target": {
                   "type": "string"
@@ -19964,7 +19908,7 @@
                 }
               },
               "required": [
-                "kind",
+                "plugin",
                 "target",
                 "minUrgency"
               ]

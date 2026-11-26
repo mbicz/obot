@@ -39,7 +39,7 @@ End-to-end journeys that use only contract operations (`METHOD /v1/…`) and age
 
 **Goal:** proactive routing that respects authority.
 
-1. `POST /v1/sources` `{kind:"slack-socket", credential:"cred_slack", config:{channels:["C_ENG"]}, allow:["U_MICHAL","U_ALICE"], bots:["B_CI"]}` (RTE-1, AUT-8).
+1. `POST /v1/sources` `{plugin:"slack", credential:"cred_slack", config:{channel:"C_ENG"}, allow:["U_MICHAL","U_ALICE"], bots:["B_CI"]}` (RTE-1, AUT-8).
 2. `PUT /v1/triggers/{id}` creates three event triggers:
    - `e.where == "C_ENG" && size(e.addressed) > 0`, mode `explicit` (TRG-3: a mention, DM or GitHub label naming an agent);
    - `e.where == "C_ENG" && e.threads.exists(t, t.startsWith("github:"))`, mode `candidate`;
@@ -82,7 +82,7 @@ End-to-end journeys that use only contract operations (`METHOD /v1/…`) and age
 1. `POST /v1/tokens` `{kind:"runner", scopes:["runner"]}`. The secret is shown once (API-4).
 2. `POST /v1/runners` `{kind:"remote", name:"gx10"}`. The runner dials `wss://…/v1/runner` (`hello` → `welcome`). Its runtimes appear after `POST /v1/runners/{id}:probe` (EXE-2).
 3. `PUT /v1/triggers/{id}` `{kind:"webhook", verify:["standard-webhooks"], action:{kind:"task", …}}` returns the URL once. CI calls `POST /v1/hooks/{trigger}/{secret}`; a duplicate delivery id is deduplicated. A leaked URL is replaced with `POST /v1/triggers/{id}:rotateSecret` (TRG-8).
-4. `POST /v1/sources` `{kind:"email-imap", poll:{every:"PT5M"}, allow:["michal@…"]}`. The cursor persists across restarts (TRG-9, RTE-1).
+4. `POST /v1/sources` `{plugin:"command", config:{command:["my-mail","--json"], pollMs:300000}, allow:["michal@…"]}`. The cursor persists across restarts (TRG-9, RTE-1).
 5. GitHub delivers to `POST /v1/sources/{id}/ingest`, verified by the source's signature scheme.
 
 ## W8 · A playbook with an approval gate and a permission request

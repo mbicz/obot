@@ -130,7 +130,7 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **88 app tests / 540 assertions**, **66 app e2e checks**, **108
+Current results: **87 app tests / 538 assertions**, **66 app e2e checks**, **107
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 
@@ -152,8 +152,10 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_DREAM_MS` | `300000` | Background dream interval; `0` disables it |
 | `OBOT_SKILLS_ROOT` | `<workspaceRoot>/.obot/skills` | Directory, local git repository, or git URL (`#ref` allowed) of skill bundles |
 | `OBOT_SKILLS_CACHE` | `<workspaceRoot>/.obot/skills-cache` | Clone directory for git skills roots |
-| `OBOT_MAIL_CMD` | — | Default JSON email command for `gmail`/`email-imap` sources |
-| `OBOT_MAIL_POLL_MS` | `300000` | Default email poll interval |
+| `OBOT_PLUGINS_DIR` | `plugins/` | Directory of source plugin modules (`.ts`/`.js`) |
+| `OBOT_POLL_CMD` | — | Default JSON command for poll plugins |
+| `OBOT_POLL_MS` | `300000` | Default poll interval |
+| `OBOT_MAIL_CMD` / `OBOT_MAIL_POLL_MS` | — | Legacy aliases for the two above |
 | `OBOT_ENGAGE` | `suggest` | Proactive follow-up: `off`, `suggest` or `act` |
 | `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before a proactive follow-up wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
@@ -189,10 +191,10 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 | [`docs/PITCH.md`](docs/PITCH.md) | one-liner, problem, product, moat and status |
 | [`docs/DEMO.md`](docs/DEMO.md) | the five-minute demo script |
 | [`docs/CAMPING-DEMO.md`](docs/CAMPING-DEMO.md) | memory, proactive follow-up and skill creation |
-| [`docs/EMAIL.md`](docs/EMAIL.md) | Gmail/IMAP polling through an auth-owning command |
+| [`docs/PLUGINS.md`](docs/PLUGINS.md) | source plugins: the generic poll, push and channel interface |
 | [`docs/PARITY.md`](docs/PARITY.md) | Grok Bot feature map and OpenBot API parity |
 | [`docs/VOICE-EXPERIMENTS.md`](docs/VOICE-EXPERIMENTS.md) | full-duplex voice, barge-in and the experiment queue |
-| [`docs/SLACK.md`](docs/SLACK.md) | linked Slack DMs as room turns |
+| [`docs/SLACK.md`](docs/SLACK.md) | the Slack plugin: linked DMs as room turns |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, comparison |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | ports/adapters, invariants, configuration, verification |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, one-way doors |

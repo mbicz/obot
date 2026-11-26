@@ -92,11 +92,11 @@ add surface without proving the ledger's value.
 | P0 | Ask sessions: a fresh DM with one agent, ChatGPT-style title | done (`new-ask`, `chat-service` DM routing) |
 | P0 | Live token deltas for a room, attributed per speaker | done (`ChatStreamHub`, `/v1/rooms/{id}/stream`, `Chat.tsx`) |
 | P0 | Task inspector: contracts, brief, children | done (`Tasks.tsx`, `/v1/tasks/{id}/brief`) |
-| P0 | Activity shows the wake cause: source, subscription, trigger, decision | next (`FeedItem`, ambient disposition) |
+| P0 | Activity shows the wake cause: source, subscription, trigger, decision | done (`cause.ts`, `Feed.tsx`) |
 | P1 | Image input: composer attachment, provider content parts, chat rendering | done (`/v1/attachments`, `providers.ts`, `Chat.tsx`) |
 | P1 | Skill authoring + git commit view + refresh button | done (`/v1/skills`, `Skills.tsx`) |
-| P1 | Slack channel adapter with link codes | done (`/v1/channels`, `slack.ts`, Settings) |
-| P1 | Calendar/Drive/Notion command connectors | done (`poll.ts`, Settings) |
+| P1 | Generic source plugins: poll, push and channel; no integration kinds in core | done (`plugin.ts`, `plugins/`, `channels.ts`) |
+| P1 | Slack example channel plugin with generic link codes | done (`plugins/slack.ts`, `/v1/channels`) |
 | P1 | Voice experiments: realtime barge-in, local stack | queued in `docs/VOICE-EXPERIMENTS.md` |
 | P2 | AG-UI endpoint bots | next (`runtime.ts`) |
 | P2 | Organization, roles, audit | next (ledger + `/v1`) |

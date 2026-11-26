@@ -446,7 +446,7 @@ function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
 function wakeChannel(subscription: AgentSubscription, sources: Source[]): string {
   if (subscription.source) {
     const source = sources.find((entry) => entry.id === subscription.source);
-    return source ? source.kind.replace("-", " ") : "source";
+    return source ? source.plugin.replace("-", " ") : "source";
   }
   const kind = subscription.kinds?.[0]?.split(".")[0];
   return kind ?? "any event";
@@ -621,7 +621,7 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
               <div className="field"><label>Mode</label><select value={sub.mode} onChange={(event) => updateSubscription(sub.id, { mode: event.target.value as AgentSubscription["mode"] })}><option value="start">start</option><option value="queue">queue</option><option value="observe">observe</option></select></div>
               <div className="field"><label>Handler</label><select value={sub.handler} onChange={(event) => updateSubscription(sub.id, { handler: event.target.value as AgentSubscription["handler"] })}><option value="self">self</option><option value="orchestrator">orchestrator</option></select></div>
               <div className="field"><label>Goal</label><input value={sub.goal ?? ""} placeholder="${text}" onChange={(event) => updateSubscription(sub.id, { goal: event.target.value })} /></div>
-              <div className="field"><label>Source</label><select value={sub.source ?? ""} onChange={(event) => updateSubscription(sub.id, { source: (event.target.value || undefined) as Source["id"] | undefined })}><option value="">any</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.kind}</option>)}</select></div>
+              <div className="field"><label>Source</label><select value={sub.source ?? ""} onChange={(event) => updateSubscription(sub.id, { source: (event.target.value || undefined) as Source["id"] | undefined })}><option value="">any</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.plugin}</option>)}</select></div>
               <div className="field"><label>Role</label><select value={sub.role ?? ""} onChange={(event) => updateSubscription(sub.id, { role: (event.target.value || undefined) as Role["id"] | undefined })}><option value="">default</option>{roles.map((roleEntry) => <option key={roleEntry.id} value={roleEntry.id}>{roleEntry.name}</option>)}</select></div>
             </div>
           </div>

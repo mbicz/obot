@@ -536,6 +536,18 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS channel_links_workspace ON channel_links(workspace, created_at);
     `,
   },
+  {
+    version: 17,
+    name: "generic-source-plugins",
+    sql: `
+      -- A source is identified by the plugin that produces its context; the core
+      -- no longer owns a closed set of integration kinds. Channel links follow the
+      -- same rule: the plugin id replaces the hardcoded system name.
+      ALTER TABLE sources RENAME COLUMN kind TO plugin;
+      ALTER TABLE channel_links RENAME COLUMN system TO plugin;
+      UPDATE entries SET via = 'channel:slack' WHERE via = 'slack-dm';
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

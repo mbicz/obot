@@ -69,6 +69,9 @@ export interface Room {
   updatedAt: Instant;
 }
 
+/** How a message entered the room. Channels are plugins, not core kinds. */
+export type MessageVia = "web" | "api" | `channel:${string}`;
+
 /** A message in one room. Every message belongs to exactly one room. @req HUM-3 IDN-3 */
 export interface ChatMessage {
   id: InputId | EntryId;
@@ -77,7 +80,7 @@ export interface ChatMessage {
   from: "owner" | AgentId;
   text: string;
   cards: Card[];
-  via: "web" | "slack-dm" | "api";
+  via: MessageVia;
   at: Instant;
   /** Memories retrieved for the turn that produced this reply. @req CTX-2 CTX-4 */
   memory?: ChatMemory;

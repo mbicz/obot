@@ -63,7 +63,8 @@ export interface Action {
 export interface Credential {
   id: CredentialId;
   name: string;
-  kind: "github-app" | "github-token" | "slack-bot" | "linear" | "imap" | "gmail-oauth" | "api-key" | "ssh-key";
+  /** Plugin-defined credential kind (an app, token, OAuth grant or key). */
+  kind: string;
   /** Agent that owns it; absent for workspace-level source credentials. */
   agent?: AgentId;
   fingerprint: string;

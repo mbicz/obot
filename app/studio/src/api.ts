@@ -73,12 +73,30 @@ export interface SkillCommit {
 export interface ChannelLink {
   code: string;
   workspace: string;
-  system: string;
+  plugin: string;
   agent?: string;
   handle?: string;
   createdAt: string;
   expiresAt: string;
   claimedAt?: string;
+}
+
+export interface PluginConfigField {
+  key: string;
+  label?: string;
+  placeholder?: string;
+  required?: boolean;
+  secret?: boolean;
+  type?: "string" | "number" | "argv";
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  description?: string;
+  mode: "poll" | "push" | "channel";
+  config: PluginConfigField[];
+  channel: boolean;
 }
 
 export interface ApiErrorBody {
@@ -379,11 +397,15 @@ export class ApiClient {
     return this.get<Page<Source>>(`/v1/sources?workspace=${encodeURIComponent(workspace)}`);
   }
 
-  createSource(body: { workspace: WorkspaceId; kind: Source["kind"]; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): Promise<Source> {
+  plugins(): Promise<Page<PluginInfo>> {
+    return this.get<Page<PluginInfo>>("/v1/plugins");
+  }
+
+  createSource(body: { workspace: WorkspaceId; plugin: string; config?: Record<string, unknown>; allow?: string[]; bots?: string[] }): Promise<Source> {
     return this.post<Source>("/v1/sources", { credential: "none", ...body });
   }
 
-  updateSource(id: Source["id"], patch: Partial<Omit<Source, "id" | "workspace" | "kind">>): Promise<Source> {
+  updateSource(id: Source["id"], patch: Partial<Omit<Source, "id" | "workspace" | "plugin">>): Promise<Source> {
     return this.patch<Source>(`/v1/sources/${encodeURIComponent(id)}`, patch);
   }
 
@@ -391,8 +413,8 @@ export class ApiClient {
     return this.delete<{ removed: boolean }>(`/v1/sources/${encodeURIComponent(id)}`);
   }
 
-  testSource(id: Source["id"]): Promise<{ ok: boolean; sample?: { text: string; kind: string }; error?: string }> {
-    return this.post<{ ok: boolean; sample?: { text: string; kind: string }; error?: string }>(`/v1/sources/${encodeURIComponent(id)}:test`, {});
+  testSource(id: Source["id"]): Promise<{ ok: boolean; plugin?: string; sample?: Record<string, unknown>; error?: string }> {
+    return this.post<{ ok: boolean; plugin?: string; sample?: Record<string, unknown>; error?: string }>(`/v1/sources/${encodeURIComponent(id)}:test`, {});
   }
 
   ingestSource(id: Source["id"], body: unknown): Promise<unknown> {
@@ -539,8 +561,8 @@ export class ApiClient {
     return this.get(`/v1/channels${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ""}`);
   }
 
-  issueChannelLink(workspace: string, agent?: string): Promise<ChannelLink> {
-    return this.post("/v1/channels/link", { workspace, system: "slack", agent });
+  issueChannelLink(workspace: string, plugin: string, agent?: string): Promise<ChannelLink> {
+    return this.post("/v1/channels/link", { workspace, plugin, agent });
   }
 
   claimChannelLink(code: string, handle: string): Promise<ChannelLink> {

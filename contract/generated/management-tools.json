@@ -1318,14 +1318,8 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "system": {
-                      "type": "string",
-                      "enum": [
-                        "github",
-                        "slack",
-                        "linear",
-                        "email"
-                      ]
+                    "plugin": {
+                      "type": "string"
                     },
                     "handle": {
                       "type": "string"
@@ -1335,12 +1329,12 @@
                     }
                   },
                   "required": [
-                    "system",
+                    "plugin",
                     "handle",
                     "credential"
                   ]
                 },
-                "description": "Own identities per external system; never shared with another agent."
+                "description": "Own identities per external plugin; never shared with another agent."
               },
               "parent": {
                 "$ref": "#/$defs/AgentId",
@@ -1805,14 +1799,8 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "system": {
-                      "type": "string",
-                      "enum": [
-                        "github",
-                        "slack",
-                        "linear",
-                        "email"
-                      ]
+                    "plugin": {
+                      "type": "string"
                     },
                     "handle": {
                       "type": "string"
@@ -1822,12 +1810,12 @@
                     }
                   },
                   "required": [
-                    "system",
+                    "plugin",
                     "handle",
                     "credential"
                   ]
                 },
-                "description": "Own identities per external system; never shared with another agent."
+                "description": "Own identities per external plugin; never shared with another agent."
               },
               "parent": {
                 "$ref": "#/$defs/AgentId",
@@ -4979,8 +4967,9 @@
               "workspace": {
                 "$ref": "#/$defs/WorkspaceId"
               },
-              "kind": {
-                "$ref": "#/$defs/SourceKind"
+              "plugin": {
+                "type": "string",
+                "description": "The plugin that produces this source's context. The core has no built-in kinds."
               },
               "credential": {
                 "type": "string",
@@ -4989,7 +4978,7 @@
               "config": {
                 "type": "object",
                 "additionalProperties": {},
-                "description": "Kind-specific config (channels, repos, mailbox, poll interval)."
+                "description": "Plugin-specific config (scope, command, interval). The core never interprets it."
               },
               "allow": {
                 "type": "array",
@@ -5022,7 +5011,7 @@
             },
             "required": [
               "workspace",
-              "kind",
+              "plugin",
               "credential",
               "config",
               "allow",
@@ -5041,20 +5030,6 @@
           "Id_ws": {
             "type": "string",
             "description": "Prefixed opaque id, e.g. `task_01J…`."
-          },
-          "SourceKind": {
-            "type": "string",
-            "enum": [
-              "slack-socket",
-              "github",
-              "linear",
-              "email-imap",
-              "gmail",
-              "calendar",
-              "drive",
-              "notion",
-              "webhook"
-            ]
           },
           "WorkspaceId": {
             "$ref": "#/$defs/Id_ws"
@@ -5082,6 +5057,10 @@
           "body": {
             "type": "object",
             "properties": {
+              "plugin": {
+                "type": "string",
+                "description": "The plugin that produces this source's context. The core has no built-in kinds."
+              },
               "credential": {
                 "type": "string",
                 "description": "Credential reference for the source's own bot identity; never readable."
@@ -5089,7 +5068,7 @@
               "config": {
                 "type": "object",
                 "additionalProperties": {},
-                "description": "Kind-specific config (channels, repos, mailbox, poll interval)."
+                "description": "Plugin-specific config (scope, command, interval). The core never interprets it."
               },
               "allow": {
                 "type": "array",
@@ -8982,16 +8961,7 @@
               },
               "kind": {
                 "type": "string",
-                "enum": [
-                  "github-app",
-                  "github-token",
-                  "slack-bot",
-                  "linear",
-                  "imap",
-                  "gmail-oauth",
-                  "api-key",
-                  "ssh-key"
-                ]
+                "description": "Plugin-defined credential kind (an app, token, OAuth grant or key)."
               },
               "agent": {
                 "$ref": "#/$defs/AgentId",
@@ -9933,13 +9903,8 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "slack-dm",
-                        "email",
-                        "webhook"
-                      ]
+                    "plugin": {
+                      "type": "string"
                     },
                     "target": {
                       "type": "string"
@@ -9954,7 +9919,7 @@
                     }
                   },
                   "required": [
-                    "kind",
+                    "plugin",
                     "target",
                     "minUrgency"
                   ]
