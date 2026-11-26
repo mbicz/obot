@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { Agent, SkillId } from "../../contract/index.ts";
@@ -127,6 +127,50 @@ export class SkillStore {
     if (!this.source.git) return;
     if (this.source.git.url) fetchAndReset(this.source.root, this.source.git.ref);
     this.source.git.commit = head(this.source.root);
+  }
+
+  /**
+   * Author a bundle into the skills root. A git root commits the new bundle so
+   * the change is inspectable in history; a plain directory just writes SKILL.md.
+   */
+  write(input: { id?: unknown; name?: unknown; description?: unknown; instructions?: unknown }): { bundle: SkillBundle; commit?: string } {
+    const raw = typeof input.id === "string" ? input.id.trim() : "";
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const instructions = typeof input.instructions === "string" ? input.instructions.trim() : "";
+    const id = raw.startsWith("skill_") ? raw : `skill_${raw}`;
+    if (!/^skill_[a-z0-9][a-z0-9_-]{0,55}$/.test(id)) throw new Error("id must be a lowercase slug like reserve-california");
+    if (!name) throw new Error("name is required");
+    if (!instructions) throw new Error("instructions are required");
+    const dir = join(this.root, id);
+    mkdirSync(dir, { recursive: true });
+    const text = instructions.startsWith("# ") ? instructions : `# ${name}\n\n${instructions}`;
+    writeFileSync(join(dir, "SKILL.md"), `${text}\n`);
+    if (this.source.git) {
+      const added = git(["add", "--", id], this.root);
+      if (added.code !== 0) throw new Error(`git add failed: ${added.err || added.out}`);
+      const committed = git(
+        ["-c", "user.name=obot", "-c", "user.email=obot@localhost", "commit", "-m", `skill: ${id}`],
+        this.root,
+      );
+      if (committed.code !== 0 && !/nothing to commit|no changes added/i.test(committed.out + committed.err)) {
+        throw new Error(`git commit failed: ${committed.err || committed.out}`);
+      }
+      this.source.git.commit = head(this.root);
+    }
+    const bundle = this.get(id);
+    if (!bundle) throw new Error("skill was not written");
+    return { bundle, ...(this.source.git?.commit ? { commit: this.source.git.commit } : {}) };
+  }
+
+  /** Recent commits of a git-backed skills root, newest first. */
+  history(limit = 10): Array<{ commit: string; at: string; subject: string }> {
+    if (!this.source.git) return [];
+    const result = git(["log", `-n${Math.max(1, Math.min(limit, 50))}`, "--format=%H%x09%cI%x09%s"], this.root);
+    if (result.code !== 0) return [];
+    return result.out.split("\n").filter(Boolean).flatMap((line) => {
+      const [commit, at, subject] = line.split("\t");
+      return commit && at ? [{ commit, at, subject: subject ?? "" }] : [];
+    });
   }
 
   list(): SkillBundle[] {

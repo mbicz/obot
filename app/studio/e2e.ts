@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -102,6 +102,9 @@ try {
   });
 
   const apiPort = reservePort();
+  // A writable copy keeps skill authoring out of the repository working tree.
+  const skillsRoot = join(tmp, "skills");
+  cpSync(join(APP_DIR, "..", "skills"), skillsRoot, { recursive: true });
   const backend = Bun.spawn(["bun", "server/index.ts"], {
     cwd: APP_DIR,
     env: {
@@ -110,7 +113,7 @@ try {
       OBOT_DB: join(tmp, "studio.db"),
       OBOT_CONFIG: "none",
       OBOT_RUNTIME: "fake",
-      OBOT_SKILLS_ROOT: join(APP_DIR, "..", "skills"),
+      OBOT_SKILLS_ROOT: skillsRoot,
       OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
       OBOT_LITELLM_KEY: "test-key",
       OBOT_MODEL: "studio-test-model",
@@ -472,6 +475,38 @@ try {
     const skill = await json<{ instructions: string; files: string[] }>(`${api}/v1/skills/skill_reserve_california`);
     check("skill bundle carries instructions and files",
       skill.instructions.includes("Reserve California") && skill.files.includes("search.ts"));
+
+    // Skills are authorable from the studio. The root is a plain directory in
+    // this run, so the write is a file and history stays empty.
+    const authored = await json<{ bundle: { id: string; name: string }; commit?: string }>(`${api}/v1/skills`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: "skill_test_authored",
+        name: "Test authored skill",
+        instructions: "Use this only in the studio e2e.",
+      }),
+    });
+    check("the API authors a skill bundle",
+      authored.bundle.id === "skill_test_authored" && authored.commit === undefined);
+    const skillsPage = await json<{ data: Array<{ id: string }>; source: { root: string }; history: unknown[] }>(`${api}/v1/skills`);
+    check("authored skill is listed",
+      skillsPage.data.some((entry) => entry.id === "skill_test_authored"));
+    check("plain skills root reports no commits", skillsPage.history.length === 0);
+
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-skills"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="page-skills"]'), 10_000, "skills page");
+    await waitFor(() => Array.from(document.querySelectorAll('[data-testid="skill-bundle"]'))
+      .some((bundle) => bundle.textContent?.includes("skill_test_authored")), 10_000, "skill listed in UI");
+    check("studio lists skill bundles", true);
+    check("studio shows the skills source", Boolean(document.querySelector('[data-testid="skills-source"]')));
+    check("studio offers a refresh for a git skills root",
+      Boolean(document.querySelector('[data-testid="skills-refresh"]')));
+    check("studio keeps skill history behind a disclosure",
+      Boolean(document.querySelector('[data-testid="skills-history"]')));
+    document.querySelector<HTMLButtonElement>('[data-testid="skill-new-open"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="skill-new"]'), 5_000, "skill authoring form");
+    check("studio offers skill authoring", Boolean(document.querySelector('[data-testid="skill-create"]')));
 
     document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after skills");

@@ -13,8 +13,9 @@ import { MemoryPage } from "./pages/Memory.tsx";
 import { FeedPage } from "./pages/Feed.tsx";
 import { WelcomePage } from "./pages/Welcome.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
+import { SkillsPage } from "./pages/Skills.tsx";
 
-type Page = "room" | "agents" | "memory" | "activity" | "attention" | "tasks" | "schedules" | "settings";
+type Page = "room" | "agents" | "memory" | "skills" | "activity" | "attention" | "tasks" | "schedules" | "settings";
 
 type NavItem = { id: Page; label: string; icon: Parameters<typeof Icon>[0]["name"] };
 
@@ -31,6 +32,7 @@ const PRIMARY: NavItem[] = [
 
 const SECONDARY: NavItem[] = [
   { id: "agents", label: "Bots", icon: "bot" },
+  { id: "skills", label: "Skills", icon: "skills" },
   { id: "activity", label: "Activity", icon: "activity" },
   { id: "attention", label: "Needs you", icon: "attention" },
   { id: "schedules", label: "Schedules", icon: "clock" },
@@ -318,6 +320,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           {workspace && page === "memory" && (
             <MemoryPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />
           )}
+          {page === "skills" && <SkillsPage api={api} epoch={epoch} />}
           {workspace && page === "activity" && (
             <FeedPage
               api={api}

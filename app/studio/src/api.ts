@@ -49,6 +49,27 @@ export interface MemoryGraph {
   edges: GraphEdge[];
 }
 
+export interface SkillBundle {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  files: string[];
+  sha256: string;
+  root: string;
+}
+
+export interface SkillSource {
+  root: string;
+  git?: { url?: string; ref?: string; commit?: string };
+}
+
+export interface SkillCommit {
+  commit: string;
+  at: string;
+  subject: string;
+}
+
 export interface ApiErrorBody {
   code: string;
   userMessage: string;
@@ -335,8 +356,8 @@ export class ApiClient {
     return this.delete<{ removed: boolean }>(`/v1/agents/${encodeURIComponent(agent)}/surface`);
   }
 
-  skills(): Promise<Page<{ id: string; name: string; description: string; files: string[] }>> {
-    return this.request("GET", "/v1/skills");
+  skills(refresh = false): Promise<{ data: SkillBundle[]; source: SkillSource; history: SkillCommit[]; refreshError?: string }> {
+    return this.get(`/v1/skills${refresh ? "?refresh=1" : ""}`);
   }
 
   roles(): Promise<Page<Role>> {
@@ -497,6 +518,10 @@ export class ApiClient {
 
   uploadAttachment(body: { dataUrl: string; name?: string }): Promise<{ id: string; url: string; mime: string; bytes: number }> {
     return this.post("/v1/attachments", body);
+  }
+
+  writeSkill(body: { id: string; name: string; instructions: string }): Promise<{ bundle: SkillBundle; commit?: string }> {
+    return this.post("/v1/skills", body);
   }
 
   /** Same-origin URL for an <img>; the bearer token rides in the query. */

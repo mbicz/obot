@@ -1,4 +1,4 @@
-ts=2026-11-26T14:30:36.973Z
+ts=2026-11-26T14:37:20.541Z
 verdict=VERIFIED
 checks=66
 PASS backend health — components=5
@@ -9,8 +9,8 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_476cf0acd70846048ef5
-PASS coordinator agent assigned — agt_coord_476cf0acd70846048ef5
+PASS workspace created — ws_9839eb308660474ba936
+PASS coordinator agent assigned — agt_coord_9839eb308660474ba936
 PASS bootstrap creates a demo workspace — 3 agents
 PASS demo workspace has rooms, tasks and memories
 PASS demo memories carry a citation
@@ -19,8 +19,8 @@ PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_476cf0acd70846048ef5
-PASS reply contains the real model's answer — OBOT-E2E-K77J8X9S
+PASS reply is from the coordinator, not an echo — agt_coord_9839eb308660474ba936
+PASS reply contains the real model's answer — OBOT-E2E-36LX7J3H
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
@@ -33,19 +33,19 @@ PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-3VMJP0
-PASS event source created — src_239244f3dc0f4704814b
+PASS CLI client works against the same API — rc=0 out=CLI-VVY5FK
+PASS event source created — src_c48cf939ece142bcb1c9
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_e5ffca0b7f0e41dc9479
+PASS subscribed event bot created — agt_c655f9e4c7444c13bb0a
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_k77j8x9s","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_691ed9f29da547ab8776"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_36lx7j3h","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_39c3dd9f89414735a875"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — webhook signature mismatch
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_afe46f5b6b8e4b71886a"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_d5be07ea3cd9428da669"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_1e1f479bf3884de2bbf8"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_3a47c856058d48fb8631"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS ledger observation is appended
@@ -65,5 +65,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-K77J8X9S
+PASS ACP provider answers end to end — OBOT-ACP-36LX7J3H
 PASS ACP path sends no greeting — count=2

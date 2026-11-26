@@ -1494,8 +1494,94 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   .memory-page { padding: 16px; }
 }
 
-/* ───────── onboarding ───────── */
-.welcome {
+/* ───────── skills ───────── */
+
+.skills-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 26px 30px;
+  overflow-y: auto;
+  height: 100%;
+}
+.skills-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 12px;
+}
+.skills-root { font-family: var(--mono); font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+.skills-list { display: flex; flex-direction: column; gap: 6px; }
+.skill-bundle {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.skill-bundle summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.skill-bundle summary::-webkit-details-marker { display: none; }
+.skill-name { font-weight: 600; font-size: 12.5px; }
+.skill-body { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.skill-instructions {
+  margin: 0;
+  padding: 10px;
+  max-height: 260px;
+  overflow: auto;
+  background: #0d0d10;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+}
+.skill-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.skill-files code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--muted);
+}
+.skills-history {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.skills-history summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+}
+.skills-history summary::-webkit-details-marker { display: none; }
+.skills-commit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  border-top: 1px solid var(--line);
+}
+.skills-commit-row code { font-size: 10px; color: var(--muted); }
+.skill-new { display: flex; flex-direction: column; gap: 8px; max-width: 620px; }
+.skill-new textarea { font-family: var(--mono); font-size: 11px; }
+
+/* ───────── onboarding ───────── */.welcome {
   display: flex;
   flex-direction: column;
   align-items: center;

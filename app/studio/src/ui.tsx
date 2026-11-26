@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Agent, Attention, Card } from "../../../contract/index.ts";
 
-type IconName = "home" | "room" | "bot" | "attention" | "task" | "clock" | "memory" | "activity" | "settings";
+type IconName = "home" | "room" | "bot" | "attention" | "task" | "clock" | "memory" | "skills" | "activity" | "settings";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   home: <><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></>,
@@ -11,6 +11,7 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   task: <><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   memory: <><path d="M12 3a7 7 0 0 0-7 7v3a7 7 0 0 0 14 0v-3a7 7 0 0 0-7-7Z" /><path d="M9 10h6M9 14h4" /><path d="M12 3v18" /></>,
+  skills: <><path d="M4 4h7v16H4zM13 4h7v16h-7z" /><path d="M7 8h1M7 12h1M16 8h1M16 12h1" /></>,
   activity: <><path d="M3 12h4l2 6 4-14 2 8h6" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></>,
 };

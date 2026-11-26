@@ -1221,7 +1221,21 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
         refreshError = String(error).slice(0, 300);
       }
     }
-    return json({ data: skills.list(), source: skills.source, ...(refreshError ? { refreshError } : {}) });
+    return json({ data: skills.list(), source: skills.source, history: skills.history(), ...(refreshError ? { refreshError } : {}) });
+  }
+  if (path === "/v1/skills" && method === "POST") {
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    try {
+      const written = skills.write(body);
+      flush();
+      return json({ ...written, source: skills.source }, 201);
+    } catch (cause) {
+      return apiError("bad_request", cause instanceof Error ? cause.message : String(cause), 400);
+    }
+  }
+  if (path === "/v1/skills/history" && method === "GET") {
+    return json({ data: skills.history(Number(url.searchParams.get("limit") ?? 10) || 10) });
   }
   const skillMatch = /^\/v1\/skills\/([^/]+)$/.exec(path);
   if (skillMatch && method === "GET") {

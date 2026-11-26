@@ -1001,6 +1001,39 @@ describe("skills, generic profile memory and engagement", () => {
     expect(store.list().map((bundle) => bundle.id)).toEqual(["skill_demo"]);
   });
 
+  test("authoring a skill writes SKILL.md and commits it in a git root", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    gitRepo(repo, { "skill_demo/SKILL.md": "# Demo skill\n" });
+    const store = new SkillStore(repo, join(dir, "cache"));
+
+    const written = store.write({
+      id: "reserve-california",
+      name: "Reserve California",
+      instructions: "Search by radius and rig length before suggesting a campsite.",
+    });
+    expect(written.bundle.id).toBe("skill_reserve-california");
+    expect(written.bundle.name).toBe("Reserve California");
+    expect(written.bundle.instructions).toContain("# Reserve California");
+    expect(written.bundle.instructions).toContain("rig length");
+    expect(written.commit).toBe(store.source.git?.commit);
+    expect(store.list().map((bundle) => bundle.id)).toContain("skill_reserve-california");
+
+    const history = store.history();
+    expect(history[0]?.commit).toBe(written.commit!);
+    expect(history[0]?.subject).toBe("skill: skill_reserve-california");
+
+    // Authoring is a slug, not arbitrary text; a plain directory skips the commit.
+    expect(() => store.write({ id: "../escape", name: "x", instructions: "y" })).toThrow();
+    expect(() => store.write({ id: "ok", name: "", instructions: "y" })).toThrow();
+    const plain = new SkillStore(join(dir, "plain"));
+    const local = plain.write({ id: "local", name: "Local", instructions: "Just a file." });
+    expect(local.bundle.id).toBe("skill_local");
+    expect(local.commit).toBeUndefined();
+    expect(plain.history()).toEqual([]);
+    expect(readFileSync(join(dir, "plain", "skill_local", "SKILL.md"), "utf8")).toContain("# Local");
+  });
+
   test("the skill script searches by radius and rig length", () => {
     const script = join(APP_DIR, "..", "skills", "skill_reserve_california", "search.ts");
     const run = Bun.spawnSync(["bun", script, "--zip", "94901", "--radius", "200", "--length", "21"]);
