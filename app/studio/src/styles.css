@@ -1783,3 +1783,23 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
 .task-truth summary::-webkit-details-marker { display: none; }
 .task-truth[open] summary { color: var(--text); }
 .task-truth > * { margin-top: 6px; }
+
+/* ───────── ask sessions and live deltas ───────── */
+.room-add.ask {
+  width: auto;
+  padding: 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.room-person-row { display: flex; align-items: center; gap: 4px; }
+.room-person-row .room-person { flex: 1; }
+.room-session {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.room-session:hover { color: var(--text); border-color: var(--line-strong); }

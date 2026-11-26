@@ -119,6 +119,8 @@ export class ChatService {
   /** The turn currently generating in each workspace, if any. */
   readonly #live = new Map<RoomId, ActiveTurn>();
   onEvents?: (events: ServerEvent[]) => void;
+  /** Ephemeral text deltas for an open room stream; the ledger stays durable. */
+  onDelta?: (room: RoomId, delta: string) => void;
   /** Fired after the owner entry exists and inference or commit failed. */
   onFailed?: (failure: ChatFailure) => void;
   /** Fired when the owner or a steer aborts the live turn. */
@@ -534,7 +536,10 @@ export class ChatService {
       if (live) live.partial = "";
       const reply = await this.provider.reply(turns, {
         signal,
-        onDelta: (delta) => { if (live) live.partial += delta; },
+        onDelta: (delta) => {
+          if (live) live.partial += delta;
+          this.onDelta?.(room, delta);
+        },
       });
       return { text: reply.text.trim(), ms: reply.ms, injection };
     } finally {

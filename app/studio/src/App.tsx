@@ -139,6 +139,30 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
     selectRoom(created.id);
   };
 
+  /**
+   * A ChatGPT-style ephemeral session: a fresh DM with one agent. The project
+   * rooms stay for group work; this keeps a quick question out of the Lobby
+   * where every bot checks in.
+   */
+  const createAsk = async () => {
+    if (!workspaceId) return;
+    const lead = selectedRoom?.lead ?? rooms.find((room) => room.name === "Lobby")?.lead;
+    if (!lead) return;
+    const created = await api.createRoom({
+      workspace: workspaceId as Workspace["id"],
+      kind: "dm",
+      name: "New ask",
+      lead,
+      members: [lead],
+    });
+    setRooms((current) => [...current, created]);
+    selectRoom(created.id);
+  };
+
+  const renameRoom = (id: RoomId, name: string) => {
+    setRooms((current) => current.map((room) => room.id === id ? { ...room, name } : room));
+  };
+
   const createRoom = async (name: string, members: Agent["id"][]) => {
     const created = await api.createRoom({
       workspace: workspaceId as Workspace["id"],
@@ -167,6 +191,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
     return undefined;
   };
   const current = NAV.find((item) => item.id === page)!;
+  const streamEnabled = !(globalThis as { __OBOT_NO_STREAM__?: boolean }).__OBOT_NO_STREAM__;
 
   useEffect(() => {
     if (SECONDARY.some((item) => item.id === page)) setMoreOpen(true);
@@ -270,6 +295,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
               ahpDetail={ahpDetail}
               root={root}
               chat={chat}
+              stream={streamEnabled}
               initialDraft={roomPrompt}
               draftKey={roomKey}
               onSeedConsumed={() => setRoomPrompt("")}
@@ -277,6 +303,9 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
               onOpenBots={() => setPage("agents")}
               onSelectRoom={selectRoom}
               onCreateRoom={createRoom}
+              onCreateAsk={createAsk}
+              onRenameRoom={renameRoom}
+              onOpenDM={(agent) => void openDM(agent)}
               onUpdateMembers={(members) => updateRoomMembers(selectedRoom, members)}
             />
           )}

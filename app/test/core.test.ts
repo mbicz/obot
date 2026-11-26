@@ -748,6 +748,33 @@ describe("memory and dreaming", () => {
     }
   });
 
+  test("chat forwards streamed deltas for a live room", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const streaming: InferenceProvider = {
+      id: "litellm",
+      label: "stream",
+      reply: async (_turns, options) => {
+        options?.onDelta?.("Hel");
+        options?.onDelta?.("lo");
+        return { text: "Hello", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, streaming);
+    const deltas: Array<{ room: string; delta: string }> = [];
+    chat.onDelta = (room, delta) => deltas.push({ room, delta });
+    const ws = ledger.createWorkspace("Stream", "app");
+    const lobby = ledger.ensureLobby(ws.id);
+
+    const reply = await chat.submit({
+      id: "in_stream", workspace: ws.id, room: lobby.id, text: "hi", via: "api",
+    });
+    expect(reply.text).toBe("Hello");
+    expect(deltas.map((entry) => entry.delta)).toEqual(["Hel", "lo"]);
+    expect(deltas.every((entry) => entry.room === lobby.id)).toBe(true);
+  });
+
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {
     const dir = tmp();
     const cfg = config(dir);

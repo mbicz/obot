@@ -5,6 +5,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { AhpClient } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
 
+// Capture Bun's Response before happy-dom replaces the global. The inference
+// server runs in this process and Bun.serve rejects happy-dom's Response.
+const NativeResponse = Response;
+
 const STUDIO_DIR = import.meta.dir;
 const APP_DIR = join(STUDIO_DIR, "..");
 const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
@@ -25,7 +29,7 @@ async function waitFor<T>(read: () => T | undefined | false, timeoutMs = 15_000,
 }
 
 function reservePort(): number {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new NativeResponse(null) });
   const port = server.port!;
   server.stop(true);
   return port;
@@ -70,7 +74,7 @@ try {
     port: 0,
     async fetch(req) {
       if (new URL(req.url).pathname !== "/v1/chat/completions") {
-        return new Response("not found", { status: 404 });
+        return new NativeResponse("not found", { status: 404 });
       }
       const body = await req.text();
       // A slow turn gives the cancellation path a real in-flight window.
@@ -86,7 +90,7 @@ try {
           ],
         },
       }]);
-      return Response.json({
+      return NativeResponse.json({
         choices: [{ message: { content: `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\`` } }],
       });
     },
@@ -271,6 +275,10 @@ try {
   // Real DOM harness: render the shipped React app, not a copy.
   const BunWebSocket = globalThis.WebSocket;
   GlobalRegistrator.register({ url: `${studioBase}/` });
+  // happy-dom's EventSource is not a real SSE client; the room falls back to
+  // the durable reply instead of opening a broken stream.
+  (globalThis as { EventSource?: unknown; __OBOT_NO_STREAM__?: boolean }).EventSource = undefined;
+  (globalThis as { __OBOT_NO_STREAM__?: boolean }).__OBOT_NO_STREAM__ = true;
   globalThis.WebSocket = BunWebSocket;
   window.fetch = fetch;
   window.__OBOT_SAME_ORIGIN__ = true;
@@ -312,13 +320,22 @@ try {
   check("design keeps the topbar to one status line",
     !document.querySelector('[data-testid="model-badge"]') && document.querySelectorAll(".topbar .pill").length === 0);
   const roomControls = document.querySelectorAll(".room-page button").length;
-  check("design keeps the room under twelve controls", roomControls <= 12, String(roomControls));
+  check("design keeps the room under fourteen controls", roomControls <= 14, String(roomControls));
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room composer");
   check("studio room has the composer", Boolean(document.querySelector('[data-testid="page-room"]')));
   let input = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]');
   check("studio has the chat composer", Boolean(input));
+
+  // A quick question opens a fresh DM with the main agent, not the Lobby where
+  // every bot checks in. The first message becomes the session title.
+  document.querySelector<HTMLButtonElement>('[data-testid="new-ask"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="chat-meta"]')?.textContent?.includes("New ask"), 10_000, "ask session");
+  check("studio opens an ephemeral ask session", true);
+  await waitFor(() => document.querySelectorAll('[data-testid="room-person"]').length === 1, 10_000, "one bot in ask");
+  check("ask session has one bot", true);
+
   if (input) {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
     setter?.call(input, "HELLO-STUDIO-UI");
@@ -328,6 +345,9 @@ try {
     await waitFor(() => input.value === "", 2_000, "composer cleared");
     check("studio clears the composer when a turn is sent", input.value === "");
     await waitFor(() => document.body.textContent?.includes("PONG-STUDIO"), 15_000, "UI reply");
+    await waitFor(() => Array.from(document.querySelectorAll('[data-testid="room-chip"]'))
+      .some((option) => option.textContent?.includes("HELLO-STUDIO-UI")), 10_000, "ask title");
+    check("ask session takes its title from the question", true);
     check("studio renders the AHP chat reply", document.body.textContent?.includes("PONG-STUDIO") ?? false);
     await waitFor(() => document.querySelector('[data-testid="chat-transcript"] .a2ui-surface'), 10_000, "reply surface");
     check("studio renders an A2UI surface from the agent",
@@ -463,6 +483,8 @@ try {
     check("studio creates an explicit project room", true);
     check("the project room shows only its added bot",
       document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false);
+    check("project sessions let each bot report directly",
+      document.querySelectorAll('[data-testid="room-session"]').length > 0);
   }
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
@@ -544,7 +566,7 @@ try {
   const messageButton = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
     .find((button) => button.textContent?.trim() === "Message Studio Worker");
   messageButton?.click();
-  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="room-chip"]')).some((chip) => chip.textContent?.includes("DM · Studio Worker")), 10_000, "dm room chip");
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="room-chip"]')).some((chip) => chip.textContent?.includes("Studio Worker")), 10_000, "dm room chip");
   check("studio opens a DM with a bot", true);
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="agent-profile"]'), 5_000, "profile after dm");

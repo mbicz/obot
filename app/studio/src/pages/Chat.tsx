@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ResponsePartKind, TurnState, type ActiveTurn, type ChatState, type RootState, type Turn } from "@microsoft/agent-host-protocol";
 import type { Agent, ChatMemory, ChatMessage, Room, RoomId, Workspace } from "../../../../contract/index.ts";
-import { ApiFailure, type ApiClient } from "../api.ts";
+import { ApiFailure, type ApiClient, wsToken } from "../api.ts";
 import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
 import { A2uiSurfaces } from "../A2ui.tsx";
@@ -10,7 +10,7 @@ import { Avatar, ErrorLine, Markdown, agentName, formatTime, partSpeaker, usePol
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
-export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetail, root, chat, initialDraft, draftKey, onSeedConsumed, onOpenBot, onOpenBots, onSelectRoom, onCreateRoom, onUpdateMembers }: {
+export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetail, root, chat, stream, initialDraft, draftKey, onSeedConsumed, onOpenBot, onOpenBots, onOpenDM, onSelectRoom, onCreateRoom, onCreateAsk, onRenameRoom, onUpdateMembers }: {
   api: ApiClient;
   workspace: Workspace;
   room: Room;
@@ -20,13 +20,17 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   ahpDetail: string;
   root?: RootState;
   chat?: ChatState;
+  stream?: boolean;
   initialDraft?: string;
   draftKey?: number;
   onSeedConsumed?: () => void;
   onOpenBot: (agent: string) => void;
   onOpenBots: () => void;
+  onOpenDM: (agent: Agent) => void;
   onSelectRoom: (room: RoomId) => void;
   onCreateRoom: (name: string, members: Agent["id"][]) => Promise<void>;
+  onCreateAsk: () => Promise<void>;
+  onRenameRoom: (room: RoomId, name: string) => void;
   onUpdateMembers: (members: Agent["id"][]) => Promise<void>;
 }) {
   const [history, setHistory] = useState<ChatMessage[]>([]);
@@ -37,6 +41,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const [showMembers, setShowMembers] = useState(false);
   const [memberDraft, setMemberDraft] = useState<Agent["id"][]>(room.members);
   const [pending, setPending] = useState<PendingTurn>();
+  const [streamed, setStreamed] = useState("");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -67,12 +72,32 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const polling = usePolling(load, 5000, [workspace.id]);
 
   useEffect(() => {
-    setHistory([]); setPending(undefined); setError(undefined);
+    setHistory([]); setPending(undefined); setError(undefined); setStreamed("");
     setMemberDraft(room.members);
     void load().catch((cause: unknown) => setError(String(cause)));
     return () => { if (ackTimer.current) clearTimeout(ackTimer.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace.id, room.id]);
+
+  // Live token deltas. The durable reply still arrives through AHP/REST; if the
+  // stream is unavailable the room falls back to the typing indicator.
+  useEffect(() => {
+    if (stream === false || typeof EventSource === "undefined") return;
+    const token = wsToken();
+    const url = `${api.base}/v1/rooms/${encodeURIComponent(room.id)}/stream${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+    const source = new EventSource(url);
+    const onDelta = (event: Event) => {
+      const data = (event as MessageEvent).data;
+      try {
+        const parsed = JSON.parse(String(data)) as { delta?: string };
+        if (parsed.delta) setStreamed((current) => current + parsed.delta);
+      } catch {
+        // A malformed frame is ignored; the durable reply is unaffected.
+      }
+    };
+    source.addEventListener("delta", onDelta);
+    return () => source.close();
+  }, [api.base, room.id, stream]);
 
   useEffect(() => {
     if (!pending || !chat) return;
@@ -123,6 +148,13 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const sendText = (input: string) => {
     const text = input.trim();
     if (!text || sending) return;
+    setStreamed("");
+    if (room.name === "New ask") {
+      const title = text.replace(/\s+/g, " ").trim().slice(0, 60);
+      void api.updateRoom(room.id, { name: title })
+        .then((updated) => onRenameRoom(updated.id, updated.name))
+        .catch(() => {});
+    }
     const useAhp = Boolean(ahp && ahpStatus === "connected" && !preferRest && !pending && (!active || activeStuck) && hasSubtleCrypto());
     if (!useAhp) {
       void sendRest(text);
@@ -161,6 +193,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const steer = () => {
     const text = draft.trim();
     if (!text || sending || stopping) return;
+    setStreamed("");
     if (ackTimer.current) clearTimeout(ackTimer.current);
     if (liveAhp && active) {
       const turn: PendingTurn = { id: randomId("turn_studio"), text, startedAt: new Date().toISOString() };
@@ -247,13 +280,23 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             value={room.id}
             onChange={(event) => onSelectRoom(event.target.value as RoomId)}
           >
-            {rooms.map((entry) => (
-              <option key={entry.id} value={entry.id} data-testid="room-chip">
-                {entry.kind === "dm" ? `DM · ${entry.name}` : entry.name}
-              </option>
-            ))}
+            <optgroup label="Asks">
+              {rooms.filter((entry) => entry.kind === "dm").map((entry) => (
+                <option key={entry.id} value={entry.id} data-testid="room-chip">
+                  {entry.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Projects">
+              {rooms.filter((entry) => entry.kind !== "dm").map((entry) => (
+                <option key={entry.id} value={entry.id} data-testid="room-chip">
+                  {entry.name}
+                </option>
+              ))}
+            </optgroup>
           </select>
-          <button type="button" className="room-add" data-testid="room-create-open" aria-label="New room" onClick={() => setShowCreate((value) => !value)}>+</button>
+          <button type="button" className="room-add ask" data-testid="new-ask" aria-label="New ask" title="New ask" onClick={() => void onCreateAsk()}>Ask</button>
+          <button type="button" className="room-add" data-testid="room-create-open" aria-label="New room" title="New project room" onClick={() => setShowCreate((value) => !value)}>+</button>
         </div>
 
         {showCreate && (
@@ -313,13 +356,24 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
               </summary>
               <div className="roster-panel">
                 {members.filter((agent) => agent.state !== "archived").map((agent) => (
-                  <button key={agent.id} type="button" className="room-person" data-testid="room-person" onClick={() => onOpenBot(agent.id)}>
-                    <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
-                    <span className="room-person-main">
-                      <strong>{agent.name}</strong>
-                      <span>@{agent.chat.handles[0] ?? agent.id}</span>
-                    </span>
-                  </button>
+                  <div className="room-person-row" key={agent.id}>
+                    <button type="button" className="room-person" data-testid="room-person" onClick={() => onOpenBot(agent.id)}>
+                      <Avatar name={agent.name} id={agent.id} size="sm" state={agent.state} />
+                      <span className="room-person-main">
+                        <strong>{agent.name}</strong>
+                        <span>@{agent.chat.handles[0] ?? agent.id}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="room-session"
+                      data-testid="room-session"
+                      title={`Open ${agent.name}'s session`}
+                      onClick={() => onOpenDM(agent)}
+                    >
+                      Session
+                    </button>
+                  </div>
                 ))}
                 <div className="roster-actions">
                   <button type="button" className="btn btn-small" data-testid="room-members-open" onClick={() => setShowMembers((value) => !value)}>Members</button>
@@ -350,7 +404,18 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             <CompletedTurn key={turn.id} turn={turn} agents={agents} onAction={surfaceAction} onPin={pinSurface} />
           ))}
           {!showRest && pending && !active && <OwnerBubble text={pending.text} at={pending.startedAt} pending />}
-          {!showRest && (active || pending) && <LiveTurn active={active} awaitingAck={!active && Boolean(pending)} agents={agents} coordinator={coordinator} onAction={surfaceAction} onPin={pinSurface} />}
+          {!showRest && (active || pending) && (
+            <LiveTurn
+              active={active}
+              awaitingAck={!active && Boolean(pending)}
+              agents={agents}
+              coordinator={coordinator}
+              lead={room.lead}
+              streamed={streamed}
+              onAction={surfaceAction}
+              onPin={pinSurface}
+            />
+          )}
           {sending && (
             <article className="message message-owner message-live" data-testid="message-sending">
               <div className="message-head"><span className="message-who">You</span><span className="message-time">sending</span></div>
@@ -475,11 +540,13 @@ function AgentBubble({ agent, text, at, agents, onAction, onPin, memory }: {
   );
 }
 
-function LiveTurn({ active, awaitingAck, agents, coordinator, onAction, onPin }: {
+function LiveTurn({ active, awaitingAck, agents, coordinator, lead, streamed, onAction, onPin }: {
   active?: ActiveTurn;
   awaitingAck: boolean;
   agents: Agent[];
   coordinator: string;
+  lead: Agent["id"];
+  streamed: string;
   onAction?: (action: A2uiAction) => void;
   onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
 }) {
@@ -497,7 +564,10 @@ function LiveTurn({ active, awaitingAck, agents, coordinator, onAction, onPin }:
           memory={(part as { _meta?: { memory?: ChatMemory } })._meta?.memory}
         />
       ))}
-      {parts.length === 0 && (
+      {parts.length === 0 && streamed && (
+        <AgentBubble agent={lead} text={streamed} agents={agents} onAction={onAction} onPin={onPin} />
+      )}
+      {parts.length === 0 && !streamed && (
         <article className="message message-agent message-live" data-testid="message-live">
           <div className="message-head"><span className="message-who">{coordinator}</span><span className="message-time">{awaitingAck ? "waiting for AHP acknowledgement" : "working"}</span></div>
           <div className="bubble">

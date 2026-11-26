@@ -87,17 +87,20 @@ add surface without proving the ledger's value.
 
 ## Immediate implementation queue
 
-| Priority | Item | Where |
+| Priority | Item | Status |
 |---|---|---|
-| P0 | AHP token deltas and a live transcript | `app/server/ahp.ts`, `Chat.tsx` |
-| P0 | Activity shows the wake cause: source, subscription, trigger, decision | `FeedItem`/`Feed.tsx`, ambient disposition |
-| P0 | Task inspector: contracts, brief, children, worktree diff | `Tasks.tsx`, `/v1/tasks/{id}/brief` |
-| P1 | Skill authoring + git commit view + refresh button | `skills.ts`, `Memory.tsx`/new Skills page |
-| P1 | Slack channel adapter with link codes | `sources.ts`, `ambient.ts` |
-| P1 | Calendar/Drive/Notion command connectors | `mail.ts` generalizes to `poll.ts` |
-| P2 | AG-UI endpoint bots | `runtime.ts` |
-| P2 | Organization, roles, audit | ledger + `/v1` |
-| P3 | Cloud runner, meetings, voice, pages, video, billing | separate products |
+| P0 | Ask sessions: a fresh DM with one agent, ChatGPT-style title | done (`new-ask`, `chat-service` DM routing) |
+| P0 | Live token deltas for a room | done (`ChatStreamHub`, `/v1/rooms/{id}/stream`, `Chat.tsx`) |
+| P0 | Task inspector: contracts, brief, children | done (`Tasks.tsx`, `/v1/tasks/{id}/brief`) |
+| P0 | Activity shows the wake cause: source, subscription, trigger, decision | next (`FeedItem`, ambient disposition) |
+| P1 | Image input: composer attachment, provider content parts, chat rendering | next (`Turn`, `providers.ts`, `Chat.tsx`) |
+| P1 | Skill authoring + git commit view + refresh button | next (`skills.ts`, new Skills page) |
+| P1 | Slack channel adapter with link codes | next (`sources.ts`, `ambient.ts`) |
+| P1 | Calendar/Drive/Notion command connectors | next (`mail.ts` generalizes to `poll.ts`) |
+| P1 | Voice experiments: realtime barge-in, local stack | queued in `docs/VOICE-EXPERIMENTS.md` |
+| P2 | AG-UI endpoint bots | next (`runtime.ts`) |
+| P2 | Organization, roles, audit | next (ledger + `/v1`) |
+| P3 | Cloud runner, meetings, pages, video, billing | separate products |
 
 ## Sources
 

@@ -11,6 +11,7 @@ import { SkillStore } from "./skills.ts";
 import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { MailPoller } from "./mail.ts";
+import { ChatStreamHub } from "./stream.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
@@ -49,7 +50,9 @@ if (cfg.dreamMs > 0) {
 }
 const skills = new SkillStore(cfg.skillsRoot, cfg.skillsCache);
 const engagement = new EngagementService(ledger, cfg);
+const streamHub = new ChatStreamHub();
 const chatService = new ChatService(ledger, provider, memory, skills, engagement);
+chatService.onDelta = (room, delta) => streamHub.publish(room, delta);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
@@ -388,6 +391,46 @@ function sse(req: Request, url: URL): Response {
   });
 }
 
+/**
+ * Ephemeral room deltas for one live turn. No ledger write: the durable reply
+ * still lands through the normal chat path, so a dropped stream loses nothing.
+ */
+function roomSse(room: RoomId, hub: ChatStreamHub): Response {
+  const encoder = new TextEncoder();
+  let closed = false;
+  let cleanup: (() => void) | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (delta: string): void => {
+        if (closed) return;
+        controller.enqueue(encoder.encode(`event: delta\ndata: ${JSON.stringify({ delta })}\n\n`));
+      };
+      controller.enqueue(encoder.encode(": connected\n\n"));
+      cleanup = hub.subscribe(room, send);
+      heartbeat = setInterval(() => {
+        if (!closed) controller.enqueue(encoder.encode(": heartbeat\n\n"));
+      }, 15_000);
+    },
+    cancel() {
+      closed = true;
+      cleanup?.();
+      if (heartbeat) clearInterval(heartbeat);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+      ...CORS,
+    },
+  });
+}
+
 function startTask(task: Task, reason: Run["reason"]): void {
   void supervisor.startTask(task, reason)
     .catch((error) => console.error(`[supervisor] start ${task.id} failed`, error))
@@ -708,6 +751,13 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     } catch (error) {
       return apiError("bad_request", String(error).slice(0, 300), 400);
     }
+  }
+
+  const roomStreamMatch = /^\/v1\/rooms\/([^/]+)\/stream$/.exec(path);
+  if (roomStreamMatch && method === "GET") {
+    const room = ledger.getRoom(decodeURIComponent(roomStreamMatch[1]!) as RoomId);
+    if (!room) return apiError("not_found", "Room not found", 404);
+    return roomSse(room.id, streamHub);
   }
 
   const roomChatMatch = /^\/v1\/rooms\/([^/]+)\/chat$/.exec(path);
