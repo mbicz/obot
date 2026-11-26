@@ -15,6 +15,7 @@ import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-se
 import { MemoryService, inferClaims, inferMemory, parseScheduleIntent } from "../server/memory.ts";
 import { SkillStore } from "../server/skills.ts";
 import { ChatStreamHub } from "../server/stream.ts";
+import { SlackChannel } from "../server/slack.ts";
 import { MailPoller, mailEnvelope, parseMailJson } from "../server/mail.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
@@ -160,13 +161,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links"]) {
       expect(names).toContain(name);
     }
   });
@@ -740,6 +741,11 @@ describe("chat attachments", () => {
     expect(Array.isArray(parts)).toBe(true);
     expect((parts as Array<{ type: string }>).map((part) => part.type)).toEqual(["text", "image_url"]);
 
+    // A follow-up does not resend the older image; the markdown reference stays.
+    await chat.submit({ id: "in_image2", workspace: ws.id, room: lobby.id, text: "and now?", via: "api" });
+    const followup = seen[1]!.find((turn) => turn.role === "user" && turn.text === "and now?");
+    expect(followup?.images).toBeUndefined();
+
     // A plain text turn stays a string, so providers without vision keep working.
     expect(contentForTurn({ role: "user", text: "hello" })).toBe("hello");
     expect(extractImages("![a](https://example.com/a.png) and ![b](https://example.com/a.png)"))
@@ -882,6 +888,55 @@ describe("memory and dreaming", () => {
     off();
     hub.publish("room_x" as never, "later");
     expect(seen).toEqual([{ delta: "hi", speaker: "agt_1" }]);
+  });
+
+  test("a slack user must claim a link code before reaching a room", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const replying: InferenceProvider = {
+      id: "litellm",
+      label: "reply",
+      reply: async () => ({ text: "Hi from the room.", ms: 1 }),
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, replying);
+    const slack = new SlackChannel(ledger, chat);
+    const ws = ledger.createWorkspace("Slack", "app");
+
+    const unlinked = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
+    expect(unlinked).toEqual({ status: "link_required", system: "slack" });
+    expect(ledger.rooms(ws.id).some((room) => room.kind === "dm")).toBe(false);
+
+    const issued = ledger.issueChannelLink({ workspace: ws.id, system: "slack" });
+    expect(issued.code.startsWith("obot-")).toBe(true);
+    expect(ledger.channelLinkFor("slack", "U9")).toBeUndefined();
+    expect(ledger.claimChannelLink("obot-missing", "U9")).toBeUndefined();
+    expect(ledger.claimChannelLink(issued.code, "U9")?.handle).toBe("U9");
+    // A code is single-use.
+    expect(ledger.claimChannelLink(issued.code, "U2")).toBeUndefined();
+    // An expired code cannot be claimed.
+    const stale = ledger.issueChannelLink({ workspace: ws.id, system: "slack", ttlMs: -1 });
+    expect(ledger.claimChannelLink(stale.code, "U2")).toBeUndefined();
+
+    const replied = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
+    expect(replied.status).toBe("replied");
+    const room = ledger.rooms(ws.id).find((entry) => entry.kind === "dm")!;
+    const messages = ledger.chat(ws.id, 0, 50, room.id).data;
+    expect(messages.map((message) => message.from)).toEqual(["owner", ws.coordinator]);
+    expect(messages[0]?.via).toBe("slack-dm");
+    expect(messages[1]?.text).toBe("Hi from the room.");
+
+    // Slack retries the same ts; the claim coalesces instead of doubling the turn.
+    const retry = await slack.ingest({ type: "message", user: "U9", text: "hello", channel: "D1", ts: "1.1" });
+    expect(retry.status).toBe("replied");
+    expect(ledger.chat(ws.id, 0, 50, room.id).data.length).toBe(2);
+
+    // Bot messages and empty text never reach an agent.
+    expect((await slack.ingest({ type: "message", bot_id: "B1", user: "U1", text: "bot", ts: "2" })).status).toBe("ignored");
+    expect((await slack.ingest({ type: "message", user: "U9", text: "   ", ts: "3" })).status).toBe("ignored");
+
+    expect(ledger.revokeChannelLink(issued.code)).toBe(true);
+    expect(ledger.channelLinkFor("slack", "U9")).toBeUndefined();
   });
 
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {

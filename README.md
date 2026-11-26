@@ -130,7 +130,7 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **86 app tests / 511 assertions**, **66 app e2e checks**, **100
+Current results: **87 app tests / 531 assertions**, **66 app e2e checks**, **105
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 
@@ -192,6 +192,7 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 | [`docs/EMAIL.md`](docs/EMAIL.md) | Gmail/IMAP polling through an auth-owning command |
 | [`docs/PARITY.md`](docs/PARITY.md) | Grok Bot feature map and OpenBot API parity |
 | [`docs/VOICE-EXPERIMENTS.md`](docs/VOICE-EXPERIMENTS.md) | full-duplex voice, barge-in and the experiment queue |
+| [`docs/SLACK.md`](docs/SLACK.md) | linked Slack DMs as room turns |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, comparison |
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | ports/adapters, invariants, configuration, verification |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, one-way doors |

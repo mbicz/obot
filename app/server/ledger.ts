@@ -18,6 +18,35 @@ export const COORDINATOR_ID = "agt_coordinator" as AgentId;
 export const hash = (s: string): string => createHash("sha256").update(s).digest("hex");
 export const newId = <P extends string>(prefix: P): `${P}_${string}` =>
   `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` as `${P}_${string}`;
+
+export interface ChannelLink {
+  code: string;
+  workspace: WorkspaceId;
+  system: string;
+  agent?: AgentId;
+  handle?: string;
+  createdAt: Instant;
+  expiresAt: Instant;
+  claimedAt?: Instant;
+}
+
+interface ChannelLinkRow {
+  code: string; workspace: string; system: string; agent: string | null; handle: string | null;
+  created_at: string; expires_at: string; claimed_at: string | null;
+}
+
+function toChannelLink(row: ChannelLinkRow): ChannelLink {
+  return {
+    code: row.code,
+    workspace: row.workspace as WorkspaceId,
+    system: row.system,
+    ...(row.agent ? { agent: row.agent as AgentId } : {}),
+    ...(row.handle ? { handle: row.handle } : {}),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    ...(row.claimed_at ? { claimedAt: row.claimed_at } : {}),
+  };
+}
 const now = (): Instant => new Date().toISOString();
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
   if (!s) return fallback;
@@ -2225,6 +2254,57 @@ export class Ledger {
   listSources(ws?: WorkspaceId): Page<ReturnType<Ledger["getSource"]> & object> {
     const rows = (ws ? this.db.query("SELECT id FROM sources WHERE workspace = ?").all(ws) : this.db.query("SELECT id FROM sources").all()) as Array<{ id: string }>;
     return { data: rows.map((r) => this.getSource(r.id)).filter(Boolean) as never[] };
+  }
+
+  // ───────── channels and link codes ─────────
+
+  /** One DM with one bot, reused for channel messages and direct sessions. */
+  ensureDM(workspace: WorkspaceId, agent: AgentId, name?: string): Room {
+    const existing = this.rooms(workspace).find((room) => room.kind === "dm" && room.members.length === 1 && room.members[0] === agent);
+    if (existing) return existing;
+    return this.createRoom({ workspace, kind: "dm", name, lead: agent, members: [agent] });
+  }
+
+  issueChannelLink(input: { workspace: WorkspaceId; system: string; agent?: AgentId; ttlMs?: number }): ChannelLink {
+    const code = `obot-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const createdAt = now();
+    const expiresAt = new Date(Date.now() + (input.ttlMs ?? 15 * 60_000)).toISOString();
+    this.db.query(
+      "INSERT INTO channel_links (code,workspace,system,agent,handle,created_at,expires_at,claimed_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(code, input.workspace, input.system, input.agent ?? null, null, createdAt, expiresAt, null);
+    return this.getChannelLink(code)!;
+  }
+
+  getChannelLink(code: string): ChannelLink | undefined {
+    const row = this.db.query("SELECT * FROM channel_links WHERE code = ?").get(code) as ChannelLinkRow | null;
+    return row ? toChannelLink(row) : undefined;
+  }
+
+  /** Claim an unexpired code for an external identity. The code is the secret. */
+  claimChannelLink(code: string, handle: string): ChannelLink | undefined {
+    const link = this.getChannelLink(code);
+    if (!link || link.claimedAt || link.expiresAt <= now()) return undefined;
+    this.db.query("UPDATE channel_links SET handle = ?, claimed_at = ? WHERE code = ?").run(handle, now(), code);
+    return this.getChannelLink(code);
+  }
+
+  /** The claimed, unexpired link for one external identity. */
+  channelLinkFor(system: string, handle: string): ChannelLink | undefined {
+    const row = this.db.query(
+      "SELECT * FROM channel_links WHERE system = ? AND handle = ? AND claimed_at IS NOT NULL AND expires_at > ? ORDER BY claimed_at DESC LIMIT 1",
+    ).get(system, handle, now()) as ChannelLinkRow | null;
+    return row ? toChannelLink(row) : undefined;
+  }
+
+  listChannelLinks(workspace?: WorkspaceId): Page<ChannelLink> {
+    const rows = (workspace
+      ? this.db.query("SELECT * FROM channel_links WHERE workspace = ? ORDER BY created_at DESC LIMIT 100").all(workspace)
+      : this.db.query("SELECT * FROM channel_links ORDER BY created_at DESC LIMIT 100").all()) as ChannelLinkRow[];
+    return { data: rows.map(toChannelLink) };
+  }
+
+  revokeChannelLink(code: string): boolean {
+    return this.db.query("DELETE FROM channel_links WHERE code = ?").run(code).changes === 1;
   }
 
   // ───────── entries, feed, commands, events ─────────

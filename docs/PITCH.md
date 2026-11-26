@@ -54,7 +54,7 @@ workspace with a checksum.
 ## Status
 
 - 106 of 144 `/v1` operations wired, plus `/mcp` and `/ahp`.
-- 86 app tests / 511 assertions, 66 app e2e checks, 100 Studio e2e checks.
+- 87 app tests / 531 assertions, 66 app e2e checks, 105 Studio e2e checks.
 - DeepSeek eval: 6/6 model-behaviour scenarios.
 - One process, one SQLite file, Docker Compose, owner bearer tokens, MIT.
 - Memory, rooms, ambient intake, durable tasks, approvals and export/import are

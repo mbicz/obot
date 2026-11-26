@@ -526,9 +526,14 @@ export class ChatService {
       const injection = await this.memory?.inject(row.workspace, query, { limit: 8, exclude });
       const turns: Turn[] = [{ role: "system", text: system }];
       if (injection?.text) turns.push({ role: "system", text: injection.text });
+      // Only the latest owner message carries image bytes. Older images stay as
+      // markdown references, so a long thread does not resend every attachment.
+      const latestOwner = [...history].reverse().find((message) => message.from === "owner")?.id;
       for (const message of history) {
         if (message.from === "owner") {
-          const images = this.attachments?.(extractImages(message.text)) ?? [];
+          const images = message.id === latestOwner
+            ? this.attachments?.(extractImages(message.text)) ?? []
+            : [];
           turns.push({ role: "user", text: message.text, ...(images.length ? { images } : {}) });
         } else if (message.from === agent.id) turns.push({ role: "assistant", text: message.text });
         else {

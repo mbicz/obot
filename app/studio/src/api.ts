@@ -70,6 +70,17 @@ export interface SkillCommit {
   subject: string;
 }
 
+export interface ChannelLink {
+  code: string;
+  workspace: string;
+  system: string;
+  agent?: string;
+  handle?: string;
+  createdAt: string;
+  expiresAt: string;
+  claimedAt?: string;
+}
+
 export interface ApiErrorBody {
   code: string;
   userMessage: string;
@@ -522,6 +533,22 @@ export class ApiClient {
 
   writeSkill(body: { id: string; name: string; instructions: string }): Promise<{ bundle: SkillBundle; commit?: string }> {
     return this.post("/v1/skills", body);
+  }
+
+  channelLinks(workspace?: string): Promise<Page<ChannelLink>> {
+    return this.get(`/v1/channels${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ""}`);
+  }
+
+  issueChannelLink(workspace: string, agent?: string): Promise<ChannelLink> {
+    return this.post("/v1/channels/link", { workspace, system: "slack", agent });
+  }
+
+  claimChannelLink(code: string, handle: string): Promise<ChannelLink> {
+    return this.post("/v1/channels/link:claim", { code, handle });
+  }
+
+  revokeChannelLink(code: string): Promise<{ removed: boolean }> {
+    return this.delete(`/v1/channels/${encodeURIComponent(code)}`);
   }
 
   /** Same-origin URL for an <img>; the bearer token rides in the query. */

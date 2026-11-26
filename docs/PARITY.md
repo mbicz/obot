@@ -95,7 +95,7 @@ add surface without proving the ledger's value.
 | P0 | Activity shows the wake cause: source, subscription, trigger, decision | next (`FeedItem`, ambient disposition) |
 | P1 | Image input: composer attachment, provider content parts, chat rendering | done (`/v1/attachments`, `providers.ts`, `Chat.tsx`) |
 | P1 | Skill authoring + git commit view + refresh button | done (`/v1/skills`, `Skills.tsx`) |
-| P1 | Slack channel adapter with link codes | next (`sources.ts`, `ambient.ts`) |
+| P1 | Slack channel adapter with link codes | done (`/v1/channels`, `slack.ts`, Settings) |
 | P1 | Calendar/Drive/Notion command connectors | next (`mail.ts` generalizes to `poll.ts`) |
 | P1 | Voice experiments: realtime barge-in, local stack | queued in `docs/VOICE-EXPERIMENTS.md` |
 | P2 | AG-UI endpoint bots | next (`runtime.ts`) |

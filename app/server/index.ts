@@ -12,6 +12,7 @@ import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { MailPoller } from "./mail.ts";
 import { ChatStreamHub, type StreamDelta } from "./stream.ts";
+import { SlackChannel, type SlackMessageEvent } from "./slack.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
@@ -55,6 +56,7 @@ const streamHub = new ChatStreamHub();
 const attachmentsDir = attachmentDir(cfg.dbPath);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls));
+const slack = new SlackChannel(ledger, chatService);
 chatService.onDelta = (room, delta, agent) => streamHub.publish(room, delta, agent);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
@@ -1757,6 +1759,43 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     return json(await runtimes.probe());
   }
 
+  // ───────── channels and link codes ─────────
+
+  if (path === "/v1/channels" && method === "GET") {
+    const ws = url.searchParams.get("workspace") as WorkspaceId | null;
+    return json(ledger.listChannelLinks(ws ?? undefined));
+  }
+  if (path === "/v1/channels/link" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string") {
+      return apiError("bad_request", "workspace is required", 400);
+    }
+    const workspace = ledger.getWorkspace(body.workspace as WorkspaceId);
+    if (!workspace) return apiError("not_found", "Workspace not found", 404);
+    const system = typeof body.system === "string" ? body.system : "slack";
+    if (system !== "slack") return apiError("bad_request", "only slack links are supported", 400);
+    const agent = typeof body.agent === "string" ? body.agent as AgentId : undefined;
+    if (agent && (!ledger.getAgent(agent) || ledger.getAgent(agent)!.workspace !== workspace.id)) {
+      return apiError("bad_request", "agent must belong to the workspace", 400);
+    }
+    return json(ledger.issueChannelLink({ workspace: workspace.id, system, agent }), 201);
+  }
+  if (path === "/v1/channels/link:claim" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.code !== "string" || typeof body.handle !== "string" || !body.handle.trim()) {
+      return apiError("bad_request", "code and handle are required", 400);
+    }
+    const link = ledger.claimChannelLink(body.code.trim(), body.handle.trim());
+    if (!link) return apiError("bad_request", "link code is invalid, expired or already claimed", 400);
+    flush();
+    return json(link);
+  }
+  const channelLinkMatch = /^\/v1\/channels\/([^/:]+)$/.exec(path);
+  if (channelLinkMatch && method === "DELETE") {
+    const removed = ledger.revokeChannelLink(decodeURIComponent(channelLinkMatch[1]!));
+    return removed ? json({ removed: true }) : apiError("not_found", "Link not found", 404);
+  }
+
   if (path === "/v1/sources" && method === "GET") {
     const ws = url.searchParams.get("workspace") as WorkspaceId | null;
     return json(ledger.listSources(ws ?? undefined));
@@ -1835,6 +1874,19 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     if (!source) return apiError("not_found", "Source not found", 404);
     const body = await readBody(req);
     if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+
+    // Slack DMs are room turns, but only for a linked identity. The link code is
+    // the gate: an unlinked user never reaches an agent.
+    if (source.kind === "slack-socket") {
+      const event = (body.event ?? {}) as SlackMessageEvent;
+      if (source.allow.length > 0 && event.user && !source.allow.includes(event.user)) {
+        return json({ status: "ignored", reason: "not allowed" }, 202);
+      }
+      const outcome = await slack.ingest(event);
+      flush();
+      return json(outcome, outcome.status === "replied" ? 200 : 202);
+    }
+
     const native = normalizeSourceEvent(source, body);
     const text = typeof body.text === "string" ? body.text.trim() : native?.text;
     if (!text) return apiError("bad_request", "text must be a non-empty string", 400);

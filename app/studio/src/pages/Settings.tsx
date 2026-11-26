@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { Health, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
-import { wsToken, type ApiClient } from "../api.ts";
-import { Empty, ErrorLine, Panel, StateBadge, usePolling } from "../ui.tsx";
+import { wsToken, type ApiClient, type ChannelLink } from "../api.ts";
+import { Empty, ErrorLine, Panel, StateBadge, formatTime, usePolling } from "../ui.tsx";
 
 export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; workspace?: Workspace; onWorkspaceCreated: (workspace: Workspace) => void }) {
   const [health, setHealth] = useState<Health>();
@@ -15,6 +15,10 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [createdSecret, setCreatedSecret] = useState("");
   const [usage, setUsage] = useState<Usage>();
   const [sources, setSources] = useState<Source[]>([]);
+  const [links, setLinks] = useState<ChannelLink[]>([]);
+  const [issuedLink, setIssuedLink] = useState<ChannelLink>();
+  const [claimCode, setClaimCode] = useState("");
+  const [claimHandle, setClaimHandle] = useState("");
   const [sourceKind, setSourceKind] = useState<Source["kind"]>("github");
   const [sourceConfig, setSourceConfig] = useState("acme/launch");
   const [sourceCommand, setSourceCommand] = useState("gog inbox --json --limit 25");
@@ -25,14 +29,56 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [importName, setImportName] = useState("Restored workspace");
 
   const load = async () => {
-    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage] = await Promise.all([
+    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage] = await Promise.all([
       api.health(), api.metrics(), api.workspaces(), api.tokens(), api.usage(workspace?.id),
       workspace ? api.sources(workspace.id) : Promise.resolve({ data: [] }),
+      workspace ? api.channelLinks(workspace.id) : Promise.resolve({ data: [] }),
     ]);
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
-    setUsage(nextUsage); setSources(sourcePage.data);
+    setUsage(nextUsage); setSources(sourcePage.data); setLinks(linkPage.data);
   };
   const polling = usePolling(load, 5000, [api, epoch, workspace?.id]);
+
+  const issueLink = async () => {
+    if (!workspace || busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      setIssuedLink(await api.issueChannelLink(workspace.id));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const claimLink = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !claimCode.trim() || !claimHandle.trim()) return;
+    setBusy(true); setError(undefined);
+    try {
+      await api.claimChannelLink(claimCode.trim(), claimHandle.trim());
+      setClaimCode(""); setClaimHandle("");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeLink = async (code: string) => {
+    if (busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      await api.revokeChannelLink(code);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const demo = async () => {
     if (busy) return;
@@ -231,6 +277,32 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           ))}
         </div>
         {sample && <div className="token-secret" data-testid="source-sample">{sample}</div>}
+      </Panel>
+      <Panel title="Slack">
+        <p className="panel-note">A Slack DM becomes a room turn only after its user claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
+        <div className="form-row">
+          <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace} onClick={() => void issueLink()}>Generate link code</button>
+        </div>
+        {issuedLink && (
+          <div className="token-secret" data-testid="channel-link-code">
+            <strong>{issuedLink.code}</strong>
+            <code>expires {formatTime(issuedLink.expiresAt)}</code>
+          </div>
+        )}
+        <form className="form-row" onSubmit={claimLink}>
+          <input value={claimCode} placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
+          <input value={claimHandle} placeholder="Slack user id, e.g. U0123" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
+          <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
+        </form>
+        <div className="workspace-list">
+          {links.length === 0 ? <Empty>No channel links.</Empty> : links.map((link) => (
+            <div key={link.code} data-testid="channel-link-row">
+              <strong>{link.system}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
+              <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
+              <button type="button" className="btn btn-small" data-testid="channel-link-revoke" onClick={() => void revokeLink(link.code)}>Revoke</button>
+            </div>
+          ))}
+        </div>
       </Panel>
       <Panel title="Data">
         <p className="panel-note">Export the workspace ledger, notes and config as one signed JSON file. Restore it into a fresh workspace with the same checksum.</p>

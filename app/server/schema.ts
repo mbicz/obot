@@ -515,6 +515,27 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 16,
+    name: "channel-links",
+    sql: `
+      -- One-time codes bind an external identity (e.g. a Slack user) to a
+      -- workspace. A claimed, unexpired link is the only way a channel message
+      -- becomes a room turn.
+      CREATE TABLE IF NOT EXISTS channel_links (
+        code TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        system TEXT NOT NULL,
+        agent TEXT,
+        handle TEXT,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        claimed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS channel_links_identity ON channel_links(system, handle, claimed_at);
+      CREATE INDEX IF NOT EXISTS channel_links_workspace ON channel_links(workspace, created_at);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

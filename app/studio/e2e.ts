@@ -715,6 +715,49 @@ try {
   check("studio sends a native GitHub event through the ambient loop",
     (document.querySelector('[data-testid="source-sample"]')?.textContent ?? "").includes("accepted"));
 
+  // Slack DMs become room turns only after a one-time link code binds the Slack
+  // user to the workspace. The room keeps the durable exchange.
+  const slackSource = await json<{ id: string }>(`${api}/v1/sources`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ workspace: workspace.id, kind: "slack-socket", credential: "slack-test", config: { channel: "D1" }, allow: [] }),
+  });
+  const slackIngest = `${api}/v1/sources/${slackSource.id}/ingest`;
+  const slackEvent = (ts: string) => JSON.stringify({
+    type: "event_callback",
+    event: { type: "message", user: "U-STUDIO", text: "hello from slack", channel: "D1", ts },
+  });
+  const unlinked = await json<{ status: string }>(slackIngest, {
+    method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
+  });
+  check("an unlinked Slack user cannot reach a room", unlinked.status === "link_required", unlinked.status);
+
+  document.querySelector<HTMLButtonElement>('[data-testid="channel-link-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="channel-link-code"]'), 10_000, "channel link code");
+  const linkCode = document.querySelector('[data-testid="channel-link-code"] strong')?.textContent?.trim() ?? "";
+  check("studio generates a Slack link code", linkCode.startsWith("obot-"), linkCode);
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="channel-claim-code"]'), linkCode);
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="channel-claim-handle"]'), "U-STUDIO");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="channel-claim"]')?.disabled, 5_000, "claim enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="channel-claim"]')?.click();
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="channel-link-row"]'))
+    .some((row) => row.textContent?.includes("U-STUDIO")), 10_000, "claimed link row");
+  check("studio claims a link code for a Slack user", true);
+
+  const linked = await json<{ status: string; reply?: string; room?: string }>(slackIngest, {
+    method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
+  });
+  check("a linked Slack message becomes a room turn",
+    linked.status === "replied" && (linked.reply ?? "").includes("PONG-STUDIO"),
+    `${linked.status}: ${(linked.reply ?? "").slice(0, 80)}`);
+  const retried = await json<{ status: string }>(slackIngest, {
+    method: "POST", headers: { "content-type": "application/json" }, body: slackEvent("111.1"),
+  });
+  const dmMessages = await json<{ data: Array<{ via: string }> }>(`${api}/v1/rooms/${linked.room}/chat?tail=1`);
+  check("a Slack retry coalesces instead of doubling the turn",
+    retried.status === "replied" && dmMessages.data.filter((message) => message.via === "slack-dm").length === 2,
+    `${dmMessages.data.filter((message) => message.via === "slack-dm").length} slack messages`);
+
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity after sample");
   await waitFor(() => Array.from(document.querySelectorAll('[data-testid="feed-item"] .card-table'))
