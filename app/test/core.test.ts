@@ -14,6 +14,7 @@ import { AmbientLoop } from "../server/ambient.ts";
 import { ChatService, TurnCancelled, classifyInterrupt } from "../server/chat-service.ts";
 import { MemoryService, inferClaims, inferMemory, parseScheduleIntent } from "../server/memory.ts";
 import { SkillStore } from "../server/skills.ts";
+import { ChatStreamHub } from "../server/stream.ts";
 import { MailPoller, mailEnvelope, parseMailJson } from "../server/mail.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
@@ -822,8 +823,8 @@ describe("memory and dreaming", () => {
       close: async () => {},
     };
     const chat = new ChatService(ledger, streaming);
-    const deltas: Array<{ room: string; delta: string }> = [];
-    chat.onDelta = (room, delta) => deltas.push({ room, delta });
+    const deltas: Array<{ room: string; delta: string; speaker?: string }> = [];
+    chat.onDelta = (room, delta, speaker) => deltas.push({ room, delta, speaker });
     const ws = ledger.createWorkspace("Stream", "app");
     const lobby = ledger.ensureLobby(ws.id);
 
@@ -833,6 +834,54 @@ describe("memory and dreaming", () => {
     expect(reply.text).toBe("Hello");
     expect(deltas.map((entry) => entry.delta)).toEqual(["Hel", "lo"]);
     expect(deltas.every((entry) => entry.room === lobby.id)).toBe(true);
+    expect(deltas.every((entry) => entry.speaker === ws.coordinator)).toBe(true);
+  });
+
+  test("streamed deltas name each speaker in a multi-agent round", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    let call = 0;
+    const streaming: InferenceProvider = {
+      id: "litellm",
+      label: "stream",
+      reply: async (_turns, options) => {
+        call += 1;
+        if (call === 1) {
+          options?.onDelta?.("Handing ");
+          options?.onDelta?.("off");
+          return { text: "Handing off to @coder.", ms: 1 };
+        }
+        options?.onDelta?.("Done");
+        return { text: "Done.", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, streaming);
+    const deltas: Array<{ delta: string; speaker?: string }> = [];
+    chat.onDelta = (_room, delta, speaker) => deltas.push({ delta, speaker });
+    const ws = ledger.createWorkspace("Multi", "app");
+    const coder = ledger.createAgent({ workspace: ws.id, name: "Coder", soul: "Ship code." });
+    const room = ledger.createRoom({
+      workspace: ws.id, name: "Build", members: [ws.coordinator, coder.id],
+    });
+
+    await chat.submit({ id: "in_multi", workspace: ws.id, room: room.id, text: "delegate this", via: "api" });
+    expect(deltas.map((entry) => entry.delta)).toEqual(["Handing ", "off", "Done"]);
+    expect(deltas[0]?.speaker).toBe(ws.coordinator);
+    expect(deltas[1]?.speaker).toBe(ws.coordinator);
+    expect(deltas[2]?.speaker).toBe(coder.id);
+  });
+
+  test("the stream hub fans out deltas with their speaker", () => {
+    const hub = new ChatStreamHub();
+    const seen: unknown[] = [];
+    const off = hub.subscribe("room_x" as never, (event) => seen.push(event));
+    hub.publish("room_x" as never, "hi", "agt_1" as never);
+    hub.publish("room_x" as never, "", "agt_1" as never);
+    hub.publish("room_y" as never, "other", "agt_1" as never);
+    off();
+    hub.publish("room_x" as never, "later");
+    expect(seen).toEqual([{ delta: "hi", speaker: "agt_1" }]);
   });
 
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {

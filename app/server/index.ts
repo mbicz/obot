@@ -11,7 +11,7 @@ import { SkillStore } from "./skills.ts";
 import { EngagementService } from "./engagement.ts";
 import { Mem0Index } from "./mem0.ts";
 import { MailPoller } from "./mail.ts";
-import { ChatStreamHub } from "./stream.ts";
+import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
 import { normalizeSourceEvent } from "./sources.ts";
@@ -55,7 +55,7 @@ const streamHub = new ChatStreamHub();
 const attachmentsDir = attachmentDir(cfg.dbPath);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls));
-chatService.onDelta = (room, delta) => streamHub.publish(room, delta);
+chatService.onDelta = (room, delta, agent) => streamHub.publish(room, delta, agent);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
@@ -406,9 +406,9 @@ function roomSse(room: RoomId, hub: ChatStreamHub): Response {
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (delta: string): void => {
+      const send = (event: StreamDelta): void => {
         if (closed) return;
-        controller.enqueue(encoder.encode(`event: delta\ndata: ${JSON.stringify({ delta })}\n\n`));
+        controller.enqueue(encoder.encode(`event: delta\ndata: ${JSON.stringify(event)}\n\n`));
       };
       controller.enqueue(encoder.encode(": connected\n\n"));
       cleanup = hub.subscribe(room, send);

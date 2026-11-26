@@ -43,7 +43,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const [showMembers, setShowMembers] = useState(false);
   const [memberDraft, setMemberDraft] = useState<Agent["id"][]>(room.members);
   const [pending, setPending] = useState<PendingTurn>();
-  const [streamed, setStreamed] = useState("");
+  const [streamed, setStreamed] = useState<Array<{ speaker?: string; text: string }>>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -74,7 +74,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const polling = usePolling(load, 5000, [workspace.id]);
 
   useEffect(() => {
-    setHistory([]); setPending(undefined); setError(undefined); setStreamed("");
+    setHistory([]); setPending(undefined); setError(undefined); setStreamed([]);
     setMemberDraft(room.members);
     void load().catch((cause: unknown) => setError(String(cause)));
     return () => { if (ackTimer.current) clearTimeout(ackTimer.current); };
@@ -91,8 +91,18 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     const onDelta = (event: Event) => {
       const data = (event as MessageEvent).data;
       try {
-        const parsed = JSON.parse(String(data)) as { delta?: string };
-        if (parsed.delta) setStreamed((current) => current + parsed.delta);
+        const parsed = JSON.parse(String(data)) as { delta?: string; speaker?: string };
+        if (parsed.delta) {
+          // Consecutive deltas from one speaker extend that bubble; a new speaker
+          // starts its own, so a multi-agent round does not merge partials.
+          setStreamed((current) => {
+            const last = current[current.length - 1];
+            if (last && last.speaker === parsed.speaker) {
+              return [...current.slice(0, -1), { ...last, text: last.text + parsed.delta }];
+            }
+            return [...current, { speaker: parsed.speaker, text: parsed.delta! }];
+          });
+        }
       } catch {
         // A malformed frame is ignored; the durable reply is unaffected.
       }
@@ -150,7 +160,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const sendText = (input: string) => {
     const text = input.trim();
     if (!text || sending) return;
-    setStreamed("");
+    setStreamed([]);
     if (room.name === "New ask") {
       const title = text.replace(/!\[[^\]]*\]\([^)\s]+\)/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "Image";
       void api.updateRoom(room.id, { name: title })
@@ -222,7 +232,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const steer = () => {
     const text = outgoing(draft.trim());
     if (!text.trim() || sending || stopping) return;
-    setStreamed("");
+    setStreamed([]);
     if (ackTimer.current) clearTimeout(ackTimer.current);
     if (liveAhp && active) {
       const turn: PendingTurn = { id: randomId("turn_studio"), text, startedAt: new Date().toISOString() };
@@ -597,7 +607,7 @@ function LiveTurn({ active, awaitingAck, agents, coordinator, lead, streamed, on
   agents: Agent[];
   coordinator: string;
   lead: Agent["id"];
-  streamed: string;
+  streamed: Array<{ speaker?: string; text: string }>;
   onAction?: (action: A2uiAction) => void;
   onPin?: (agent: string, messages: A2uiEnvelope[]) => void;
 }) {
@@ -615,10 +625,17 @@ function LiveTurn({ active, awaitingAck, agents, coordinator, lead, streamed, on
           memory={(part as { _meta?: { memory?: ChatMemory } })._meta?.memory}
         />
       ))}
-      {parts.length === 0 && streamed && (
-        <AgentBubble agent={lead} text={streamed} agents={agents} onAction={onAction} onPin={onPin} />
-      )}
-      {parts.length === 0 && !streamed && (
+      {parts.length === 0 && streamed.map((entry, index) => (
+        <AgentBubble
+          key={`stream-${index}`}
+          agent={entry.speaker ?? lead}
+          text={entry.text}
+          agents={agents}
+          onAction={onAction}
+          onPin={onPin}
+        />
+      ))}
+      {parts.length === 0 && streamed.length === 0 && (
         <article className="message message-agent message-live" data-testid="message-live">
           <div className="message-head"><span className="message-who">{coordinator}</span><span className="message-time">{awaitingAck ? "waiting for AHP acknowledgement" : "working"}</span></div>
           <div className="bubble">

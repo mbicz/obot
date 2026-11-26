@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  Agent, ChatMessage, RoleId, Room, RoomId, ServerEvent, Task, WorkspaceId,
+  Agent, AgentId, ChatMessage, RoleId, Room, RoomId, ServerEvent, Task, WorkspaceId,
 } from "../../contract/index.ts";
 import { CommandConflict, Ledger, agentSlug, hash, newId } from "./ledger.ts";
 import { COORDINATOR_SOUL, extractImages, type InferenceProvider, type Turn } from "./providers.ts";
@@ -120,7 +120,7 @@ export class ChatService {
   readonly #live = new Map<RoomId, ActiveTurn>();
   onEvents?: (events: ServerEvent[]) => void;
   /** Ephemeral text deltas for an open room stream; the ledger stays durable. */
-  onDelta?: (room: RoomId, delta: string) => void;
+  onDelta?: (room: RoomId, delta: string, agent: AgentId) => void;
   /** Fired after the owner entry exists and inference or commit failed. */
   onFailed?: (failure: ChatFailure) => void;
   /** Fired when the owner or a steer aborts the live turn. */
@@ -542,7 +542,7 @@ export class ChatService {
         signal,
         onDelta: (delta) => {
           if (live) live.partial += delta;
-          this.onDelta?.(room, delta);
+          this.onDelta?.(room, delta, agent.id);
         },
       });
       return { text: reply.text.trim(), ms: reply.ms, injection };

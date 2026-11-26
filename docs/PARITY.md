@@ -90,7 +90,7 @@ add surface without proving the ledger's value.
 | Priority | Item | Status |
 |---|---|---|
 | P0 | Ask sessions: a fresh DM with one agent, ChatGPT-style title | done (`new-ask`, `chat-service` DM routing) |
-| P0 | Live token deltas for a room | done (`ChatStreamHub`, `/v1/rooms/{id}/stream`, `Chat.tsx`) |
+| P0 | Live token deltas for a room, attributed per speaker | done (`ChatStreamHub`, `/v1/rooms/{id}/stream`, `Chat.tsx`) |
 | P0 | Task inspector: contracts, brief, children | done (`Tasks.tsx`, `/v1/tasks/{id}/brief`) |
 | P0 | Activity shows the wake cause: source, subscription, trigger, decision | next (`FeedItem`, ambient disposition) |
 | P1 | Image input: composer attachment, provider content parts, chat rendering | done (`/v1/attachments`, `providers.ts`, `Chat.tsx`) |
