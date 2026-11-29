@@ -12,7 +12,20 @@ export default defineConfig({
     port: Number(process.env.OBOT_STUDIO_PORT ?? 5174),
     fs: { allow: [repo] },
   },
-  build: { outDir: "dist", emptyOutDir: true },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) return "react";
+          if (id.includes("@microsoft/agent-host-protocol")) return "ahp";
+          if (id.includes("qrcode-generator")) return "qr";
+          return undefined;
+        },
+      },
+    },
+  },
   define: {
     __OBOT_API__: JSON.stringify(process.env.OBOT_API ?? ""),
     __OBOT_AHP__: JSON.stringify(process.env.OBOT_AHP ?? ""),

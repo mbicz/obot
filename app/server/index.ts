@@ -14,6 +14,8 @@ import { CommandPoller } from "./poll.ts";
 import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { ChannelRouter } from "./channels.ts";
 import { contextEnvelope, genericItems, loadPlugins } from "./plugin.ts";
+import { PairingError, PairingService } from "./pairing.ts";
+import { RateLimiter } from "./ratelimit.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
@@ -28,7 +30,18 @@ import type {
 
 const cfg = loadConfig();
 const plugins = await loadPlugins(cfg.pluginsDir);
+const loopback = cfg.host === "127.0.0.1" || cfg.host === "::1" || cfg.host === "localhost";
+if (!loopback && !cfg.token && !cfg.allowInsecure) {
+  console.error(`[obot] refusing to bind ${cfg.host} without OBOT_TOKEN; set OBOT_TOKEN (recommended) or OBOT_ALLOW_INSECURE=1`);
+  process.exit(1);
+}
 const ledger = new Ledger(cfg, cfg.dbPath);
+const pairings = new PairingService(ledger, {
+  publicUrl: cfg.publicUrl ?? `http://127.0.0.1:${cfg.port}`,
+});
+// The accept route is open by design; the one-time code is the credential.
+// A fixed window keeps a code from being brute-forced from one address.
+const pairingLimiter = new RateLimiter(10, 60_000);
 const providers = makeProviders(cfg, {
   get: (key) => ledger.getProviderSession(key),
   set: (input) => ledger.setProviderSession(input),
@@ -121,21 +134,16 @@ function flush(): void {
   }
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", ...CORS },
+    headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...extra },
   });
 }
 
 function apiError(code: ErrorCode, userMessage: string, status: number, detail?: unknown): Response {
   const body: ApiError = { code, userMessage, ...(detail === undefined ? {} : { detail }) };
   return json(body, status);
-}
-
-function authorized(req: Request, url: URL): boolean {
-  if (!cfg.token) return true;
-  return req.headers.get("authorization") === `Bearer ${cfg.token}` || url.searchParams.get("token") === cfg.token;
 }
 
 async function readBody(req: Request): Promise<Record<string, unknown> | undefined> {
@@ -505,15 +513,33 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
   if (!secret) return { ok: false };
   if (cfg.token && secret === cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
   const token = ledger.tokenBySecret(secret);
-  return token ? { ok: true, token } : { ok: false };
+  if (token) return { ok: true, token };
+  // A paired device carries a token of its own. It is an owner credential until
+  // the sealed transport lands; revoking the device stops it immediately.
+  const device = pairings.deviceForToken(secret);
+  if (!device) return { ok: false };
+  return {
+    ok: true,
+    token: {
+      id: `tok_${device.id}` as Token["id"],
+      name: device.name,
+      kind: "owner",
+      scopes: ["read", "write", "admin"],
+      workspaces: "*",
+      createdAt: device.createdAt,
+      lastUsedAt: device.lastSeenAt,
+    },
+  };
 }
 
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
   const authPath = url.pathname;
-  // Webhook ingress authenticates with its own path secret; health and me stay open.
+  // Webhook ingress authenticates with its own path secret; health, me and the
+  // pairing accept step stay open. The pairing code is the only credential there.
   const pathSecret = authPath.startsWith("/v1/hooks/");
-  if (authPath !== "/v1/health" && authPath !== "/v1/me" && !pathSecret) {
+  const openPath = authPath === "/v1/health" || authPath === "/v1/me" || authPath === "/v1/pairings/accept";
+  if (!openPath && !pathSecret) {
     const auth = authorize(req, url);
     if (!auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
   }
@@ -521,7 +547,6 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   const method = req.method;
 
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-  if (!authorized(req, url)) return apiError("unauthorized", "Bearer token required", 401);
 
   // ───────── AHP session API ─────────
   // Management stays on /v1; AHP owns shared session state over WebSocket.
@@ -1416,6 +1441,39 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
+  const inputMatch = /^\/v1\/inputs\/([^/]+)$/.exec(path);
+  if (inputMatch && method === "PATCH") {
+    const id = decodeURIComponent(inputMatch[1]!) as Input["id"];
+    const existing = ledger.getInput(id);
+    if (!existing) return apiError("not_found", "Input not found", 404);
+    if (existing.state !== "queued") return apiError("conflict", "Only queued inputs can change", 409);
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    if (body.state !== undefined && body.state !== "cancelled") {
+      return apiError("bad_request", "state must be 'cancelled'", 400);
+    }
+    if (body.position !== undefined && (typeof body.position !== "number" || !Number.isFinite(body.position))) {
+      return apiError("bad_request", "position must be a number", 400);
+    }
+    const updated = ledger.updateInput(id, {
+      ...(typeof body.position === "number" ? { position: body.position } : {}),
+      ...(body.state === "cancelled" ? { state: "cancelled" as const } : {}),
+    });
+    if (!updated) return apiError("conflict", "Only queued inputs can change", 409);
+    flush();
+    return json(updated);
+  }
+
+  const runCancelMatch = /^\/v1\/runs\/([^/]+):cancel$/.exec(path);
+  if (runCancelMatch && method === "POST") {
+    const id = decodeURIComponent(runCancelMatch[1]!) as Run["id"];
+    const run = ledger.getRun(id);
+    if (!run) return apiError("not_found", "Run not found", 404);
+    const cancelled = await supervisor.cancelRun(id);
+    flush();
+    return json(cancelled ?? run);
+  }
+
   const runsMatch = /^\/v1\/tasks\/([^/]+)\/runs$/.exec(path);
   if (runsMatch && method === "GET") {
     const id = decodeURIComponent(runsMatch[1]!) as Task["id"];
@@ -1763,6 +1821,46 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   }
 
   // ───────── plugins, channels and link codes ─────────
+
+  if (path === "/v1/pairings" && method === "GET") {
+    return json({ data: pairings.devices(), fingerprint: pairings.fingerprint });
+  }
+  if (path === "/v1/pairings" && method === "POST") {
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    return json(pairings.offer({ name: typeof body.name === "string" ? body.name : undefined }), 201);
+  }
+  if (path === "/v1/pairings/accept" && method === "POST") {
+    const address = server.requestIP(req)?.address ?? "unknown";
+    if (!pairingLimiter.allow(address)) {
+      return json(
+        { code: "rate_limited", userMessage: "Too many pairing attempts; try again shortly" },
+        429,
+        { "retry-after": String(pairingLimiter.retryAfter(address)) },
+      );
+    }
+    const body = await readBody(req);
+    if (!body || typeof body.code !== "string" || typeof body.publicKey !== "string") {
+      return apiError("bad_request", "code and publicKey are required", 400);
+    }
+    try {
+      const accepted = pairings.accept({
+        code: body.code,
+        publicKey: body.publicKey,
+        name: typeof body.name === "string" ? body.name : undefined,
+      });
+      flush();
+      return json(accepted, 201);
+    } catch (cause) {
+      if (cause instanceof PairingError) return apiError("bad_request", cause.message, 400);
+      throw cause;
+    }
+  }
+  const pairingMatch = /^\/v1\/pairings\/(dev_[a-f0-9]{20})$/.exec(path);
+  if (pairingMatch && method === "DELETE") {
+    const removed = pairings.revoke(pairingMatch[1]!);
+    return removed ? json({ removed: true }) : apiError("not_found", "Device not found", 404);
+  }
 
   if (path === "/v1/plugins" && method === "GET") {
     return json({ data: plugins.list() });

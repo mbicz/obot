@@ -45,7 +45,7 @@ function extractJson(text: string): { value: unknown; start: number; end: number
       // try the next candidate
     }
   }
-  for (let start = text.lastIndexOf("{"); start >= 0; start = text.lastIndexOf("{", start - 1)) {
+  for (let start = text.lastIndexOf("{"); start >= 0;) {
     let depth = 0;
     for (let i = start; i < text.length; i++) {
       if (text[i] === "{") depth++;
@@ -64,6 +64,9 @@ function extractJson(text: string): { value: unknown; start: number; end: number
         }
       }
     }
+    // `lastIndexOf(needle, -1)` must end the scan. Guard the index explicitly:
+    // some runtimes return 0 for a negative `fromIndex`, which would loop.
+    start = start === 0 ? -1 : text.lastIndexOf("{", start - 1);
   }
   return undefined;
 }

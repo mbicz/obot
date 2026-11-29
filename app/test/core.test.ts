@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeModel, loadConfig, type Config } from "../server/config.ts";
@@ -17,6 +18,8 @@ import { SkillStore } from "../server/skills.ts";
 import { ChatStreamHub } from "../server/stream.ts";
 import { ChannelRouter } from "../server/channels.ts";
 import { contextEnvelope, genericItems, loadPlugins, type SourcePlugin } from "../server/plugin.ts";
+import { PairingError, PairingService, deriveClientKey, open, proofFor, seal } from "../server/pairing.ts";
+import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
 import { EngagementService } from "../server/engagement.ts";
@@ -58,6 +61,7 @@ function config(dir: string, patch: Partial<Config> = {}): Config {
     engage: "off",
     engageDelayMs: 60_000,
     authRequired: false,
+    allowInsecure: false,
     workspaceRoot: dir,
     skillsRoot: join(dir, ".obot/skills"),
     skillsCache: join(dir, ".obot/skills-cache"),
@@ -163,7 +167,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -280,8 +284,39 @@ describe("ledger contract", () => {
     expect(ledger.listInputs(task.id).data[0]?.state).toBe("queued");
   });
 
-  test("recovery attempts reset after a successful run", () => {
+  test("a queued input can be reordered and cancelled, a claimed one cannot", () => {
     const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Inputs", "app");
+    const role = ledger.defaultRole();
+    const worker = ledger.workerFor(ws.id);
+    const task = ledger.createTask({ workspace: ws.id, agent: worker, role: role.id, goal: "g" });
+    const a = ledger.addInput({ task: task.id, text: "a" });
+    const b = ledger.addInput({ task: task.id, text: "b" });
+    const c = ledger.addInput({ task: task.id, text: "c" });
+    expect([a.position, b.position, c.position]).toEqual([1, 2, 3]);
+
+    const moved = ledger.updateInput(c.id, { position: 1 });
+    expect(moved?.position).toBe(1);
+    expect(ledger.listInputs(task.id).data.map((input) => input.text)).toEqual(["c", "a", "b"]);
+
+    expect(ledger.updateInput(a.id, { state: "cancelled" })?.state).toBe("cancelled");
+    expect(ledger.listInputs(task.id).data.map((input) => input.text)).toEqual(["c", "a", "b"]);
+
+    const session = ledger.createSession({
+      ref: "ses_input_order" as never, task: task.id, runner: "local", acpSessionId: "acp-i",
+      runtime: { kind: "fake" } as never,
+      capabilities: { load: true, resume: true, fork: false, usage: false, compaction: false },
+      cursor: 0, origin: { kind: "new" },
+    });
+    const run = ledger.createRun({ task: task.id, sessionRef: session.ref, reason: "input", holder: "t", leaseMs: 1000 });
+    const claimed = ledger.claimInputs(task.id, run.id);
+    expect(claimed[0]?.id).toBe(c.id);
+    expect(ledger.updateInput(c.id, { state: "cancelled" })).toBeUndefined();
+    expect(ledger.updateInput("in_missing" as never, { position: 1 })).toBeUndefined();
+  });
+
+  test("recovery attempts reset after a successful run", () => {    const dir = tmp();
     const ledger = ledgerFor(dir);
     const ws = ledger.createWorkspace("Attempts", "app");
     const role = ledger.defaultRole();
@@ -1393,6 +1428,96 @@ describe("workspace export and import", () => {
     const imported = ledger.importAgent(restored.id, file);
     expect(imported.name).toBe("Nia");
     expect(ledger.getAgent(imported.id)?.soul.text).toContain("engineer");
+  });
+});
+
+describe("rate limiter", () => {
+  test("a fixed window allows max attempts, then resets", () => {
+    const limiter = new RateLimiter(2, 1_000);
+    expect(limiter.allow("a", 0)).toBe(true);
+    expect(limiter.allow("a", 10)).toBe(true);
+    expect(limiter.allow("a", 20)).toBe(false);
+    expect(limiter.retryAfter("a", 20)).toBe(1);
+    expect(limiter.allow("a", 1_000)).toBe(true);
+    expect(limiter.allow("b", 20)).toBe(true);
+    expect(limiter.retryAfter("missing", 20)).toBe(0);
+  });
+});
+
+describe("device pairing", () => {
+  test("a QR offer derives one key on both sides and seals frames", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const service = new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787" });
+    const offer = service.offer({ name: "Phone" });
+    expect(offer.qr.startsWith("obot://pair?")).toBe(true);
+    const parsed = new URL(offer.qr);
+    expect(parsed.searchParams.get("v")).toBe("1");
+    expect(parsed.searchParams.get("u")).toBe("http://100.64.0.2:8787");
+    expect(parsed.searchParams.get("c")).toBe(offer.code);
+    expect(parsed.searchParams.get("k")).toBe(offer.publicKey);
+    expect(parsed.searchParams.get("f")).toBe(offer.fingerprint);
+    // The discovery payload carries no token or workspace.
+    expect(offer.qr.includes("token")).toBe(false);
+    expect(offer.qr.includes("ws_")).toBe(false);
+
+    const client = generateKeyPairSync("x25519");
+    const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+    const accepted = service.accept({ code: offer.code, publicKey: clientPublic, name: "Pixel" });
+    expect(accepted.device.name).toBe("Pixel");
+    expect(accepted.serverPublicKey).toBe(offer.publicKey);
+    expect(service.fingerprint).toBe(offer.fingerprint);
+    expect(accepted.device.fingerprint).toHaveLength(19);
+
+    const clientKey = deriveClientKey({
+      privateKey: client.privateKey,
+      serverPublicKey: accepted.serverPublicKey,
+      code: offer.code,
+    });
+    // The server proved it derived the same key.
+    expect(accepted.proof).toBe(proofFor(clientKey, offer.code));
+
+    const frame = seal(clientKey, JSON.stringify({ method: "GET", path: "/v1/health" }));
+    expect(open(clientKey, frame)?.toString()).toContain("/v1/health");
+    // Tampering breaks the auth tag.
+    expect(open(clientKey, { nonce: frame.nonce, box: `${frame.box.slice(0, -4)}AAAA` })).toBeUndefined();
+    // Another device's key cannot open it.
+    const other = generateKeyPairSync("x25519");
+    const otherKey = deriveClientKey({
+      privateKey: other.privateKey,
+      serverPublicKey: accepted.serverPublicKey,
+      code: offer.code,
+    });
+    expect(open(otherKey, frame)).toBeUndefined();
+
+    // The server identity survives a restart.
+    const second = new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787" });
+    expect(second.fingerprint).toBe(offer.fingerprint);
+
+    expect(service.devices()).toHaveLength(1);
+    expect(service.deviceForToken(accepted.token)?.id).toBe(accepted.device.id);
+    expect(service.revoke(accepted.device.id)).toBe(true);
+    expect(service.deviceForToken(accepted.token)).toBeUndefined();
+    expect(service.revoke("dev_00000000000000000000")).toBe(false);
+  });
+
+  test("codes are single-use, expire and reject bad keys", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const service = new PairingService(ledger, { publicUrl: "http://localhost:8787" });
+    const client = generateKeyPairSync("x25519");
+    const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+
+    expect(() => service.accept({ code: "badcode1", publicKey: clientPublic })).toThrow(PairingError);
+    expect(() => service.accept({ code: service.offer().code, publicKey: "not-a-key" })).toThrow(PairingError);
+
+    const expired = service.offer({ ttlMs: -1 });
+    expect(() => service.accept({ code: expired.code, publicKey: clientPublic })).toThrow(PairingError);
+
+    const once = service.offer({ name: "Tablet" });
+    expect(service.accept({ code: once.code, publicKey: clientPublic }).device.name).toBe("Tablet");
+    expect(() => service.accept({ code: once.code, publicKey: clientPublic })).toThrow(PairingError);
+    expect(service.devices()).toHaveLength(1);
   });
 });
 

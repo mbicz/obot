@@ -1,4 +1,5 @@
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -787,6 +788,50 @@ console.log(JSON.stringify([{
   const pollRow = polled.data.find((source) => source.id === pollSource.id);
   check("the poller records a cursor and no error",
     Boolean(pollRow?.config.cursor) && !pollRow?.config.lastError, pollRow?.config.cursor);
+
+  // A server profile lets the same Studio run against another host.
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="server-name"]'), "E2E remote");
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="server-api"]'), api);
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="server-add"]')?.disabled, 5_000, "server add enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="server-add"]')?.click();
+  await waitFor(() => Array.from(document.querySelectorAll('[data-testid="server-row"]'))
+    .some((row) => row.textContent?.includes(api)), 10_000, "server profile");
+  check("studio saves a server profile for another host", true);
+  document.querySelector<HTMLButtonElement>('[data-testid="server-activate"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="server-note"]')?.textContent?.includes("Active"), 5_000, "active server");
+  const savedServers = JSON.parse(window.localStorage.getItem("obot_servers") ?? "{}") as { active?: string; profiles?: Array<{ api: string }> };
+  check("studio activates a saved server profile",
+    Boolean(savedServers.active) && Boolean(savedServers.profiles?.some((profile) => profile.api === api)));
+
+  // Pairing: a one-time QR offer, an X25519 accept and a revocable device.
+  document.querySelector<HTMLButtonElement>('[data-testid="pairing-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="pairing-offer"]'), 10_000, "pairing offer");
+  const qr = document.querySelector('[data-testid="pairing-offer"] code')?.textContent ?? "";
+  check("studio creates a pairing QR payload", qr.startsWith("obot://pair?"), qr.slice(0, 40));
+  check("the pairing payload carries no token or workspace",
+    !qr.includes("token") && !qr.includes("ws_"));
+  const qrSvg = document.querySelector('[data-testid="pairing-qr"] svg');
+  check("studio renders the pairing payload as a scannable QR",
+    Boolean(qrSvg) && (qrSvg?.querySelectorAll("path, rect").length ?? 0) > 0);
+  await waitFor(() => (document.querySelector('[data-testid="pairing-fingerprint"]')?.textContent ?? "").length >= 16, 10_000, "pairing fingerprint");
+  check("studio shows the server pairing fingerprint", true);
+
+  const offer = await json<{ code: string; publicKey: string; fingerprint: string }>(`${api}/v1/pairings`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "E2E device" }),
+  });
+  const client = generateKeyPairSync("x25519");
+  const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+  const accepted = await json<{ device: { id: string; name: string }; serverPublicKey: string; proof: string; token: string }>(
+    `${api}/v1/pairings/accept`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: offer.code, publicKey: clientPublic, name: "E2E device" }) },
+  );
+  check("the pairing accept returns a device and a derived-key proof",
+    accepted.device.name === "E2E device" && accepted.serverPublicKey === offer.publicKey && accepted.proof.length > 20);
+  const pairingList = await json<{ data: Array<{ id: string; name: string }> }>(`${api}/v1/pairings`);
+  check("studio lists the paired device",
+    pairingList.data.some((device) => device.id === accepted.device.id));
+  const revoked = await json<{ removed: boolean }>(`${api}/v1/pairings/${accepted.device.id}`, { method: "DELETE" });
+  check("a paired device can be revoked", revoked.removed === true);
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity after sample");

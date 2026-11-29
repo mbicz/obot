@@ -1,0 +1,75 @@
+# Deployment modes
+
+obot has one server and any number of clients. The server owns the ledger; a
+client (desktop, browser Studio, native app) connects over the network. The
+following modes are supported or planned. Add the one you use to the deployment
+record so the exposure is explicit.
+
+| Mode | Server bind | Client | Exposure |
+|---|---|---|---|
+| Same machine | `127.0.0.1:8787` | desktop or local Studio | none |
+| LAN | `0.0.0.0:8787` + `OBOT_TOKEN` | another machine on the LAN | LAN only; firewall the port |
+| Remote host | `127.0.0.1:8787` behind a reverse proxy | `https://obot.example.com` | public DNS + TLS |
+| Zero-trust overlay | overlay address (Tailscale, WireGuard) | any member device | overlay only |
+| Relay | outbound connection to a relay | native app | ciphertext only |
+| Desktop → remote | server elsewhere | `OBOT_REMOTE_API` + token | as above |
+
+## Server
+
+```sh
+OBOT_HOST=0.0.0.0 \
+OBOT_PORT=8787 \
+OBOT_TOKEN="$(openssl rand -base64 32)" \
+OBOT_AUTH=required \
+OBOT_PUBLIC_URL=https://obot.example.com \
+bun run --cwd app server
+```
+
+- `OBOT_HOST` defaults to `127.0.0.1`. Binding a non-loopback address without
+  `OBOT_TOKEN` is refused unless `OBOT_ALLOW_INSECURE=1` is set explicitly.
+- `OBOT_TOKEN` makes every request require a bearer token, except `/v1/health`,
+  `/v1/me` and the one-time `/v1/pairings/accept`.
+- `OBOT_PUBLIC_URL` is advertised in pairing QR links. Set it to the DNS name or
+  overlay address the client will use; the default is loopback.
+- TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.
+  obot speaks plain HTTP and expects the proxy to terminate TLS.
+
+## Clients
+
+### Desktop against a remote server
+
+```sh
+OBOT_REMOTE_API=https://obot.example.com \
+OBOT_REMOTE_TOKEN=... \
+open obot.app
+```
+
+The desktop still starts its local Studio shell and proxies `/v1` and `/ahp` to
+the remote API. The token is passed to the Studio as a query token; save it in
+Settings → **Servers** to keep it across launches.
+
+### Browser Studio against a remote server
+
+- `?api=https://obot.example.com&ahp=wss://obot.example.com/ahp&token=…`, or
+- Settings → **Servers** → add a profile, **Use**, reload.
+
+The Studio stores server profiles in `localStorage`. A profile is a base URL and
+an optional token; no third party is involved.
+
+## Security rules
+
+- Never bind `0.0.0.0` without a token and a firewall.
+- Prefer an overlay or a TLS proxy over a raw port-forward.
+- Pairing codes are one-time, expire in 10 minutes and are stored hashed. The
+  open accept route is rate limited to 10 attempts per minute per address.
+- A native client derives an X25519 key at pairing and seals frames with
+  AES-256-GCM. A relay or discovery service sees only ciphertext and metadata.
+- Revoke a device from Settings → Devices; its token stops resolving immediately.
+
+## Verification
+
+The app e2e starts a second server with `OBOT_AUTH=required`, checks that health
+stays open, unauthenticated management requests get `401`, the owner token gets
+`200`, pairing accept works without a bearer token, and a non-loopback bind
+without a token exits non-zero. The Studio e2e saves a server profile and
+activates it.

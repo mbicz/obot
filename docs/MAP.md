@@ -1,16 +1,17 @@
 # Code state and comparison
 
-Measured on 2026-11-23 against `6de85bf` plus the final polish cut. The
+Measured on 2026-11-28 against `main`. The
 counts come from the commands in §7. The comparison uses the product notes in
 `REQUIREMENTS.md`; the other systems were not independently tested here. See
-[`DEMO.md`](DEMO.md) for the five-minute demo script.
+[`DEMO.md`](DEMO.md) for the five-minute demo script and
+[`COMPLETION.md`](COMPLETION.md) for the 100-gate score.
 
 ## 1. Code inventory
 
 | Area | Files | TypeScript LOC | Notes |
 |---|---:|---:|---|
 | `contract/` | 17 | 2,229 | typed source of truth and generators |
-| `app/server/` | 17 | 9,646 | ledger, intake, supervisor, chat, memory, sources, demo, AHP, REST |
+| `app/server/` | 28 | ~11,000 | ledger, intake, supervisor, chat, memory, plugins, pairing, AHP, REST |
 | `app/studio/src/` | 19 | 4,688 | React console |
 | `app/test/` | 6 | 2,489 | unit and harness tests |
 | `app/eval/` | 1 | 456 | six model-behaviour scenarios |
@@ -22,7 +23,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 Contract surface: **80 requirements · 144 operations · 17 agent tools · 15
 server events · 180 schemas · 10 walkthroughs · 268 tagged elements**.
 
-Server: 17 modules, SQLite migrations **v1–v14**, one process.
+Server: 28 modules, SQLite migrations **v1–v18**, one process.
 
 - `ledger.ts`: append-only entries, event outbox, commands, rooms, tasks, runs,
   sessions, inputs, triggers, attention, grants, actions, notes, surfaces.
@@ -37,9 +38,9 @@ Server: 17 modules, SQLite migrations **v1–v14**, one process.
 - `sources.ts`: native GitHub, Slack and Linear webhook normalization.
 - `demo.ts`: seeded workspace for onboarding and demos.
 
-Implemented `/v1` operations: **106 of 144** in `contract/api.ts`, plus `/mcp`
-JSON-RPC and `/ahp` WebSocket. The remaining 38 are typed and generated but not
-wired to a handler. The server also exposes a few operations outside the
+Implemented `/v1` operations: **about 108 of 144** in `contract/api.ts`, plus
+`/mcp` JSON-RPC and `/ahp` WebSocket. The remaining operations are typed and
+generated but not wired to a handler. The server also exposes a few operations outside the
 Management contract (`POST /v1/actions`, agent surfaces, task runs, sessions). The largest unwired groups are config, views,
 skills, knowledge, templates, policies, credentials, outbox, notifications,
 task budgets and outbound webhooks.
@@ -53,7 +54,7 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 
 | Boundary | State | Evidence |
 |---|---|---|
-| Management REST `/v1` | implemented for the 69 contract operations above | `app/server/index.ts` |
+| Management REST `/v1` | implemented for the contract operations wired in `index.ts` | `app/server/index.ts` |
 | Session AHP 1.1 `/ahp` | implemented: root, session, room chat snapshots, turn lifecycle, cancel/steer | `app/server/ahp.ts`, studio e2e |
 | MCP JSON-RPC `/mcp` | implemented: `initialize`, `tools/list`, `tools/call` for `emit_event`, `list_sources`, `get_agent` | server, contract tools |
 | CloudEvents / webhooks | implemented: structured/binary CloudEvents, Standard Webhooks HMAC, source ingest | `app/server/index.ts`, `ambient.ts` |
@@ -65,7 +66,7 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 
 ### Implemented
 
-- Durable ledger and event outbox; migrations v1–v12.
+- Durable ledger and event outbox; migrations v1–v18.
 - Workspaces, agents, souls, roles, manifests, explicit rooms and DMs.
 - Chat rounds: idempotent owner input, durable replies, `@handle` routing,
   room-lead default, bounded rounds, multi-speaker parts, `chat.round`.
@@ -239,9 +240,9 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun test --cwd app` | 87 pass / 538 assertions |
-| App e2e | `bun run --cwd app e2e` | 66 checks |
-| Studio e2e | `bun run --cwd app/studio e2e` | 107 checks |
+| App tests | `bun run --cwd app test` | 98 pass / 7,185 assertions |
+| App e2e | `bun run --cwd app e2e` | 79 checks |
+| Studio e2e | `bun run --cwd app/studio e2e` | 115 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
 

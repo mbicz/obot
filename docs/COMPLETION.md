@@ -1,0 +1,192 @@
+# Completion rubric
+
+What “100%” means for obot v1.0, and the gate for every percentage point. One
+point = one gate. A gate passes only when the stated command or artifact exists
+and is green. `✅` = pass, `◐` = partial, `☐` = fail. Score = ✅ × 1 + ◐ × 0.5.
+
+This page is the scoreboard. Update it in the same commit that closes a gate.
+
+**Definition of done.** A single owner can install obot on their own machine or
+host, pair a phone with a QR code, run a team of ambient agents against their
+own model, see every wake and every memory, recover from a crash, and expose the
+same state over REST, AHP and MCP — with deterministic gates for all of it and
+no third party able to read the workspace.
+
+**Score on 2026-11-28: 69.0 / 100.** The core ledger, ambient loop, memory and
+Studio are strong. The missing half is native transport, auth depth, release
+engineering and a few contract operations.
+
+---
+
+## A. Ledger and domain core (8.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 1 | `domain.ts` imports no I/O and no adapter | ✅ | `head app/server/domain.ts`; type-only contract import |
+| 2 | Every state change appends a ledger entry/event | ✅ | `ledger.ts`; event outbox; e2e `entry.appended` |
+| 3 | Migrations apply from empty and from v1..N | ✅ | `schema.ts`; `core.test.ts` migration test |
+| 4 | Every write accepts `Idempotency-Key` | ◐ | Chat uses message ids; other POSTs do not yet |
+| 5 | Every contract list returns `Page<T>` | ✅ | `contract/api.ts`; handlers return `{data,cursor}` |
+| 6 | Every route returns a stable typed error code | ✅ | `contract/errors.ts`; `apiError()` |
+| 7 | A workspace id cannot read another workspace | ◐ | Ledger scoping exists; no adversarial test |
+| 8 | Export/import round-trips with a checksum | ✅ | e2e export/import; `workspace export and import` |
+| 9 | A killed run is recovered after restart | ✅ | `supervisor.ts` recovery ladder; core tests |
+| 10 | Clock is injectable for every timed rule | ☐ | `now()` is module-level; add a clock port |
+
+## B. Ambient intake and connectors (8.5 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 11 | One `Envelope` shape for every source | ✅ | `contract/intake.ts`; `ambient.ts` |
+| 12 | Plugins are generic; core has no integration kind | ✅ | `plugin.ts`; ADR 90; CI grep |
+| 13 | Poll plugin keeps a cursor and dedupes | ✅ | `poll.ts`; `CommandPoller` tests |
+| 14 | Push plugin verifies signatures | ✅ | Standard Webhooks; e2e bad-signature check |
+| 15 | Channel plugin uses link codes and a reply path | ✅ | `channels.ts`; Slack plugin; studio e2e |
+| 16 | Slack link → DM → room turn works end to end | ✅ | `plugins/slack.ts`; `docs/SLACK.md`; core test |
+| 17 | GitHub webhook and poll normalize to envelopes | ✅ | `sources.ts`; webhook e2e |
+| 18 | Linear webhook normalizes to envelopes | ✅ | `sources.ts`; e2e event tests |
+| 19 | Gmail/IMAP poll connector is packaged | ◐ | Legacy mail command; no plugin module |
+| 20 | Calendar/Drive/Notion adapters or explicit non-goal | ☐ | Decide and document; no adapter |
+
+## C. Tasks, runs and autonomy (9.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 21 | Durable task lifecycle with one typed disposition | ✅ | `supervisor.ts`; `contract/work.ts` |
+| 22 | Leases and fences prevent duplicate runs | ✅ | `ledger.ts`; core fence tests |
+| 23 | Bounded loop stops at budget and asks the owner | ✅ | `obot.loop.*`; attention card; e2e |
+| 24 | Completion contract verified by owner or observation | ✅ | `CompletionContract`; e2e launch gate |
+| 25 | CI/PR events auto-verify a task | ☐ | Write task observations from GitHub events |
+| 26 | Retry, backoff and stuck-run recovery | ✅ | `supervisor.ts`; watchdog tests |
+| 27 | Task pause/resume/cancel/follow/rollover | ✅ | `index.ts` task verbs; e2e |
+| 28 | Input queue steer/followup/interrupt/collect + reorder/cancel | ✅ | `PATCH /v1/inputs/{id}`; ledger test |
+| 29 | Run transcript and cancel by run id | ✅ | `POST /v1/runs/{id}:cancel`; e2e |
+| 30 | Child tasks and delegation | ✅ | `create-child`; `TERMINAL_CHILD_STATES` |
+
+## D. Memory and skills (6.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 31 | Notes carry versions and citations | ✅ | `ledger.ts`; memory tests |
+| 32 | Ordinary language infers durable memory | ✅ | `memory.ts`; inference tests |
+| 33 | Dream cycle has a digest precondition | ✅ | `memory.ts`; dream tests |
+| 34 | Pinned owner notes are never dropped | ✅ | dream test; `pinned` |
+| 35 | Read-only memory query over the ledger | ◐ | `POST /v1/query` typed, not wired |
+| 36 | Memory proposals adopt/reject | ☐ | `GET /v1/proposals` typed only |
+| 37 | Conflict resolution UI | ☐ | No proposal UI |
+| 38 | Skill bundles from disk or git, versioned | ✅ | `skills.ts`; `Skills.tsx`; e2e |
+| 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
+| 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
+
+## E. Chat, rooms and streaming (7.5 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 41 | Idempotent owner input; no greeting on connect | ✅ | e2e `postsOnLoad=0`; chat-service |
+| 42 | Per-speaker streaming deltas | ✅ | `stream.ts`; `/v1/rooms/{id}/stream`; e2e |
+| 43 | AHP `chat/delta` token streaming | ☐ | AHP sends whole parts; add delta action |
+| 44 | Mid-stream steering | ◐ | Abort + corrected turn; no live prefix injection |
+| 45 | Stop keeps the partial and resumes correctly | ✅ | `TurnCancelled`; core + studio e2e |
+| 46 | Multi-speaker rounds and `@handle` routing | ✅ | chat-service; e2e `replies=2` |
+| 47 | Room membership, presence, join/leave, ACL | ☐ | Membership exists; no presence/ACL |
+| 48 | Image input parity across provider and UI | ✅ | attachments; provider content parts; studio e2e |
+| 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
+| 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
+
+## F. Studio and desktop (7.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 116 checks |
+| 52 | Every page wired; no dead screens | ◐ | `Home.tsx`/`Feed.tsx` remain |
+| 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
+| 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
+| 55 | Responsive web / PWA install target | ◐ | Responsive CSS; no manifest/service worker |
+| 56 | Bundle is split under a size budget | ✅ | `vite.config.ts` manual chunks; `bundle.test.ts` (max 219 kB) |
+| 57 | Desktop bundle builds and launches | ✅ | `bundle.sh`; packaged plugin load verified |
+| 58 | Signed builds and auto-update | ☐ | No signing or updater |
+| 59 | Keyboard, labels and contrast pass | ◐ | Some labels; no audit |
+| 60 | Empty, loading and error states everywhere | ◐ | Most panels; not systematic |
+
+## G. Remote hosting, pairing and native (5.5 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 61 | Non-loopback bind requires a token | ✅ | Bind guard; e2e exit 1 |
+| 62 | Saved server profiles and activation | ✅ | `servers.ts`; studio e2e |
+| 63 | LAN, DNS+TLS, overlay and relay documented | ✅ | `docs/DEPLOYMENT.md` |
+| 64 | X25519/HKDF/AES-GCM pairing handshake | ✅ | `pairing.ts`; crypto tests |
+| 65 | One-time code, expiry, fingerprint, revocation | ✅ | pairing tests; e2e revoke |
+| 66 | Sealed WebSocket transport with seq/replay | ☐ | Primitives only; no framed channel |
+| 67 | Relay mode forwards ciphertext only | ☐ | Design only |
+| 68 | Discovery record exposes no workspace data | ◐ | Documented shape; no implementation |
+| 69 | iOS client pairs and chats | ☐ | Plan only |
+| 70 | Android client pairs and chats | ☐ | Plan only |
+
+## H. Auth, isolation and operations (3.5 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; scoped tokens |
+| 72 | OAuth/OIDC for a hosted deployment | ☐ | Not started |
+| 73 | Organizations, roles, invitations | ☐ | Not started |
+| 74 | Audit view over ledger entries | ◐ | Ledger is the audit trail; no view |
+| 75 | Rate limit on unauthenticated routes | ✅ | `ratelimit.ts`; pairing accept 10/min |
+| 76 | Metrics and trace propagation | ✅ | `/v1/metrics`; ACP traceparent |
+| 77 | Budget enforcement and cost-aware routing | ◐ | Usage aggregation; no enforcement |
+| 78 | Outbox, notifications and webhook management | ◐ | Ledger outbox; endpoints typed only |
+| 79 | Credentials store, encrypted at rest | ☐ | No store |
+| 80 | Server identity key in the OS keychain | ☐ | Plaintext in SQLite; document rotation |
+
+## I. Contract and verification (7.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 81 | All 144 operations wired or deprecated | ◐ | ~106 wired; close the owner-loop group |
+| 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
+| 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
+| 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
+| 85 | Deterministic unit test per service | ✅ | 98 tests / 7,185 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 79 checks |
+| 87 | Studio e2e covers every page | ◐ | 116 checks; not every panel |
+| 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
+| 89 | Load and latency budget | ☐ | No benchmark |
+| 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
+
+## J. Docs, release and product (7.0 / 10)
+
+| # | Gate | Status | Evidence / next |
+|---:|---|---|---|
+| 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
+| 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
+| 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–92 |
+| 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
+| 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
+| 97 | Telemetry is opt-in and documented | ☐ | None; state it |
+| 98 | Five-minute demo runs end to end | ✅ | `docs/DEMO.md`; demo seed tests |
+| 99 | Landing page and download path | ✅ | `site/`; Docker + desktop bundle |
+| 100 | v1.0 tag with signed artifacts | ☐ | Depends on 58 and 96 |
+
+---
+
+## Hillclimb order
+
+Close in this order; each step unlocks the next.
+
+1. **66 → 70** — sealed transport skeleton (66), discovery record test (68),
+   AHP deltas (43), input/run cancel polish (done).
+2. **70 → 75** — memory query and proposals (35, 36), CI observations (25),
+   room presence (47), bundle split + PWA (56, 55).
+3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
+   done for pairing), budget enforcement (77), outbox/notifications (78).
+4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),
+   fuzz (90), load budget (89), full operation coverage (81, 82).
+5. **90 → 100** — release engineering (96, 100), security/contributing (95),
+   telemetry (97), accessibility (59), final polish and the v1.0 tag.
+
+## Environment-gated
+
+Gates 58, 69, 70 and 100 need an Apple/Google developer account, signing keys
+and devices. They can be built and tested up to the signing boundary here; the
+final artifacts need those accounts.

@@ -148,19 +148,29 @@ export class Supervisor {
   async cancelTask(taskId: TaskId): Promise<void> {
     const run = this.ledger.liveRun(taskId);
     if (!run) return;
-    const live = this.#live.get(run.id);
+    await this.cancelRun(run.id);
+  }
+
+  /** Cancel one run, whether it is local, detached or already ended. */
+  async cancelRun(runId: RunId): Promise<Run | undefined> {
+    const run = this.ledger.getRun(runId);
+    if (!run) return undefined;
+    if (run.state === "ended") return run;
+    const live = this.#live.get(runId);
     if (live) {
       await this.runtimes.cancel(live.choice, live.handle).catch(() => {});
-      return;
+      return this.ledger.getRun(runId) ?? run;
     }
     const session = this.ledger.getSession(run.session);
-    const task = this.ledger.getTask(taskId);
+    const task = this.ledger.getTask(run.task);
     if (session && task && this.runtimes.isDetached(session.runtime as AnyRuntimeChoice) && session.acpSessionId) {
       await this.runtimes.cancelLocator(session.runtime as AnyRuntimeChoice, session.acpSessionId, this.#context(task, run.id)).catch(() => {});
-      this.ledger.endRun(run.id, run.lease.fence, { kind: "failed", error: "cancelled by owner", retryable: false });
-      this.#lastPolled.delete(run.id);
-      this.#lastDetail.delete(run.id);
     }
+    if (this.ledger.getRun(runId)?.state === "ended") return this.ledger.getRun(runId);
+    this.ledger.endRun(run.id, run.lease.fence, { kind: "failed", error: "cancelled by owner", retryable: false });
+    this.#lastPolled.delete(run.id);
+    this.#lastDetail.delete(run.id);
+    return this.ledger.getRun(runId) ?? run;
   }
 
   /**

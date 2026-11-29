@@ -548,6 +548,40 @@ export const MIGRATIONS: Migration[] = [
       UPDATE entries SET via = 'channel:slack' WHERE via = 'slack-dm';
     `,
   },
+  {
+    version: 18,
+    name: "device-pairing",
+    sql: `
+      -- The server's long-term X25519 identity, used to authenticate pairing.
+      CREATE TABLE IF NOT EXISTS server_identity (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        public_key TEXT NOT NULL,
+        private_key TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      -- One-time QR codes. Only a hash is stored; a code is single-use.
+      CREATE TABLE IF NOT EXISTS pairing_codes (
+        id TEXT PRIMARY KEY,
+        code_hash TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT
+      );
+      -- Paired devices keep a public key, a derived-key hash and a token hash.
+      CREATE TABLE IF NOT EXISTS paired_devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        public_key TEXT NOT NULL,
+        key_hash TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS paired_devices_token ON paired_devices(token_hash);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

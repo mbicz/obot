@@ -73,6 +73,10 @@ export interface UserConfigFile {
   engage?: "off" | "suggest" | "act";
   engageDelayMs?: number;
   authRequired?: boolean;
+  /** Public base URL advertised in pairing links. */
+  publicUrl?: string;
+  /** Allow a non-loopback bind without a bearer token. */
+  allowInsecure?: boolean;
 }
 
 export interface Config {
@@ -133,6 +137,10 @@ export interface Config {
   engageDelayMs: number;
   /** Require a bearer token for every request except health and me. */
   authRequired: boolean;
+  /** Public base URL advertised in pairing links (DNS, tunnel or relay). */
+  publicUrl?: string;
+  /** Explicit opt-in to a non-loopback bind without a token. */
+  allowInsecure: boolean;
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -390,5 +398,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     engage,
     engageDelayMs: Number(env.OBOT_ENGAGE_DELAY_MS ?? user.engageDelayMs ?? 120_000),
     authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),
+    publicUrl: env.OBOT_PUBLIC_URL ?? user.publicUrl ?? undefined,
+    allowInsecure: env.OBOT_ALLOW_INSECURE === "1" || Boolean(user.allowInsecure),
   };
 }

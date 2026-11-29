@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { Health, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
-import { wsToken, type ApiClient, type ChannelLink, type PluginInfo } from "../api.ts";
+import { wsToken, type ApiClient, type ChannelLink, type PairedDevice, type PairingOffer, type PluginInfo } from "../api.ts";
+import { qrSvg } from "../qr.ts";
+import { randomId } from "../ids.ts";
+import { addServer, loadServerStore, normalizeApi, removeServer, saveServerStore, setActive, type ServerProfile } from "../servers.ts";
 import { Empty, ErrorLine, Panel, StateBadge, formatTime, usePolling } from "../ui.tsx";
 
 export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; workspace?: Workspace; onWorkspaceCreated: (workspace: Workspace) => void }) {
@@ -23,6 +26,15 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [pluginId, setPluginId] = useState("");
   const [configFields, setConfigFields] = useState<Record<string, string>>({});
   const [channelPlugin, setChannelPlugin] = useState("");
+  const [serverStore, setServerStore] = useState(loadServerStore());
+  const [serverName, setServerName] = useState("");
+  const [serverApi, setServerApi] = useState("");
+  const [serverToken, setServerToken] = useState("");
+  const [serverNote, setServerNote] = useState("");
+  const [pairingOffer, setPairingOffer] = useState<PairingOffer>();
+  const [pairingName, setPairingName] = useState("");
+  const [devices, setDevices] = useState<PairedDevice[]>([]);
+  const [pairingFingerprint, setPairingFingerprint] = useState("");
   const [sample, setSample] = useState("");
   const [exportInfo, setExportInfo] = useState<{ url: string; sha256: string }>();
   const [importUrl, setImportUrl] = useState("");
@@ -30,14 +42,16 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [importName, setImportName] = useState("Restored workspace");
 
   const load = async () => {
-    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage, pluginPage] = await Promise.all([
+    const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage, pluginPage, pairingPage] = await Promise.all([
       api.health(), api.metrics(), api.workspaces(), api.tokens(), api.usage(workspace?.id),
       workspace ? api.sources(workspace.id) : Promise.resolve({ data: [] }),
       workspace ? api.channelLinks(workspace.id) : Promise.resolve({ data: [] }),
       api.plugins(),
+      api.pairingDevices(),
     ]);
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
     setUsage(nextUsage); setSources(sourcePage.data); setLinks(linkPage.data); setPlugins(pluginPage.data);
+    setDevices(pairingPage.data); setPairingFingerprint(pairingPage.fingerprint);
     if (!pluginId && pluginPage.data[0]) setPluginId(pluginPage.data[0].id);
     if (!channelPlugin) setChannelPlugin(pluginPage.data.find((plugin) => plugin.channel)?.id ?? "");
   };
@@ -79,6 +93,62 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
     setBusy(true); setError(undefined);
     try {
       await api.revokeChannelLink(code);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addServerProfile = () => {
+    const apiUrl = normalizeApi(serverApi);
+    if (!apiUrl) { setError("Server URL must be an http(s) URL"); return; }
+    const profile: ServerProfile = {
+      id: randomId("srv"),
+      name: serverName.trim() || new URL(apiUrl).host,
+      api: apiUrl,
+      ...(serverToken.trim() ? { token: serverToken.trim() } : {}),
+    };
+    const next = addServer(serverStore, profile);
+    saveServerStore(next);
+    setServerStore(next);
+    setServerName(""); setServerApi(""); setServerToken("");
+    setServerNote("Saved. Choose Use to connect.");
+  };
+
+  const activateServer = (id: string) => {
+    const next = setActive(serverStore, id);
+    saveServerStore(next);
+    setServerStore(next);
+    setServerNote("Active. Reload to connect.");
+  };
+
+  const removeServerProfile = (id: string) => {
+    const next = removeServer(serverStore, id);
+    saveServerStore(next);
+    setServerStore(next);
+  };
+
+  const createPairing = async () => {
+    if (busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      setPairingOffer(await api.createPairing(pairingName.trim() || undefined));
+      setPairingName("");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeDevice = async (id: string) => {
+    if (busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      await api.revokePairing(id);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -303,6 +373,59 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
               <strong>{link.plugin}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
               <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
               <button type="button" className="btn btn-small" data-testid="channel-link-revoke" onClick={() => void revokeLink(link.code)}>Revoke</button>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel title="Servers">
+        <p className="panel-note">Run this Studio against a server on another host. A profile is a base URL and an optional bearer token; nothing is discovered or proxied by a third party.</p>
+        <div className="key-value"><span>Current API</span><code data-testid="server-current">{api.base}</code></div>
+        <div className="form-row">
+          <input value={serverName} placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
+          <input value={serverApi} placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
+          <input value={serverToken} placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
+          <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add</button>
+        </div>
+        {serverNote && (
+          <div className="token-secret" data-testid="server-note">
+            {serverNote}
+            <button type="button" className="btn btn-small" data-testid="server-reload" onClick={() => window.location.reload()}>Reload</button>
+          </div>
+        )}
+        <div className="workspace-list">
+          {serverStore.profiles.length === 0 ? <Empty>No saved servers.</Empty> : serverStore.profiles.map((profile) => (
+            <div key={profile.id} data-testid="server-row">
+              <strong>{profile.name}</strong><code>{profile.api}</code>
+              <span className="meta-faint">{profile.id === serverStore.active ? "active" : profile.token ? "token saved" : "no token"}</span>
+              <button type="button" className="btn btn-small" data-testid="server-activate" onClick={() => activateServer(profile.id)}>Use</button>
+              <button type="button" className="btn btn-small" data-testid="server-remove" onClick={() => removeServerProfile(profile.id)}>Remove</button>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel title="Devices">
+        <p className="panel-note">Pair a native app with a one-time QR link. The code is single-use; the app and server derive an X25519 key and seal frames with AES-256-GCM, so a relay or discovery service sees only ciphertext. Server fingerprint <code data-testid="pairing-fingerprint">{pairingFingerprint || "…"}</code>.</p>
+        <div className="form-row">
+          <input value={pairingName} placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
+          <button type="button" className="btn" data-testid="pairing-create" disabled={busy} onClick={() => void createPairing()}>Pair a device</button>
+        </div>
+        {pairingOffer && (
+          <div className="token-secret" data-testid="pairing-offer">
+            <div
+              className="pairing-qr"
+              data-testid="pairing-qr"
+              dangerouslySetInnerHTML={{ __html: qrSvg(pairingOffer.qr) }}
+            />
+            <code>{pairingOffer.qr}</code>
+            <code>code {pairingOffer.code} · expires {formatTime(pairingOffer.expiresAt)} · fingerprint {pairingOffer.fingerprint}</code>
+          </div>
+        )}
+        <div className="workspace-list">
+          {devices.length === 0 ? <Empty>No paired devices.</Empty> : devices.map((device) => (
+            <div key={device.id} data-testid="pairing-device">
+              <strong>{device.name}</strong><span>{device.fingerprint}</span>
+              <span className="meta-faint">{device.revokedAt ? "revoked" : "paired"} · {formatTime(device.createdAt)}</span>
+              <button type="button" className="btn btn-small" data-testid="pairing-revoke" onClick={() => void revokeDevice(device.id)}>Revoke</button>
             </div>
           ))}
         </div>

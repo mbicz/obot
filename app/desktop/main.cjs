@@ -53,6 +53,7 @@ async function boot() {
   }
 
   const remoteApi = process.env.OBOT_REMOTE_API ? process.env.OBOT_REMOTE_API.replace(/\/+$/, "") : "";
+  const remoteToken = process.env.OBOT_REMOTE_TOKEN ?? "";
   const apiBase = remoteApi || `http://127.0.0.1:${serverPort}`;
 
   if (!remoteApi) {
@@ -89,7 +90,7 @@ async function boot() {
       sandbox: true,
     },
   });
-  window.loadURL(`http://127.0.0.1:${studioPort}/`);
+  window.loadURL(`http://127.0.0.1:${studioPort}/${remoteToken ? `?token=${encodeURIComponent(remoteToken)}` : ""}`);
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };

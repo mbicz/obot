@@ -28,6 +28,7 @@ import type {
   WorkspaceId,
 } from "../../../contract/index.ts";
 import { randomId } from "./ids.ts";
+import { activeProfile, loadServerStore } from "./servers.ts";
 
 export interface GraphNode {
   id: string;
@@ -97,6 +98,25 @@ export interface PluginInfo {
   mode: "poll" | "push" | "channel";
   config: PluginConfigField[];
   channel: boolean;
+}
+
+export interface PairingOffer {
+  id: string;
+  code: string;
+  expiresAt: string;
+  qr: string;
+  publicKey: string;
+  fingerprint: string;
+}
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  publicKey: string;
+  fingerprint: string;
+  createdAt: string;
+  lastSeenAt?: string;
+  revokedAt?: string;
 }
 
 export interface ApiErrorBody {
@@ -173,6 +193,8 @@ const DEFAULT_API = "http://127.0.0.1:8787";
 export function defaultApiBase(): string {
   const fromQuery = new URLSearchParams(window.location.search).get("api");
   if (fromQuery) return fromQuery.replace(/\/+$/, "");
+  const profile = activeProfile(loadServerStore());
+  if (profile?.api) return profile.api.replace(/\/+$/, "");
   // Vite replaces this at build time; a direct Bun import has no define.
   const configured = typeof __OBOT_API__ === "string" ? __OBOT_API__ : "";
   if (configured) return configured.replace(/\/+$/, "");
@@ -185,6 +207,8 @@ export function defaultApiBase(): string {
 export function defaultAhpUrl(apiBase: string): string {
   const fromQuery = new URLSearchParams(window.location.search).get("ahp");
   if (fromQuery) return fromQuery;
+  const profile = activeProfile(loadServerStore());
+  if (profile?.ahp) return profile.ahp;
   const configured = typeof __OBOT_AHP__ === "string" ? __OBOT_AHP__ : "";
   if (configured) return configured;
   const url = new URL(apiBase);
@@ -199,6 +223,8 @@ export function defaultAhpUrl(apiBase: string): string {
 export function wsToken(): string | undefined {
   const fromQuery = new URLSearchParams(window.location.search).get("token");
   if (fromQuery) return fromQuery;
+  const profile = activeProfile(loadServerStore());
+  if (profile?.token) return profile.token;
   try {
     return window.localStorage.getItem("obot_token") ?? undefined;
   } catch {
@@ -571,6 +597,18 @@ export class ApiClient {
 
   revokeChannelLink(code: string): Promise<{ removed: boolean }> {
     return this.delete(`/v1/channels/${encodeURIComponent(code)}`);
+  }
+
+  pairingDevices(): Promise<{ data: PairedDevice[]; fingerprint: string }> {
+    return this.get("/v1/pairings");
+  }
+
+  createPairing(name?: string): Promise<PairingOffer> {
+    return this.post("/v1/pairings", { name });
+  }
+
+  revokePairing(id: string): Promise<{ removed: boolean }> {
+    return this.delete(`/v1/pairings/${encodeURIComponent(id)}`);
   }
 
   /** Same-origin URL for an <img>; the bearer token rides in the query. */

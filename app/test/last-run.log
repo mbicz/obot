@@ -1,6 +1,16 @@
-ts=2026-11-26T16:03:58.607Z
+ts=2026-11-29T06:32:18.505Z
 verdict=VERIFIED
-checks=66
+checks=79
+PASS a remote host keeps health open
+PASS a remote host rejects an unauthenticated request — 401
+PASS a remote host accepts the owner token — 200
+PASS a remote host issues a pairing QR — obot://pair?v=1&u=http%3A%2F%2F127.0.0.1
+PASS pairing accept works without a bearer token — 201
+PASS paired devices are listed to the owner
+PASS a paired device token is a bearer credential — 200
+PASS a device can be revoked
+PASS a revoked device token stops resolving — 401
+PASS a non-loopback bind without a token is refused
 PASS backend health — components=5
 PASS provider is litellm — provider=litellm small=litellm model=deepseek-v4.1-flash-1017
 PASS model is the configured local model — provider=litellm small=litellm model=deepseek-v4.1-flash-1017
@@ -9,8 +19,8 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_9180d6783ace4c97af72
-PASS coordinator agent assigned — agt_coord_9180d6783ace4c97af72
+PASS workspace created — ws_98cd6e92740c4b359534
+PASS coordinator agent assigned — agt_coord_98cd6e92740c4b359534
 PASS bootstrap creates a demo workspace — 3 agents
 PASS demo workspace has rooms, tasks and memories
 PASS demo memories carry a citation
@@ -19,33 +29,33 @@ PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_9180d6783ace4c97af72
-PASS reply contains the real model's answer — OBOT-E2E-ZRLKB1V9
+PASS reply is from the coordinator, not an echo — agt_coord_98cd6e92740c4b359534
+PASS reply contains the real model's answer — OBOT-E2E-J0KU0BC1
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
 PASS history order is owner then coordinator
 PASS ambient feed has the coordinator turn
 PASS SSE delivered feed.item live
-PASS SSE id is a ledger seq — seq=11
+PASS SSE id is a ledger seq — seq=9
 PASS after= replay returns both ledger events
 PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-KJXNHE
-PASS event source created — src_9a3dab40b27f42c898b7
+PASS CLI client works against the same API — rc=0 out=CLI-820GGL
+PASS event source created — src_ed16f1d756cc4092a3d9
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_c4987e21b9bc4d4faa3d
+PASS subscribed event bot created — agt_38a9c3a761024f1a8ca1
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_zrlkb1v9","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_40146e5f4b21443296a5"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_j0ku0bc1","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_ccf03c7d09da4952a4bf"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — webhook signature mismatch
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_bbceef0dd95044d7bc50"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_9f8c6ef7e4bc4009ba63"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_8542eebe52864d2287d8"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_9125dc44534b477f99de"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS ledger observation is appended
@@ -55,6 +65,9 @@ PASS runs list is scoped to the workspace
 PASS task timeline and brief are readable
 PASS task subscription is added
 PASS task subscription is removed
+PASS a task can be created and started directly
+PASS a run can be cancelled by id — status=200 state=ended
+PASS patching an unknown input is a 404 — 404
 PASS workspace export is ready with a checksum and download URL
 PASS export download returns the snapshot
 PASS workspace import restores a new workspace
@@ -65,5 +78,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-ZRLKB1V9
+PASS ACP provider answers end to end — OBOT-ACP-J0KU0BC1
 PASS ACP path sends no greeting — count=2

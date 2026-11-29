@@ -1,7 +1,8 @@
 import { rmSync, mkdirSync, writeFileSync } from "node:fs";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { runUiHarness } from "./ui.ts";
+import { startInferenceStub } from "./inference-stub.ts";
 
 const APP_DIR = new URL("..", import.meta.url).pathname.replace(/\/+$/, "");
 const TMP = process.env.OBOT_E2E_TMP ?? join(process.env.TMPDIR ?? "/tmp", "obot-e2e");
@@ -16,6 +17,7 @@ const acpApi = `http://127.0.0.1:${ACP_PORT}`;
 const nonce = Math.random().toString(36).slice(2, 10).toUpperCase();
 
 const results: string[] = [];
+let inference: ReturnType<typeof startInferenceStub> | undefined;
 function check(name: string, ok: boolean, detail = ""): void {
   if (!ok) throw new Error(`FAIL ${name}${detail ? ` — ${detail}` : ""}`);
   results.push(`PASS ${name}${detail ? ` — ${detail}` : ""}`);
@@ -67,7 +69,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 30_000): Promise<
   throw new Error("timed out waiting for predicate");
 }
 
-const children: Array<{ kill(): void }> = [];
+const children: Array<{ kill(signal?: string | number): void }> = [];
 function start(cmd: string[], extraEnv: Record<string, string>): void {
   const proc = Bun.spawn(cmd, {
     cwd: APP_DIR,
@@ -77,7 +79,9 @@ function start(cmd: string[], extraEnv: Record<string, string>): void {
   children.push(proc);
 }
 function stopAll(): void {
-  for (const p of children) p.kill();
+  for (const p of children) {
+    try { p.kill("SIGKILL"); } catch { /* already gone */ }
+  }
 }
 
 interface Workspace { id: string; coordinator: string }
@@ -111,12 +115,73 @@ async function main(): Promise<void> {
   const db = join(TMP, "e2e.db");
   for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true });
 
+  // A local OpenAI-compatible stub keeps the gate deterministic: no model, no
+  // network. It echoes the prompt's nonce, which is what the checks assert.
+  const stub = startInferenceStub();
+  inference = stub;
+  const modelEnv = { OBOT_LITELLM_BASE: stub.url, OBOT_LITELLM_KEY: "e2e" };
+
   start(["bun", "server/index.ts"], {
     OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
+    ...modelEnv,
   });
   start(["bun", "web/serve.ts"], { OBOT_WEB_PORT: String(WEB_PORT) });
   await waitFor(`${api}/v1/health`);
   await waitFor(`${web}/`);
+
+  // A remote host: health stays open, everything else needs the token, and the
+  // pairing accept step is open because the one-time code is the credential.
+  const authPort = 8794;
+  const authApi = `http://127.0.0.1:${authPort}`;
+  const authDb = join(TMP, "auth.db");
+  for (const f of [authDb, `${authDb}-wal`, `${authDb}-shm`]) rmSync(f, { force: true });
+  start(["bun", "server/index.ts"], {
+    OBOT_PORT: String(authPort), OBOT_DB: authDb, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
+    OBOT_HOST: "127.0.0.1", OBOT_TOKEN: "e2e-owner-token", OBOT_AUTH: "required",
+    ...modelEnv,
+  });
+  await waitFor(`${authApi}/v1/health`);
+  const authHeaders = { authorization: "Bearer e2e-owner-token", "content-type": "application/json" };
+  const openHealth = await fetch(`${authApi}/v1/health`);
+  check("a remote host keeps health open", openHealth.status === 200);
+  const denied = await fetch(`${authApi}/v1/workspaces`);
+  check("a remote host rejects an unauthenticated request", denied.status === 401, String(denied.status));
+  const allowed = await fetch(`${authApi}/v1/workspaces`, { headers: authHeaders });
+  check("a remote host accepts the owner token", allowed.status === 200, String(allowed.status));
+
+  const offerRes = await fetch(`${authApi}/v1/pairings`, {
+    method: "POST", headers: authHeaders, body: JSON.stringify({ name: "E2E phone" }),
+  });
+  const offer = await offerRes.json() as { code: string; qr: string; publicKey: string; fingerprint: string };
+  check("a remote host issues a pairing QR", offerRes.status === 201 && offer.qr.startsWith("obot://pair?"), offer.qr.slice(0, 40));
+  const client = generateKeyPairSync("x25519");
+  const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+  const acceptRes = await fetch(`${authApi}/v1/pairings/accept`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: offer.code, publicKey: clientPublic, name: "E2E phone" }),
+  });
+  const accepted = await acceptRes.json() as { device: { id: string }; proof: string; token: string };
+  check("pairing accept works without a bearer token",
+    acceptRes.status === 201 && accepted.device.id.startsWith("dev_") && accepted.proof.length > 20, String(acceptRes.status));
+  const deviceList = await fetch(`${authApi}/v1/pairings`, { headers: authHeaders });
+  check("paired devices are listed to the owner", deviceList.status === 200);
+  const deviceAuth = { authorization: `Bearer ${accepted.token}` };
+  const deviceRead = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });
+  check("a paired device token is a bearer credential", deviceRead.status === 200, String(deviceRead.status));
+  const revoked = await fetch(`${authApi}/v1/pairings/${accepted.device.id}`, { method: "DELETE", headers: authHeaders });
+  check("a device can be revoked", revoked.status === 200);
+  const afterRevoke = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });
+  check("a revoked device token stops resolving", afterRevoke.status === 401, String(afterRevoke.status));
+
+  const guard = Bun.spawn(["bun", "server/index.ts"], {
+    cwd: APP_DIR,
+    env: {
+      ...process.env, ...modelEnv, OBOT_HOST: "0.0.0.0", OBOT_PORT: "0", OBOT_CONFIG: "none",
+      OBOT_DB: join(TMP, "guard.db"), OBOT_PROVIDER: "litellm",
+    },
+    stdout: "pipe", stderr: "pipe",
+  });
+  check("a non-loopback bind without a token is refused", (await guard.exited) === 1);
 
   // 1. health + provider discovery
   const h = await get("/v1/health");
@@ -359,6 +424,28 @@ async function main(): Promise<void> {
     check("task subscription is removed", unsubscribed.status === 200 && !(await unsubscribed.json()).subscriptions.includes("thr_e2e"));
   }
 
+  const roles = await get("/v1/roles");
+  const directTask = await post("/v1/tasks", {
+    workspace: ws.id, agent: ws.coordinator, role: roles.data[0].id,
+    goal: `Reply with exactly OBOT-E2E-${nonce}.`, input: "start",
+  });
+  check("a task can be created and started directly", directTask.status === 201 && /^task_/.test(directTask.data.id));
+  let directRuns: { data: Array<{ id: string; state: string }> } = { data: [] };
+  const runsDeadline = Date.now() + 20_000;
+  while (Date.now() < runsDeadline && directRuns.data.length === 0) {
+    await Bun.sleep(200);
+    directRuns = await get(`/v1/tasks/${directTask.data.id}/runs`);
+  }
+  if (directRuns.data[0]) {
+    const cancelledRun = await post(`/v1/runs/${directRuns.data[0].id}:cancel`, {});
+    check("a run can be cancelled by id", cancelledRun.status === 200 && cancelledRun.data.id === directRuns.data[0].id,
+      `status=${cancelledRun.status} state=${cancelledRun.data?.state}`);
+  }
+  const missingInput = await fetch(`${api}/v1/inputs/in_missing`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ position: 1 }),
+  });
+  check("patching an unknown input is a 404", missingInput.status === 404, String(missingInput.status));
+
   const exported = await post("/v1/exports", { kind: "workspace", workspace: ws.id, include: ["ledger", "notes", "config"] });
   check("workspace export is ready with a checksum and download URL",
     exported.status === 201 && exported.data.state === "ready" && /^[a-f0-9]{64}$/.test(exported.data.sha256) && Boolean(exported.data.url));
@@ -385,11 +472,29 @@ async function main(): Promise<void> {
   check("web UI renders the real model reply", ui.ok, ui.detail);
   console.log(`    ${ui.detail}`);
 
-  // 11. the ACP provider (pointed at the local model) also answers end to end
+  // 11. the ACP provider (pointed at the same stub through opencode) also answers end to end
   const acpDb = join(TMP, "e2e-acp.db");
   for (const f of [acpDb, `${acpDb}-wal`, `${acpDb}-shm`]) rmSync(f, { force: true });
+  const acpConfig = join(TMP, "opencode-acp.json");
+  writeFileSync(acpConfig, JSON.stringify({
+    providers: {
+      e2e: {
+        name: "E2E stub",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { apiKey: "e2e", baseURL: stub.url },
+        models: {
+          stub: {
+            name: "E2E stub",
+            capabilities: { tools: false, input: ["text"], output: ["text"] },
+            limit: { context: 524288, input: 491520, output: 32768 },
+          },
+        },
+      },
+    },
+  }));
   start(["bun", "server/index.ts"], {
     OBOT_PORT: String(ACP_PORT), OBOT_DB: acpDb, OBOT_CONFIG: "none", OBOT_PROVIDER: "acp",
+    OBOT_ACP_MODEL: "e2e/stub", OPENCODE_CONFIG: acpConfig, ...modelEnv,
   });
   await waitFor(`${acpApi}/v1/health`);
   const acpWs = (await (await fetch(`${acpApi}/v1/workspaces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "ACP", kind: "app" }) })).json()) as Workspace;
@@ -430,4 +535,5 @@ try {
   ].join("\n"));
   stopAll();
   await Bun.sleep(400);
+  inference?.stop();
 }

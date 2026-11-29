@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes are recorded here. The format follows Keep a Changelog and
+the project aims at semantic versioning once 1.0 is tagged.
+
+## [Unreleased]
+
+### Added
+
+- Generic source plugins: poll, push and channel behind one interface; core has
+  no integration kind. Examples live in `plugins/`.
+- Remote hosting: `OBOT_HOST`, `OBOT_TOKEN`, `OBOT_AUTH`, `OBOT_PUBLIC_URL`; a
+  non-loopback bind without a token is refused. Saved server profiles in the
+  Studio and `OBOT_REMOTE_API` for the desktop shell.
+- Device pairing: one-time QR code, X25519 + HKDF-SHA256 + AES-256-GCM key
+  agreement, server proof, fingerprint, paired-device list and revocation.
+- The pairing link renders as a scannable QR in Settings; QR encoding is checked
+  by an independent decoder.
+- `PATCH /v1/inputs/{id}` reorders or cancels a queued input.
+- `POST /v1/runs/{id}:cancel` cancels a run by id.
+- Rate limiting on the open pairing accept route (10 attempts per minute per
+  address).
+- Deterministic app e2e: a local OpenAI-compatible stub replaces the external
+  model, so the suite runs offline.
+- Fuzz/property tests for disposition, context, schedule, interrupt and sealed
+  frame parsers.
+- Studio bundle is split (react / ahp / qr / app) with a size budget gate.
+
+### Fixed
+
+- A reply that begins with an unrelated `{` could loop forever in disposition
+  extraction because a runtime returned `0` for a negative `lastIndexOf` index.
+- Empty plaintext sealed frames were rejected on open.
+
+## [0.1.0] — unreleased
+
+First coherent slice: durable ledger, ambient intake, tasks and runs, memory and
+dreaming, skills, rooms and AHP, Studio, desktop bundle, Docker and the landing
+page.

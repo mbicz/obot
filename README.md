@@ -130,9 +130,10 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **87 app tests / 538 assertions**, **66 app e2e checks**, **107
+Current results: **98 app tests / 7,185 assertions**, **79 app e2e checks**, **116
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
-agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
+agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios. Overall
+completion: **69 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
 
 ## Configuration
 
@@ -156,6 +157,11 @@ agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios.
 | `OBOT_POLL_CMD` | — | Default JSON command for poll plugins |
 | `OBOT_POLL_MS` | `300000` | Default poll interval |
 | `OBOT_MAIL_CMD` / `OBOT_MAIL_POLL_MS` | — | Legacy aliases for the two above |
+| `OBOT_TOKEN` | — | Bearer token required on every management request |
+| `OBOT_AUTH` | — | Set `required` to require a token |
+| `OBOT_PUBLIC_URL` | `http://127.0.0.1:<port>` | Endpoint advertised in pairing QR links |
+| `OBOT_ALLOW_INSECURE` | — | Set `1` to allow a non-loopback bind without a token |
+| `OBOT_REMOTE_API` / `OBOT_REMOTE_TOKEN` | — | Desktop: run against a server on another host |
 | `OBOT_ENGAGE` | `suggest` | Proactive follow-up: `off`, `suggest` or `act` |
 | `OBOT_ENGAGE_DELAY_MS` | `120000` | Delay before a proactive follow-up wakes |
 | `OBOT_MEM0_URL` | unset | Optional mem0-compatible semantic index |
@@ -192,7 +198,13 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 | [`docs/DEMO.md`](docs/DEMO.md) | the five-minute demo script |
 | [`docs/CAMPING-DEMO.md`](docs/CAMPING-DEMO.md) | memory, proactive follow-up and skill creation |
 | [`docs/PLUGINS.md`](docs/PLUGINS.md) | source plugins: the generic poll, push and channel interface |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | local, LAN, remote host, overlay and relay modes |
+| [`docs/NATIVE-APP.md`](docs/NATIVE-APP.md) | pairing, sealed transport, discovery and the native app plan |
 | [`docs/PARITY.md`](docs/PARITY.md) | Grok Bot feature map and OpenBot API parity |
+| [`docs/COMPLETION.md`](docs/COMPLETION.md) | the 100-gate definition of done and current score |
+| [`CHANGELOG.md`](CHANGELOG.md) | release history |
+| [`SECURITY.md`](SECURITY.md) | reporting, assumptions and hardening |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | gates, rules and style |
 | [`docs/VOICE-EXPERIMENTS.md`](docs/VOICE-EXPERIMENTS.md) | full-duplex voice, barge-in and the experiment queue |
 | [`docs/SLACK.md`](docs/SLACK.md) | the Slack plugin: linked DMs as room turns |
 | [`docs/MAP.md`](docs/MAP.md) | code inventory, implemented/partial/absent boundaries, comparison |

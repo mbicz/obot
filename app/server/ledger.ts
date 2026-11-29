@@ -1425,6 +1425,32 @@ export class Ledger {
     return input;
   }
 
+  /** Reorder or cancel a queued input. Claimed inputs belong to a run. */
+  updateInput(id: InputId, patch: { position?: number; state?: "cancelled" }): Input | undefined {
+    const input = this.getInput(id);
+    if (!input) return undefined;
+    if (input.state !== "queued") return undefined;
+    const position = patch.position === undefined ? input.position : Math.max(1, Math.trunc(patch.position));
+    const state = patch.state ?? input.state;
+    this.db.transaction(() => {
+      if (position !== input.position) {
+        if (position < input.position) {
+          this.db.query(
+            "UPDATE inputs SET position = position + 1 WHERE task = ? AND position >= ? AND position < ? AND id != ?",
+          ).run(input.task, position, input.position, id);
+        } else {
+          this.db.query(
+            "UPDATE inputs SET position = position - 1 WHERE task = ? AND position > ? AND position <= ? AND id != ?",
+          ).run(input.task, input.position, position, id);
+        }
+      }
+      this.db.query("UPDATE inputs SET position = ?, state = ? WHERE id = ?").run(position, state, id);
+    })();
+    const updated = this.getInput(id)!;
+    this.appendEvent("input.updated", this.getTask(updated.task)!.workspace, { input: updated });
+    return updated;
+  }
+
   markInputsUncertain(task: TaskId): void {
     this.db.query("UPDATE inputs SET state='uncertain' WHERE task = ? AND state = 'claimed'").run(task);
   }
