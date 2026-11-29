@@ -4,9 +4,10 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
-  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Credential, CredentialId, Disposition, Entry, EntryId, ExportId, ExportJob,
+  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Credential, CredentialId, Delivery, DeliveryId, Disposition, Entry, EntryId, ExportId, ExportJob,
   FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
-  Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage,
+  NotificationPrefs, OutboundWebhook, Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source,
+  SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage, WebhookId,
   Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import type { Config } from "./config.ts";
@@ -162,6 +163,21 @@ interface EntryRow {
   refs: string | null;
   memory: string | null;
   at: string;
+}
+
+interface DeliveryRow {
+  id: string;
+  webhook: string;
+  url: string;
+  seq: number;
+  type: string;
+  body: string;
+  state: string;
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  delivered_at: string | null;
 }
 
 interface WorkspaceRow {
@@ -2168,6 +2184,141 @@ export class Ledger {
       hash(secret), at, input.expiresAt ?? null, null, null,
     );
     return { token: this.token(id)!, secret };
+  }
+
+  // ───────── outbound webhooks and their delivery queue ─────────
+
+  createWebhook(input: { url: string; events: string[]; secret: string; fingerprint: string }): OutboundWebhook {
+    const id = newId("whk") as WebhookId;
+    this.db.query(
+      "INSERT INTO webhooks (id,url,events,secret,fingerprint,state,created_at) VALUES (?,?,?,?,?,?,?)",
+    ).run(id, input.url, JSON.stringify(input.events), input.secret, input.fingerprint, "active", now());
+    return { id, url: input.url, events: input.events, secretFingerprint: input.fingerprint, state: "active" };
+  }
+
+  listWebhooks(): Page<OutboundWebhook> {
+    const rows = this.db.query("SELECT * FROM webhooks ORDER BY created_at DESC").all() as Array<{
+      id: string; url: string; events: string; fingerprint: string; state: string;
+    }>;
+    return {
+      data: rows.map((row) => ({
+        id: row.id as WebhookId,
+        url: row.url,
+        events: parse<string[]>(row.events, []),
+        secretFingerprint: row.fingerprint,
+        state: row.state as OutboundWebhook["state"],
+      })),
+    };
+  }
+
+  activeWebhooks(): Array<{ id: WebhookId; url: string; events: string[]; secret: string }> {
+    const rows = this.db.query("SELECT id,url,events,secret FROM webhooks WHERE state != 'disabled'").all() as Array<{
+      id: string; url: string; events: string; secret: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id as WebhookId,
+      url: row.url,
+      events: parse<string[]>(row.events, []),
+      secret: row.secret,
+    }));
+  }
+
+  deleteWebhook(id: WebhookId): boolean {
+    return this.db.query("DELETE FROM webhooks WHERE id = ?").run(id).changes === 1;
+  }
+
+  setWebhookState(id: WebhookId, state: OutboundWebhook["state"], error?: string): void {
+    this.db.query("UPDATE webhooks SET state = ?, last_error = ? WHERE id = ?").run(state, error ?? null, id);
+  }
+
+  /** Enqueue one delivery per matching webhook. Written before any HTTP call. */
+  enqueueDelivery(input: { webhook: WebhookId; url: string; seq: number; type: string; body: string }): DeliveryId {
+    const id = newId("dlv") as DeliveryId;
+    this.db.query(
+      "INSERT INTO deliveries (id,webhook,url,seq,type,body,state,attempts,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(id, input.webhook, input.url, input.seq, input.type, input.body, "pending", 0, now());
+    return id;
+  }
+
+  dueDeliveries(limit = 20, at: Instant = now()): Array<{
+    id: DeliveryId; webhook: WebhookId; url: string; seq: number; type: string; body: string; attempts: number;
+  }> {
+    const rows = this.db.query(
+      "SELECT id,webhook,url,seq,type,body,attempts FROM deliveries " +
+      "WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at LIMIT ?",
+    ).all(at, limit) as Array<{
+      id: string; webhook: string; url: string; seq: number; type: string; body: string; attempts: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id as DeliveryId,
+      webhook: row.webhook as WebhookId,
+      url: row.url,
+      seq: row.seq,
+      type: row.type,
+      body: row.body,
+      attempts: row.attempts,
+    }));
+  }
+
+  private toDelivery(row: DeliveryRow): Delivery {
+    return {
+      id: row.id as DeliveryId,
+      channel: { kind: "webhook", address: row.url },
+      purpose: "notification",
+      text: `${row.type} #${row.seq}`,
+      state: row.state as Delivery["state"],
+      attempts: row.attempts,
+      ref: row.last_error ?? undefined,
+      createdAt: row.created_at,
+    };
+  }
+
+  deliveryById(id: DeliveryId): Delivery | undefined {
+    const row = this.db.query("SELECT * FROM deliveries WHERE id = ?").get(id) as DeliveryRow | null;
+    return row ? this.toDelivery(row) : undefined;
+  }
+
+  listDeliveries(filter: { state?: Delivery["state"] } = {}): Page<Delivery> {
+    const rows = (filter.state
+      ? this.db.query("SELECT * FROM deliveries WHERE state = ? ORDER BY created_at DESC LIMIT 200").all(filter.state)
+      : this.db.query("SELECT * FROM deliveries ORDER BY created_at DESC LIMIT 200").all()) as DeliveryRow[];
+    return { data: rows.map((row) => this.toDelivery(row)) };
+  }
+
+  markDelivered(id: DeliveryId): void {
+    this.db.query("UPDATE deliveries SET state = 'delivered', delivered_at = ?, last_error = NULL WHERE id = ?").run(now(), id);
+  }
+
+  markFailed(id: DeliveryId, error: string, nextAttemptAt?: string, attempts = 1): void {
+    this.db.query(
+      "UPDATE deliveries SET state = ?, attempts = ?, next_attempt_at = ?, last_error = ? WHERE id = ?",
+    ).run(nextAttemptAt ? "pending" : "failed", attempts, nextAttemptAt ?? null, error.slice(0, 500), id);
+  }
+
+  retryDelivery(id: DeliveryId): Delivery | undefined {
+    this.db.query("UPDATE deliveries SET state = 'pending', next_attempt_at = NULL WHERE id = ?").run(id);
+    return this.deliveryById(id);
+  }
+
+  // ───────── owner notification preferences ─────────
+
+  prefs<T>(key: string): T | undefined {
+    const row = this.db.query("SELECT value FROM prefs WHERE key = ?").get(key) as { value: string } | null;
+    if (!row) return undefined;
+    try {
+      return JSON.parse(row.value) as T;
+    } catch {
+      return undefined;
+    }
+  }
+
+  setPrefs(key: string, value: unknown): void {
+    this.db.query("INSERT INTO prefs (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(key, JSON.stringify(value));
+  }
+
+  notificationPrefs(): NotificationPrefs {
+    return this.prefs<NotificationPrefs>("notifications") ?? { channels: [] };
   }
 
   listTokens(): Page<Token> {

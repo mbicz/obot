@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Outbound webhooks: registered endpoints receive every subscribed server
+  event as a signed POST (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature`), queued before delivery, retried with backoff and
+  retryable by hand. Notification channels are owner preferences.
 - Workspace budgets: a monthly limit with a warn threshold, priced from tokens;
   at the limit a turn is refused with 402 and a queued run is not started, or
   notify mode keeps working and writes one notice; above the threshold replies

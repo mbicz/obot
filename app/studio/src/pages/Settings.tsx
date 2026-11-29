@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { Health, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
+import type { Delivery, Health, NotificationPrefs, OutboundWebhook, Source, Token, Usage, Workspace } from "../../../../contract/index.ts";
 import { wsToken, type ApiClient, type ChannelLink, type PairedDevice, type PairingOffer, type PluginInfo } from "../api.ts";
 import { qrSvg } from "../qr.ts";
 import { randomId } from "../ids.ts";
@@ -43,6 +43,14 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetWarn, setBudgetWarn] = useState("80");
   const [budgetMode, setBudgetMode] = useState<"pause" | "notify">("pause");
+  const [webhooks, setWebhooks] = useState<OutboundWebhook[]>([]);
+  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookEvents, setWebhookEvents] = useState("entry.appended, task.updated");
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [prefs, setPrefs] = useState<NotificationPrefs>({ channels: [] });
+  const [notifyPlugin, setNotifyPlugin] = useState("");
+  const [notifyTarget, setNotifyTarget] = useState("");
 
   const load = async () => {
     const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage, pluginPage, pairingPage] = await Promise.all([
@@ -52,9 +60,13 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       api.plugins(),
       api.pairingDevices(),
     ]);
+    const [hookPage, deliveryPage, nextPrefs] = await Promise.all([
+      api.webhooks(), api.outbox(), api.notifications(),
+    ]);
     setHealth(nextHealth); setMetrics(nextMetrics); setWorkspaces(workspacePage.data); setTokens(tokenPage.data);
     setUsage(nextUsage); setSources(sourcePage.data); setLinks(linkPage.data); setPlugins(pluginPage.data);
     setDevices(pairingPage.data); setPairingFingerprint(pairingPage.fingerprint);
+    setWebhooks(hookPage.data); setDeliveries(deliveryPage.data.slice(0, 8)); setPrefs(nextPrefs);
     if (!pluginId && pluginPage.data[0]) setPluginId(pluginPage.data[0].id);
     if (!channelPlugin) setChannelPlugin(pluginPage.data.find((plugin) => plugin.channel)?.id ?? "");
   };
@@ -75,6 +87,61 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           onExhausted: budgetMode,
         },
       });
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addWebhook = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const events = webhookEvents.split(",").map((event) => event.trim()).filter(Boolean);
+      const created = await api.createWebhook({ url: webhookUrl.trim(), events });
+      setWebhookSecret(created.secret);
+      setWebhookUrl("");
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeWebhook = async (id: string) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.deleteWebhook(id);
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryDelivery = async (id: string) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.retryDelivery(id);
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveChannels = async (channels: NotificationPrefs["channels"]) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      setPrefs(await api.saveNotifications({ ...prefs, channels }));
       await load();
     } catch (cause) {
       setError(String(cause));
@@ -519,6 +586,64 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
             <button type="button" className="btn" data-testid="budget-clear" disabled={busy || !budgetRow} onClick={() => void clearBudget()}>Clear</button>
           </div>
           <p className="panel-note">Cost is estimated from tokens at the configured price. Above the warn threshold the cheap model answers; at the limit the budget either pauses new turns and runs or keeps going and writes one notice.</p>
+        </div>
+      </Panel>
+      <Panel title="Outbound webhooks">
+        <p className="panel-note">Every published server event is queued before it is POSTed, signed as standard webhooks: <code>HMAC-SHA256(secret, id.timestamp.body)</code>. A failed delivery retries with backoff and can be retried by hand.</p>
+        <div className="component-list" data-testid="webhook-list">
+          {webhooks.length === 0 ? <Empty>No webhooks. Events stay local.</Empty> : webhooks.map((hook) => (
+            <div key={hook.id} data-testid="webhook-row">
+              <StateBadge state={hook.state === "active" ? "ok" : hook.state === "failing" ? "degraded" : "unknown"} />
+              <span>{hook.url}</span>
+              <span>{hook.events.join(", ")}</span>
+              <code>{hook.secretFingerprint}</code>
+              <button type="button" className="btn btn-small" data-testid="webhook-remove" disabled={busy} onClick={() => void removeWebhook(hook.id)}>Remove</button>
+            </div>
+          ))}
+        </div>
+        <div className="form-row">
+          <input data-testid="webhook-url" aria-label="Webhook URL" value={webhookUrl} placeholder="https://example.com/hook" onChange={(event) => setWebhookUrl(event.target.value)} />
+          <input data-testid="webhook-events" aria-label="Webhook event types" value={webhookEvents} placeholder="entry.appended, task.updated" onChange={(event) => setWebhookEvents(event.target.value)} />
+          <button type="button" className="btn btn-primary" data-testid="webhook-create" disabled={busy || !webhookUrl.trim()} onClick={() => void addWebhook()}>Add webhook</button>
+        </div>
+        {webhookSecret && (
+          <div className="token-secret" data-testid="webhook-secret">
+            <strong>Signing secret, shown once</strong>
+            <code>{webhookSecret}</code>
+          </div>
+        )}
+        <div className="component-list" data-testid="outbox-list">
+          {deliveries.length === 0 ? <Empty>Nothing has been sent yet.</Empty> : deliveries.map((delivery) => (
+            <div key={delivery.id} data-testid="outbox-row">
+              <StateBadge state={delivery.state} />
+              <span>{delivery.text}</span>
+              <span>{delivery.channel.address}</span>
+              <span>{delivery.attempts} attempts</span>
+              {delivery.state !== "delivered" && (
+                <button type="button" className="btn btn-small" data-testid="outbox-retry" disabled={busy} onClick={() => void retryDelivery(delivery.id)}>Retry</button>
+              )}
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel title="Notifications">
+        <p className="panel-note">Where urgent work reaches the owner. Channels are plugins; quiet hours suppress everything except urgent items.</p>
+        <div className="component-list" data-testid="channel-list">
+          {prefs.channels.length === 0 ? <Empty>No notification channels.</Empty> : prefs.channels.map((channel, index) => (
+            <div key={`${channel.plugin}-${channel.target}`} data-testid="channel-row">
+              <span>{channel.plugin}</span>
+              <span>{channel.target}</span>
+              <span>{channel.minUrgency}</span>
+              <button type="button" className="btn btn-small" disabled={busy}
+                onClick={() => void saveChannels(prefs.channels.filter((_, position) => position !== index))}>Remove</button>
+            </div>
+          ))}
+        </div>
+        <div className="form-row">
+          <input data-testid="notify-plugin" aria-label="Notification plugin" value={notifyPlugin} placeholder="slack" onChange={(event) => setNotifyPlugin(event.target.value)} />
+          <input data-testid="notify-target" aria-label="Notification target" value={notifyTarget} placeholder="D1 or an address" onChange={(event) => setNotifyTarget(event.target.value)} />
+          <button type="button" className="btn" data-testid="notify-add" disabled={busy || !notifyPlugin.trim() || !notifyTarget.trim()}
+            onClick={() => void saveChannels([...prefs.channels, { plugin: notifyPlugin.trim(), target: notifyTarget.trim(), minUrgency: "action" }])}>Add channel</button>
         </div>
       </Panel>
       <Panel title="Metrics"><pre className="metrics" data-testid="settings-metrics">{metrics || "No metrics loaded."}</pre></Panel>

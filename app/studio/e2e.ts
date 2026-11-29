@@ -814,6 +814,49 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="budget-clear"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="budget-state"]')?.textContent === "none", 10_000, "budget cleared");
   check("studio clears a monthly budget", true);
+
+  // Webhooks: a URL that cannot receive events still proves the queue, the
+  // one-time secret and the manual retry. The receiver is deliberately wrong.
+  check("studio shows an empty webhook list", Boolean(document.querySelector('[data-testid="webhook-list"]')));
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="webhook-url"]'), `${api}/not-a-webhook`);
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="webhook-events"]'), "entry.appended");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="webhook-create"]')?.disabled, 5_000, "webhook create enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="webhook-create"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="webhook-secret"]'), 10_000, "webhook secret");
+  check("studio shows the webhook signing secret once",
+    (document.querySelector('[data-testid="webhook-secret"]')?.textContent ?? "").includes("whsec_"));
+  await waitFor(() => document.querySelector('[data-testid="webhook-row"]'), 10_000, "webhook row");
+  check("studio lists the registered webhook", true);
+  await json(`${api}/v1/entries`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ workspace: workspace.id, kind: "observation", scope: { kind: "workspace" }, text: "outbox studio event" }),
+  });
+  await waitFor(() => document.querySelector('[data-testid="outbox-row"]'), 20_000, "outbox row");
+  check("studio shows a queued delivery for a published event", true);
+  check("studio offers a retry for an undelivered event",
+    Boolean(document.querySelector('[data-testid="outbox-retry"]')));
+  document.querySelector<HTMLButtonElement>('[data-testid="outbox-retry"]')?.click();
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="outbox-retry"]')?.disabled, 10_000, "retry settled");
+  check("studio retries a delivery", true);
+  auditA11y("outbox");
+
+  // Notification channels are owner preferences stored on the server.
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="notify-plugin"]'), "slack");
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="notify-target"]'), "D1");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="notify-add"]')?.disabled, 5_000, "channel add enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="notify-add"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="channel-row"]'), 10_000, "notification channel");
+  check("studio saves a notification channel",
+    (document.querySelector('[data-testid="channel-row"]')?.textContent ?? "").includes("D1"));
+  Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="channel-row"] button'))
+    .find((button) => button.textContent === "Remove")?.click();
+  await waitFor(() => !document.querySelector('[data-testid="channel-row"]'), 10_000, "channel removed");
+  check("studio removes a notification channel", true);
+
+  document.querySelector<HTMLButtonElement>('[data-testid="webhook-remove"]')?.click();
+  await waitFor(() => !document.querySelector('[data-testid="webhook-row"]'), 10_000, "webhook removed");
+  check("studio removes a webhook", true);
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
   const pluginSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-plugin"]');

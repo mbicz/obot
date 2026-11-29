@@ -629,6 +629,45 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 22,
+    name: "outbox-webhooks",
+    sql: `
+      -- Every published server event fans out to registered webhooks. The row is
+      -- written first, so a crash mid-delivery leaves a retryable record rather
+      -- than a lost notification.
+      CREATE TABLE IF NOT EXISTS webhooks (
+        id TEXT PRIMARY KEY,
+        url TEXT NOT NULL,
+        events TEXT NOT NULL,
+        secret TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        state TEXT NOT NULL,
+        last_error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS deliveries (
+        id TEXT PRIMARY KEY,
+        webhook TEXT NOT NULL,
+        url TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        body TEXT NOT NULL,
+        state TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries (state, next_attempt_at);
+      -- Owner preferences that are not per-resource, such as notification channels.
+      CREATE TABLE IF NOT EXISTS prefs (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

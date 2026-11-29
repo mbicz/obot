@@ -42,6 +42,10 @@ bun run --cwd app server
   provider's prices, or to `0` for a self-hosted model. Budgets are set per
   workspace with `PATCH /v1/workspaces/{id}` or in Settings → Usage; spend
   resets on the first day of each UTC month.
+- Outbound webhooks are registered with `POST /v1/webhooks` (or Settings →
+  Outbound webhooks). The response carries the signing secret once; receivers
+  verify `webhook-signature` as `v1,<base64 HMAC-SHA256(secret, "<id>.<timestamp>.<body>")>`.
+  Deliveries retry with backoff and stay visible at `GET /v1/outbox`.
 - TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.
   obot speaks plain HTTP and expects the proxy to terminate TLS.
 

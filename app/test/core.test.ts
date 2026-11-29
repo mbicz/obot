@@ -4,6 +4,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeModel, loadConfig, type Config } from "../server/config.ts";
+import type { ServerEvent } from "../../contract/index.ts";
 import type { InferenceProvider } from "../server/providers.ts";
 import { CliProvider, LocalProvider, makeProviders, contentForTurn, extractImages, type Turn } from "../server/providers.ts";
 import { readAttachment, resolveAttachmentUrls, saveAttachment } from "../server/attachments.ts";
@@ -25,6 +26,7 @@ import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { SecretVault } from "../server/vault.ts";
 import { VERSION } from "../server/version.ts";
 import { BudgetService, budgetState, estimateTokens, periodOf, priceReply } from "../server/budget.ts";
+import { Outbox, fingerprintSecret, signDelivery, verifyDelivery } from "../server/outbox.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -259,6 +261,106 @@ describe("budgets", () => {
   });
 });
 
+describe("outbox", () => {
+  const event = (seq: number): ServerEvent => ({
+    type: "task.updated", seq: seq as ServerEvent["seq"], task: { id: "tsk_1" } as never,
+  });
+
+  test("a registered webhook receives every matching event, signed", async () => {
+    const ledger = ledgerFor(tmp());
+    const seen: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    const outbox = new Outbox(ledger, {
+      send: async (url, init) => { seen.push({ url, headers: init.headers, body: init.body }); return { ok: true, status: 204 }; },
+      now: () => 1_700_000_000_000,
+    });
+    const { webhook, secret } = outbox.register({ url: "https://example.test/hook", events: ["task.updated"] });
+    expect(webhook.secretFingerprint).toBe(fingerprintSecret(secret));
+    expect(ledger.listWebhooks().data.map((hook) => hook.secretFingerprint)).toEqual([webhook.secretFingerprint]);
+    // The secret is returned once and never listed again.
+    expect(JSON.stringify(ledger.listWebhooks())).not.toContain(secret);
+
+    outbox.ingest([event(7), { type: "health.changed", seq: 8 as never, health: { status: "ok" } } as never]);
+    expect(ledger.listDeliveries().data).toHaveLength(1);
+    expect(await outbox.drain()).toBe(1);
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe("https://example.test/hook");
+    expect(seen[0]!.headers["webhook-id"]).toMatch(/^dlv/);
+    expect(seen[0]!.headers["webhook-event"]).toBe("task.updated");
+    expect(verifyDelivery(
+      secret,
+      seen[0]!.headers["webhook-id"]!,
+      seen[0]!.headers["webhook-timestamp"]!,
+      seen[0]!.body,
+      seen[0]!.headers["webhook-signature"]!,
+    )).toBe(true);
+    // A tampered body or a different secret must not verify.
+    expect(verifyDelivery(secret, "dlv_x", "1", seen[0]!.body, seen[0]!.headers["webhook-signature"]!)).toBe(false);
+    expect(verifyDelivery("other", "dlv_x", "1", "{}", signDelivery("other", "dlv_y", "1", "{}"))).toBe(false);
+    expect(ledger.listDeliveries().data[0]!.state).toBe("delivered");
+  });
+
+  test("a failing receiver retries with backoff and can be retried by the owner", async () => {
+    const ledger = ledgerFor(tmp());
+    let status = 500;
+    let clock = 1_700_000_000_000;
+    const outbox = new Outbox(ledger, {
+      send: async () => ({ ok: status < 400, status }),
+      now: () => clock,
+      retryDelaysMs: [1_000, 60_000],
+    });
+    outbox.register({ url: "http://127.0.0.1:9/hook", events: ["task.updated"] });
+    outbox.ingest([event(1)]);
+
+    expect(await outbox.drain()).toBe(1);
+    const failed = ledger.listDeliveries().data[0]!;
+    expect(failed).toMatchObject({ state: "pending", attempts: 1 });
+    expect(failed.ref).toContain("500");
+    // Still inside the backoff window: nothing is due.
+    expect(await outbox.drain()).toBe(0);
+    expect(ledger.listWebhooks().data[0]!.state).toBe("active");
+
+    clock += 2_000;
+    expect(await outbox.drain()).toBe(1);
+    expect(ledger.listDeliveries().data[0]!.attempts).toBe(2);
+    // Two failures mark the webhook failing without pausing other deliveries.
+    expect(ledger.listWebhooks().data[0]!.state).toBe("failing");
+
+    status = 200;
+    expect((await outbox.retry(failed.id))?.state).toBe("delivered");
+  });
+
+  test("the retry budget runs out and the delivery is terminal", async () => {
+    const ledger = ledgerFor(tmp());
+    let clock = 1_700_000_000_000;
+    const outbox = new Outbox(ledger, {
+      send: async () => ({ ok: false, status: 503 }),
+      now: () => clock,
+      retryDelaysMs: [1_000],
+    });
+    outbox.register({ url: "http://127.0.0.1:9/hook", events: ["task.updated"] });
+    outbox.ingest([event(2)]);
+    await outbox.drain();
+    clock += 5_000;
+    await outbox.drain();
+    const delivery = ledger.listDeliveries().data[0]!;
+    expect(delivery).toMatchObject({ state: "failed", attempts: 2 });
+    expect(ledger.listDeliveries({ state: "failed" }).data).toHaveLength(1);
+    expect(ledger.dueDeliveries()).toHaveLength(0);
+  });
+
+  test("notification preferences round-trip and default to no channels", () => {
+    const ledger = ledgerFor(tmp());
+    expect(ledger.notificationPrefs()).toEqual({ channels: [] });
+    ledger.setPrefs("notifications", {
+      channels: [{ plugin: "slack", target: "D1", minUrgency: "action" }],
+      quietHours: { tz: "UTC", windows: ["MON-FRI 08:00-19:00"] },
+    });
+    expect(ledger.notificationPrefs().channels[0]).toMatchObject({ plugin: "slack", target: "D1" });
+    expect(ledger.notificationPrefs().quietHours?.windows).toEqual(["MON-FRI 08:00-19:00"]);
+  });
+});
+
 describe("release", () => {
   test("the server version is semver and matches every package", () => {
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
@@ -273,13 +375,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials", "spend"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials", "spend", "webhooks", "deliveries", "prefs"]) {
       expect(names).toContain(name);
     }
   });

@@ -25,14 +25,15 @@ import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } 
 import { seedDemo } from "./demo.ts";
 import { VERSION } from "./version.ts";
 import { BudgetExhausted, BudgetService } from "./budget.ts";
+import { Outbox } from "./outbox.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, Budget, ChatMessage, Consolidation, Credential, Envelope, EntryId,
-  ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
-  Source, Task, Token, TokenScope, Trigger, Workspace, WorkspaceId,
+  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, Budget, ChatMessage, Consolidation, Credential, Delivery,
+  DeliveryId, Envelope, EntryId, ErrorCode, FeedItem, Health, Input, Note, NotificationPrefs, Page, RecallHit, Role, Room, RoomId, Run,
+  Scope, ServerEvent, Session, Source, Task, Token, TokenScope, Trigger, WebhookId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -80,6 +81,7 @@ const budgetPrice = {
   outputPerMTok: Number(process.env.OBOT_PRICE_OUTPUT ?? 15),
 };
 const budget = new BudgetService(ledger, { price: budgetPrice });
+const outbox = new Outbox(ledger);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls), budget, smallProvider);
 const channels = new ChannelRouter(ledger, chatService, plugins);
@@ -122,6 +124,9 @@ const subscribers = new Set<(events: ServerEvent[]) => void>();
 let published = ledger.latestSeq();
 
 function publish(events: ServerEvent[]): void {
+  // Every durable event also fans out to outbound webhooks; the queue row is
+  // written here, before any HTTP call, so a restart cannot lose it.
+  outbox.ingest(events);
   for (const fn of subscribers) {
     try {
       fn(events);
@@ -154,6 +159,39 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
     status,
     headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...extra },
   });
+}
+
+/** Validate notification preferences: known channel shape, optional digest and quiet hours. */
+function parseNotificationPrefs(input: unknown): { ok: true; prefs: NotificationPrefs } | { ok: false; reason: string } {
+  if (!input || typeof input !== "object") return { ok: false, reason: "preferences must be an object" };
+  const value = input as Record<string, unknown>;
+  if (value.channels !== undefined && !Array.isArray(value.channels)) {
+    return { ok: false, reason: "channels must be an array" };
+  }
+  const channels: NotificationPrefs["channels"] = [];
+  for (const channel of (value.channels as unknown[] | undefined) ?? []) {
+    if (!channel || typeof channel !== "object") return { ok: false, reason: "each channel must be an object" };
+    const entry = channel as Record<string, unknown>;
+    if (typeof entry.plugin !== "string" || typeof entry.target !== "string") {
+      return { ok: false, reason: "each channel needs a plugin and a target" };
+    }
+    const minUrgency = entry.minUrgency === "action" || entry.minUrgency === "urgent" ? entry.minUrgency : "info";
+    channels.push({ plugin: entry.plugin, target: entry.target, minUrgency });
+  }
+  const digest = value.digest as Record<string, unknown> | undefined;
+  const quiet = value.quietHours as Record<string, unknown> | undefined;
+  return {
+    ok: true,
+    prefs: {
+      channels,
+      ...(digest && typeof digest.cron === "string"
+        ? { digest: { cron: digest.cron, tz: typeof digest.tz === "string" ? digest.tz : "UTC" } }
+        : {}),
+      ...(quiet && typeof quiet.tz === "string" && Array.isArray(quiet.windows)
+        ? { quietHours: { tz: quiet.tz, windows: quiet.windows.filter((w): w is string => typeof w === "string") } }
+        : {}),
+    },
+  };
 }
 
 /** Validate a budget body: a positive monthly amount, a warn threshold and a mode. */
@@ -782,6 +820,53 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       to: url.searchParams.get("to") ?? undefined,
     }));
   }
+  // ───────── outbound webhooks, delivery queue and notification prefs ─────────
+
+  if (path === "/v1/webhooks" && method === "GET") return json(ledger.listWebhooks());
+  if (path === "/v1/webhooks" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.url !== "string" || !Array.isArray(body.events)) {
+      return apiError("bad_request", "url and events are required", 400);
+    }
+    try {
+      const created = outbox.register({
+        url: body.url,
+        events: body.events.filter((event): event is string => typeof event === "string"),
+      });
+      // The secret is returned exactly once; the list shows a fingerprint.
+      return json(created, 201);
+    } catch (error) {
+      return apiError("bad_request", error instanceof Error ? error.message : String(error), 400);
+    }
+  }
+  const webhookMatch = /^\/v1\/webhooks\/([^/]+)$/.exec(path);
+  if (webhookMatch && method === "DELETE") {
+    const removed = ledger.deleteWebhook(decodeURIComponent(webhookMatch[1]!) as WebhookId);
+    if (!removed) return apiError("not_found", "Webhook not found", 404);
+    return json({ removed: true });
+  }
+
+  if (path === "/v1/outbox" && method === "GET") {
+    const state = url.searchParams.get("state") as Delivery["state"] | null;
+    return json(ledger.listDeliveries(state ? { state } : {}));
+  }
+  const deliveryRetry = /^\/v1\/outbox\/([^/:]+):retry$/.exec(path);
+  if (deliveryRetry && method === "POST") {
+    const delivery = await outbox.retry(decodeURIComponent(deliveryRetry[1]!) as DeliveryId);
+    if (!delivery) return apiError("not_found", "Delivery not found", 404);
+    flush();
+    return json(delivery);
+  }
+
+  if (path === "/v1/notifications" && method === "GET") return json(ledger.notificationPrefs());
+  if (path === "/v1/notifications" && method === "PUT") {
+    const body = await readBody(req);
+    const parsed = parseNotificationPrefs(body);
+    if (!parsed.ok) return apiError("bad_request", parsed.reason, 400);
+    ledger.setPrefs("notifications", parsed.prefs);
+    return json(ledger.notificationPrefs());
+  }
+
   if (path === "/v1/metrics" && method === "GET") {
     const open = ledger.listAttention({ state: "open" }).data.length;
     return new Response([
@@ -2228,6 +2313,7 @@ const sockets = {
   },
 };
 
+outbox.start();
 const server = Bun.serve({
   port: cfg.port,
   hostname: cfg.host,
@@ -2252,6 +2338,7 @@ const loopTimer = setInterval(() => {
 
 const shutdown = async (): Promise<void> => {
   clearInterval(loopTimer);
+  outbox.stop();
   server.stop(true);
   await supervisor.close();
   await provider.close();

@@ -23,6 +23,9 @@ import type {
   Task,
   Token,
   Trigger,
+  Delivery,
+  NotificationPrefs,
+  OutboundWebhook,
   Usage,
   TriggerAction,
   Workspace,
@@ -313,6 +316,34 @@ export class ApiClient {
 
   usage(workspace?: WorkspaceId): Promise<Usage> {
     return this.get<Usage>(`/v1/usage${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ""}`);
+  }
+
+  webhooks(): Promise<Page<OutboundWebhook>> {
+    return this.get<Page<OutboundWebhook>>("/v1/webhooks");
+  }
+
+  createWebhook(body: { url: string; events: string[] }): Promise<{ webhook: OutboundWebhook; secret: string }> {
+    return this.post<{ webhook: OutboundWebhook; secret: string }>("/v1/webhooks", body);
+  }
+
+  deleteWebhook(id: string): Promise<{ removed: boolean }> {
+    return this.delete<{ removed: boolean }>(`/v1/webhooks/${encodeURIComponent(id)}`);
+  }
+
+  outbox(state?: Delivery["state"]): Promise<Page<Delivery>> {
+    return this.get<Page<Delivery>>(`/v1/outbox${state ? `?state=${encodeURIComponent(state)}` : ""}`);
+  }
+
+  retryDelivery(id: string): Promise<Delivery> {
+    return this.post<Delivery>(`/v1/outbox/${encodeURIComponent(id)}:retry`);
+  }
+
+  notifications(): Promise<NotificationPrefs> {
+    return this.get<NotificationPrefs>("/v1/notifications");
+  }
+
+  saveNotifications(body: NotificationPrefs): Promise<NotificationPrefs> {
+    return this.put<NotificationPrefs>("/v1/notifications", body);
   }
 
   metrics(): Promise<string> {

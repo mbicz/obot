@@ -42,8 +42,11 @@ minor tag.
 
 obot sends no telemetry. There is no analytics SDK, crash reporter, usage ping
 or update check. The only outbound traffic is what you configure: the model
-provider, source plugins you enable, and the LLM endpoints named in
-`OBOT_LITELLM_BASE` / `OBOT_OPENAI_BASE`. Server logs stay on the host.
+provider, source plugins you enable, outbound webhooks you register, and the
+LLM endpoints named in `OBOT_LITELLM_BASE` / `OBOT_OPENAI_BASE`. A webhook
+receives the full published event for the types it subscribes to, so treat the
+endpoint as trusted to hold workspace data; delivery bodies are signed, never
+encrypted. Server logs stay on the host.
 
 Any future telemetry must be opt-in, documented here, and must not carry
 prompts, memories, workspace names or credentials. Until then, the absence of

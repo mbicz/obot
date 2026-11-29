@@ -5,6 +5,7 @@ import { runUiHarness } from "./ui.ts";
 import { startInferenceStub } from "./inference-stub.ts";
 import { deriveClientKey } from "../server/pairing.ts";
 import { SealedChannel } from "../server/sealed.ts";
+import { verifyDelivery } from "../server/outbox.ts";
 
 const APP_DIR = new URL("..", import.meta.url).pathname.replace(/\/+$/, "");
 const TMP = process.env.OBOT_E2E_TMP ?? join(process.env.TMPDIR ?? "/tmp", "obot-e2e");
@@ -120,6 +121,20 @@ async function patch(path: string, body: unknown): Promise<{ status: number; dat
     body: JSON.stringify(body),
   });
   return { status: res.status, data: await res.json() };
+}
+
+async function put(path: string, body: unknown): Promise<any> {
+  const res = await fetch(`${api}${path}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  return res.ok ? data : { status: res.status, ...data };
+}
+
+async function del(path: string): Promise<any> {
+  return (await fetch(`${api}${path}`, { method: "DELETE" })).json();
 }
 
 async function main(): Promise<void> {
@@ -574,6 +589,64 @@ async function main(): Promise<void> {
   check("notify mode writes one budget notice", Array.isArray(notices.data) && notices.data.length === 1);
   const cleared = await patch(`/v1/workspaces/${budgetWs}`, { budget: null });
   check("a budget can be cleared", cleared.status === 200 && cleared.data.budget === undefined);
+
+  // ───────── outbound webhooks ─────────
+  // A local receiver proves the signed delivery end to end: the queue row is
+  // written from the published event, then POSTed with a standard-webhooks
+  // signature the receiver can verify without trusting obot.
+  const received: Array<{ headers: Record<string, string>; body: string }> = [];
+  const receiver = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const headers: Record<string, string> = {};
+      req.headers.forEach((value, key) => { headers[key] = value; });
+      received.push({ headers, body: await req.text() });
+      return new Response("ok");
+    },
+  });
+  try {
+    const hook = await post("/v1/webhooks", {
+      url: `http://127.0.0.1:${receiver.port}/hook`, events: ["entry.appended"],
+    });
+    check("a webhook is registered with a one-time secret",
+      hook.status === 201 && String(hook.data.secret).startsWith("whsec_")
+      && typeof hook.data.webhook?.secretFingerprint === "string", String(hook.status));
+    const hookList = await get("/v1/webhooks");
+    check("the webhook list hides the secret",
+      hookList.data.length === 1 && !JSON.stringify(hookList).includes(hook.data.secret));
+
+    await post("/v1/entries", {
+      workspace: ws.id, kind: "observation", text: "HOOK observation", scope: { kind: "workspace" },
+    });
+    const deadline = Date.now() + 15_000;
+    while (received.length === 0 && Date.now() < deadline) await Bun.sleep(100);
+    check("a subscribed event reaches the webhook", received.length > 0, String(received.length));
+    const frame = received[0];
+    const hookId = hook.data.webhook.id;
+    check("the delivery carries a valid signature",
+      Boolean(frame) && verifyDelivery(hook.data.secret, frame!.headers["webhook-id"]!, frame!.headers["webhook-timestamp"]!, frame!.body, frame!.headers["webhook-signature"]!),
+      frame?.headers["webhook-signature"]);
+    check("the delivery body is the server event",
+      Boolean(frame) && JSON.parse(frame!.body).type === "entry.appended");
+
+    const outboxState = await get("/v1/outbox?state=delivered");
+    check("the delivery is recorded as delivered",
+      outboxState.data.some((delivery: any) => delivery.channel.address === `http://127.0.0.1:${receiver.port}/hook`));
+
+    const prefs = { channels: [{ plugin: "slack", target: "D1", minUrgency: "action" }] };
+    const savedPrefs = await put("/v1/notifications", prefs);
+    check("notification preferences are stored", savedPrefs.channels?.[0]?.target === "D1");
+    const readPrefs = await get("/v1/notifications");
+    check("notification preferences are readable", readPrefs.channels?.[0]?.plugin === "slack");
+    const badPrefs = await put("/v1/notifications", { channels: [{ plugin: "slack" }] });
+    check("a channel without a target is refused", badPrefs.status === 400, String(badPrefs.status));
+
+    const removedHook = await del(`/v1/webhooks/${hookId}`);
+    check("a webhook can be removed", removedHook.removed === true);
+  } finally {
+    receiver.stop(true);
+  }
 
   const observation = await post("/v1/entries", {
     workspace: ws.id, kind: "observation", text: "E2E observation", scope: { kind: "workspace" },
