@@ -9,6 +9,7 @@ import { parseDisposition, toDisposition, type AgentDisposition } from "./domain
 import type { Config } from "./config.ts";
 import type { SkillStore } from "./skills.ts";
 import { causeCard, causeFromEnv } from "./cause.ts";
+import type { BudgetService } from "./budget.ts";
 
 export { defaultChoices };
 
@@ -48,6 +49,8 @@ export class Supervisor {
     private readonly cfg: Config,
     opts: Partial<SupervisorOptions> = {},
     private readonly skills?: SkillStore,
+    /** Monthly budget gate; absent means no limit is enforced. */
+    private readonly budget?: BudgetService,
   ) {
     this.#opts = {
       leaseMs: opts.leaseMs ?? cfg.leaseMs,
@@ -94,6 +97,14 @@ export class Supervisor {
     const agent = this.ledger.getAgent(task.agent);
     if (!agent || agent.state !== "active") return undefined;
     if (this.ledger.liveRun(task.id)) return undefined;
+    // An exhausted budget stops new runs before a session is opened. The task
+    // stays queued, so raising the budget (or the month rolling over) resumes
+    // it without any repair, and a live run still finishes its turn.
+    const gate = this.budget?.status(task.workspace);
+    if (gate && !gate.allow) {
+      this.ledger.noticeBudget(task.workspace, new Date().toISOString().slice(0, 7), gate.spent, gate.limit, "pause");
+      return undefined;
+    }
 
     const attempt = this.ledger.nextAttempt(task.id);
     const ctx = this.#context(task, undefined as unknown as RunId);
@@ -528,11 +539,13 @@ export class Supervisor {
       ].filter(Boolean).join("\n\n");
 
       let turn = await this.runtimes.prompt(choice, handle, prompt, ctx);
+      this.budget?.charge(task.workspace, prompt, { text: turn.text, ms: 0 });
       this.#transcribe(session.ref, turn.transcript);
       this.#persistLocator(session, handle);
       let parsed = parseDisposition(turn.text);
       if (!parsed) {
         turn = await this.runtimes.prompt(choice, handle, correctivePrompt(), ctx);
+        this.budget?.charge(task.workspace, correctivePrompt(), { text: turn.text, ms: 0 });
         this.#transcribe(session.ref, turn.transcript);
         this.#persistLocator(session, handle);
         parsed = parseDisposition(turn.text);

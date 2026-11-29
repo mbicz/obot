@@ -37,6 +37,11 @@ bun run --cwd app server
   key with the database; a copied database without the key cannot decrypt stored
   secrets. Keep the key out of the database directory in production, for example
   via a secret manager or a separate volume.
+- `OBOT_PRICE_INPUT` and `OBOT_PRICE_OUTPUT` are USD per million tokens used to
+  price each reply for budgets (defaults `3` and `15`). Set them to your
+  provider's prices, or to `0` for a self-hosted model. Budgets are set per
+  workspace with `PATCH /v1/workspaces/{id}` or in Settings → Usage; spend
+  resets on the first day of each UTC month.
 - TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.
   obot speaks plain HTTP and expects the proxy to terminate TLS.
 

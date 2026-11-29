@@ -612,6 +612,23 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 21,
+    name: "budget-spend",
+    sql: `
+      -- A workspace budget is optional; null means no limit.
+      ALTER TABLE workspaces ADD COLUMN budget TEXT;
+      -- Spend is a monthly total per workspace so a budget can be enforced
+      -- without summing every run, and so chat turns (which have no run row)
+      -- count toward the same limit.
+      CREATE TABLE IF NOT EXISTS spend (
+        workspace TEXT NOT NULL,
+        period TEXT NOT NULL,
+        amount REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (workspace, period)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

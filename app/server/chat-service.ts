@@ -7,6 +7,7 @@ import { COORDINATOR_SOUL, extractImages, type InferenceProvider, type Turn } fr
 import type { MemoryInjection, MemoryService } from "./memory.ts";
 import type { SkillStore } from "./skills.ts";
 import type { EngagementService } from "./engagement.ts";
+import { BudgetExhausted, type BudgetService } from "./budget.ts";
 
 export class IdempotencyMismatch extends Error {}
 export class TurnCancelled extends Error {}
@@ -136,6 +137,10 @@ export class ChatService {
     private readonly engagement?: EngagementService,
     /** Resolves local attachment URLs to data URLs for model input. */
     private readonly attachments?: (urls: string[]) => string[],
+    /** Monthly budget gate; absent means no limit is enforced. */
+    private readonly budget?: BudgetService,
+    /** Cheaper model that answers once a budget crosses its warn threshold. */
+    private readonly small?: InferenceProvider,
   ) {}
 
   /** Stop the live turn in a workspace. Returns idle when there is nothing to stop. */
@@ -543,13 +548,20 @@ export class ChatService {
       }
       const live = this.#live.get(room);
       if (live) live.partial = "";
-      const reply = await this.provider.reply(turns, {
+      // The budget gate runs before the provider is touched: an exhausted
+      // workspace must not spend a single token. A warn threshold downgrades
+      // to the small model instead of stopping the conversation.
+      const gate = this.budget?.status(row.workspace);
+      if (gate && !gate.allow) throw new BudgetExhausted(row.workspace, gate);
+      const provider = gate?.useSmall && this.small ? this.small : this.provider;
+      const reply = await provider.reply(turns, {
         signal,
         onDelta: (delta) => {
           if (live) live.partial += delta;
           this.onDelta?.(room, delta, agent.id);
         },
       });
+      this.budget?.charge(row.workspace, turns.map((turn) => turn.text).join("\n"), reply);
       return { text: reply.text.trim(), ms: reply.ms, injection };
     } finally {
       const remaining = (this.#active.get(agent.id) ?? 1) - 1;

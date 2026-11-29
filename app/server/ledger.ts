@@ -169,6 +169,7 @@ interface WorkspaceRow {
   name: string;
   kind: string;
   coordinator: string;
+  budget?: string | null;
   router: string;
   max_concurrent_runs: number;
   created_at: string;
@@ -393,9 +394,47 @@ export class Ledger {
       kind: row.kind as Workspace["kind"],
       repos: [],
       coordinator: row.coordinator as AgentId,
+      ...(row.budget ? { budget: parse<Workspace["budget"]>(row.budget, undefined) } : {}),
       maxConcurrentRuns: row.max_concurrent_runs,
       router: parse<Workspace["router"]>(row.router, this.defaultRouter()),
     };
+  }
+
+  setWorkspaceBudget(id: WorkspaceId, budget: Workspace["budget"]): Workspace | undefined {
+    this.db.query("UPDATE workspaces SET budget = ? WHERE id = ?")
+      .run(budget ? JSON.stringify(budget) : null, id);
+    return this.getWorkspace(id);
+  }
+
+  /** Month-to-date spend for a workspace, in the budget currency. */
+  spendFor(workspace: WorkspaceId, period: string): number {
+    const row = this.db.query("SELECT amount FROM spend WHERE workspace = ? AND period = ?")
+      .get(workspace, period) as { amount: number } | null;
+    return row?.amount ?? 0;
+  }
+
+  addSpend(workspace: WorkspaceId, period: string, amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) return this.spendFor(workspace, period);
+    this.db.query(
+      "INSERT INTO spend (workspace, period, amount) VALUES (?, ?, ?) " +
+      "ON CONFLICT(workspace, period) DO UPDATE SET amount = amount + excluded.amount",
+    ).run(workspace, period, amount);
+    return this.spendFor(workspace, period);
+  }
+
+  /** One durable overrun notice per period, written when `notify` crosses the limit. */
+  noticeBudget(workspace: WorkspaceId, period: string, spent: number, limit: number, mode: "pause" | "notify"): Entry | undefined {
+    const existing = this.listEntries({ workspace, kinds: ["attention"], limit: 200 })
+      .find((entry) => entry.digest.includes(`budget ${period}`));
+    if (existing) return undefined;
+    return this.appendLedgerEntry({
+      workspace,
+      kind: "attention",
+      actor: "owner",
+      text: `budget ${period}: spend ${spent.toFixed(4)} reached the ${limit.toFixed(2)} USD limit. ` +
+        (mode === "notify" ? "The budget is set to notify, so work keeps going." : "New runs and turns are paused until the budget is raised or the month rolls over."),
+      scope: { kind: "workspace" },
+    });
   }
 
   createWorkspace(name: string, kind: Workspace["kind"]): Workspace {
@@ -1162,8 +1201,26 @@ export class Ledger {
       byAgent: [...byAgent].map(([agent, value]) => ({ agent: agent as Task["agent"], cost: { amount: value.cost, currency: "USD" }, runs: value.runs })),
       byTask: [...byTask].map(([task, value]) => ({ task: task as Task["id"], cost: { amount: value.cost, currency: "USD" }, runs: value.runs })),
       router: { decisions: rows.length, cost: { amount, currency: "USD" }, p95Ms },
-      budgets: [],
+      budgets: this.budgetStates(filter.workspace ? [filter.workspace] : this.listWorkspaces().data.map((ws) => ws.id)),
     };
+  }
+
+  /** Budget states for the usage page; a missing budget contributes nothing. */
+  budgetStates(workspaces: WorkspaceId[]): Usage["budgets"] {
+    const period = new Date().toISOString().slice(0, 7);
+    const states: Usage["budgets"] = [];
+    for (const id of workspaces) {
+      const budget = this.getWorkspace(id)?.budget;
+      if (!budget || budget.monthly.amount <= 0) continue;
+      const used = this.spendFor(id, period) / budget.monthly.amount;
+      states.push({
+        scope: "workspace",
+        id,
+        used,
+        state: used >= 1 ? "exhausted" : used * 100 >= budget.warnAt ? "warn" : "ok",
+      });
+    }
+    return states;
   }
 
   /** Session activity is the liveness signal; the watchdog reads this timestamp. */

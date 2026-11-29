@@ -801,6 +801,19 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
   auditA11y("settings");
+  // A budget is a workspace setting with a meter. Saving it, clearing it and
+  // the room refusal are all observable in the rendered console.
+  auditA11y("budget");
+  check("studio renders the budget meter", Boolean(document.querySelector('[data-testid="budget-state"]')));
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="budget-amount"]'), "5");
+  await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="budget-save"]')?.disabled, 5_000, "budget save enabled");
+  document.querySelector<HTMLButtonElement>('[data-testid="budget-save"]')?.click();
+  await waitFor(() => (document.querySelector('[data-testid="budget-state"]')?.textContent ?? "none").includes("%"), 10_000, "budget saved");
+  check("studio saves a monthly budget",
+    (document.querySelector('[data-testid="budget-state"]')?.textContent ?? "").includes("%"));
+  document.querySelector<HTMLButtonElement>('[data-testid="budget-clear"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="budget-state"]')?.textContent === "none", 10_000, "budget cleared");
+  check("studio clears a monthly budget", true);
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
   const pluginSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-plugin"]');
@@ -836,6 +849,27 @@ try {
   await waitFor(() => document.querySelector('[data-testid="source-sample"]'), 15_000, "sample event");
   check("studio sends a generic event through the ambient loop",
     (document.querySelector('[data-testid="source-sample"]')?.textContent ?? "").includes("accepted"));
+
+  // An exhausted budget refuses the next room turn before the model is called,
+  // and the composer shows the refusal instead of a silent failure.
+  await json(`${api}/v1/workspaces/${workspace.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ budget: { monthly: { amount: 0.000001, currency: "USD" }, warnAt: 10, onExhausted: "pause" } }),
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 10_000, "room with a budget");
+  nativeSet(document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input"]'), "BUDGET studio turn");
+  document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+  await waitFor(() => (document.querySelector(".error-line")?.textContent ?? "").toLowerCase().includes("budget"), 15_000, "budget refusal");
+  check("studio shows the budget refusal in the room", true);
+  await json(`${api}/v1/workspaces/${workspace.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ budget: null }),
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings after budget");
 
   // Channel DMs become room turns only after a one-time link code binds the
   // sender to the workspace. The core owns the gate; the plugin owns identity.

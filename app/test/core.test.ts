@@ -24,6 +24,7 @@ import { DISCOVERY_KEYS, discoveryRecord } from "../server/discovery.ts";
 import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { SecretVault } from "../server/vault.ts";
 import { VERSION } from "../server/version.ts";
+import { BudgetService, budgetState, estimateTokens, periodOf, priceReply } from "../server/budget.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -169,6 +170,95 @@ describe("domain", () => {
   });
 });
 
+describe("budgets", () => {
+  const price = { inputPerMTok: 3, outputPerMTok: 15 };
+
+  test("a reply is priced from provider usage, else from text", () => {
+    // Provider usage wins; a reply without usage is priced from characters/4.
+    expect(priceReply("abcd".repeat(250), { text: "x".repeat(400), ms: 1, usage: { prompt_tokens: 1_000, completion_tokens: 1_000 } }, price))
+      .toBeCloseTo(0.018, 6);
+    expect(estimateTokens("12345678")).toBe(2);
+    expect(priceReply("12345678", { text: "12345678", ms: 1 }, price)).toBeCloseTo((2 + 2) / 1_000_000 * 9, 9);
+    expect(periodOf(new Date("2026-11-29T10:00:00Z"))).toBe("2026-11");
+  });
+
+  test("budget state warns, then blocks or notifies at the limit", () => {
+    const budget = { monthly: { amount: 10, currency: "USD" }, warnAt: 80, onExhausted: "pause" as const };
+    expect(budgetState(0, budget)).toMatchObject({ state: "ok", allow: true, useSmall: false });
+    expect(budgetState(8.5, budget)).toMatchObject({ state: "warn", allow: true, useSmall: true });
+    expect(budgetState(10, budget)).toMatchObject({ state: "exhausted", allow: false });
+    expect(budgetState(10, { ...budget, onExhausted: "notify" })).toMatchObject({ state: "exhausted", allow: true });
+    expect(budgetState(99, undefined)).toMatchObject({ state: "ok", allow: true, useSmall: false });
+    expect(budgetState(99, { ...budget, monthly: { amount: 0, currency: "USD" } }))
+      .toMatchObject({ state: "ok", allow: true });
+  });
+
+  test("an exhausted budget refuses new chat turns", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const spent: string[] = [];
+    const counting: InferenceProvider = {
+      ...provider,
+      reply: async (turns) => {
+        spent.push(turns.at(-1)?.text ?? "");
+        return { text: "pong ".repeat(200), ms: 0 };
+      },
+    };
+    const budget = new BudgetService(ledger, { price: { inputPerMTok: 100, outputPerMTok: 100 } });
+    const memory = new MemoryService(ledger);
+    const chat = new ChatService(ledger, counting, memory, undefined, undefined, undefined, budget);
+    const ws = ledger.createWorkspace("Budget", "app");
+    ledger.setWorkspaceBudget(ws.id, {
+      monthly: { amount: 0.0001, currency: "USD" }, warnAt: 50, onExhausted: "pause",
+    });
+    const lobby = ledger.ensureLobby(ws.id);
+
+    // One turn fits under the limit and is charged; the next one is refused
+    // before the provider is touched.
+    await chat.submit({ id: "in_budget_1", workspace: ws.id, room: lobby.id, text: "first", via: "api" });
+    expect(spent).toHaveLength(1);
+    expect(budget.status(ws.id)).toMatchObject({ state: "exhausted", allow: false });
+    await expect(chat.submit({
+      id: "in_budget_2", workspace: ws.id, room: lobby.id, text: "second", via: "api",
+    })).rejects.toThrow(/budget/i);
+    expect(spent).toHaveLength(1);
+
+    // Notify mode keeps answering but records the overrun as an attention item.
+    ledger.setWorkspaceBudget(ws.id, {
+      monthly: { amount: 0.0001, currency: "USD" }, warnAt: 50, onExhausted: "notify",
+    });
+    const reply = await chat.submit({
+      id: "in_budget_3", workspace: ws.id, room: lobby.id, text: "third", via: "api",
+    });
+    expect(reply.text).toContain("pong");
+    // The notify crossing is durable and written once, not per turn.
+    const notices = ledger.listEntries({ workspace: ws.id, kinds: ["attention"] });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.digest).toContain("budget");
+  });
+
+  test("crossing the warn threshold routes the reply to the small provider", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const calls: string[] = [];
+    const brain: InferenceProvider = { ...provider, reply: async () => { calls.push("brain"); return { text: "brain reply", ms: 0 }; } };
+    const small: InferenceProvider = { ...provider, reply: async () => { calls.push("small"); return { text: "small reply", ms: 0 }; } };
+    const budget = new BudgetService(ledger, { price: { inputPerMTok: 1_000, outputPerMTok: 1_000 } });
+    const chat = new ChatService(ledger, brain, new MemoryService(ledger), undefined, undefined, undefined, budget, small);
+    const ws = ledger.createWorkspace("Warn", "app");
+    ledger.setWorkspaceBudget(ws.id, { monthly: { amount: 1, currency: "USD" }, warnAt: 1, onExhausted: "pause" });
+    const lobby = ledger.ensureLobby(ws.id);
+
+    await chat.submit({ id: "in_warn_1", workspace: ws.id, room: lobby.id, text: "hello", via: "api" });
+    expect(calls).toEqual(["brain"]);
+    expect(budget.status(ws.id).state).toBe("warn");
+    // The warn threshold is checked before every turn, so the next reply is
+    // answered by the cheap model without changing the conversation.
+    await chat.submit({ id: "in_warn_2", workspace: ws.id, room: lobby.id, text: "again", via: "api" });
+    expect(calls).toEqual(["brain", "small"]);
+  });
+});
+
 describe("release", () => {
   test("the server version is semver and matches every package", () => {
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
@@ -183,13 +273,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials", "spend"]) {
       expect(names).toContain(name);
     }
   });

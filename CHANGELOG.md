@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Workspace budgets: a monthly limit with a warn threshold, priced from tokens;
+  at the limit a turn is refused with 402 and a queued run is not started, or
+  notify mode keeps working and writes one notice; above the threshold replies
+  use the small model. Meter and editor in Settings → Usage.
 - A memory proposal whose citation is not a real ledger entry is staged with
   a visible violation and cannot be auto-adopted; the owner rejects it from the
   Memory page.

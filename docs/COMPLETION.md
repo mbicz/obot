@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 81.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 82.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -97,7 +97,7 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 137 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 142 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -123,7 +123,7 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
-## H. Auth, isolation and operations (5.0 / 10)
+## H. Auth, isolation and operations (5.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -133,7 +133,7 @@ engineering and a few contract operations.
 | 74 | Audit view over ledger entries | ✅ | `GET /v1/entries` filters + Studio Audit page; unit, app and Studio e2e |
 | 75 | Rate limit on unauthenticated routes | ✅ | `ratelimit.ts`; pairing accept 10/min |
 | 76 | Metrics and trace propagation | ✅ | `/v1/metrics`; ACP traceparent |
-| 77 | Budget enforcement and cost-aware routing | ◐ | Usage aggregation; no enforcement |
+| 77 | Budget enforcement and cost-aware routing | ✅ | Workspace budget (`PATCH /v1/workspaces/{ws}`); spend per UTC month priced from tokens (`OBOT_PRICE_INPUT/OUTPUT`); over the limit a turn returns 402 and a queued run is not started, or `notify` keeps working and writes one notice; at `warnAt` replies route to the small model; meter in Settings; unit, app and studio e2e |
 | 78 | Outbox, notifications and webhook management | ◐ | Ledger outbox; endpoints typed only |
 | 79 | Credentials store, encrypted at rest | ✅ | AES-256-GCM vault (`vault.ts`), migration 20, `/v1/credentials`; plaintext never in SQLite; unit and e2e |
 | 80 | Server identity key in the OS keychain | ☐ | Plaintext in SQLite; document rotation |
@@ -146,9 +146,9 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 112 tests / 7,294 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 101 checks |
-| 87 | Studio e2e covers every page | ◐ | 137 checks; not every panel |
+| 85 | Deterministic unit test per service | ✅ | 116 tests / 7,315 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 109 checks |
+| 87 | Studio e2e covers every page | ◐ | 142 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–104 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–105 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36, 37). Next: room presence (47), cost enforcement (77), outbox and notifications (78), empty/loading states (60).
+   proposals (35, 36, 37). Next: room presence (47), outbox and notifications (78), empty/loading states (60), contract ops (81, 82).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

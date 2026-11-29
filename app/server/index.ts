@@ -24,12 +24,13 @@ import { RateLimiter } from "./ratelimit.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
 import { VERSION } from "./version.ts";
+import { BudgetExhausted, BudgetService } from "./budget.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, ChatMessage, Consolidation, Credential, Envelope, EntryId,
+  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, Budget, ChatMessage, Consolidation, Credential, Envelope, EntryId,
   ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
   Source, Task, Token, TokenScope, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
@@ -74,11 +75,16 @@ const skills = new SkillStore(cfg.skillsRoot, cfg.skillsCache);
 const engagement = new EngagementService(ledger, cfg);
 const streamHub = new ChatStreamHub();
 const attachmentsDir = attachmentDir(cfg.dbPath);
+const budgetPrice = {
+  inputPerMTok: Number(process.env.OBOT_PRICE_INPUT ?? 3),
+  outputPerMTok: Number(process.env.OBOT_PRICE_OUTPUT ?? 15),
+};
+const budget = new BudgetService(ledger, { price: budgetPrice });
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
-  (urls) => resolveAttachmentUrls(attachmentsDir, urls));
+  (urls) => resolveAttachmentUrls(attachmentsDir, urls), budget, smallProvider);
 const channels = new ChannelRouter(ledger, chatService, plugins);
 const runtimes = new RuntimeRegistry(cfg, provider);
-const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
+const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills, budget);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
 const poller = new CommandPoller(ledger, plugins, {
   command: cfg.pollCommand.length ? cfg.pollCommand : undefined,
@@ -148,6 +154,36 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
     status,
     headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...extra },
   });
+}
+
+/** Validate a budget body: a positive monthly amount, a warn threshold and a mode. */
+function parseBudget(input: unknown): { ok: true; budget: Budget } | { ok: false; reason: string } {
+  if (!input || typeof input !== "object") return { ok: false, reason: "budget must be an object" };
+  const value = input as Record<string, unknown>;
+  const monthly = value.monthly as Record<string, unknown> | undefined;
+  const amount = monthly?.amount;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
+    return { ok: false, reason: "budget.monthly.amount must be a non-negative number" };
+  }
+  if (monthly?.currency !== undefined && typeof monthly.currency !== "string") {
+    return { ok: false, reason: "budget.monthly.currency must be a string" };
+  }
+  const warnAt = value.warnAt ?? 80;
+  if (typeof warnAt !== "number" || !Number.isFinite(warnAt) || warnAt < 1 || warnAt > 100) {
+    return { ok: false, reason: "budget.warnAt must be between 1 and 100" };
+  }
+  const onExhausted = value.onExhausted ?? "pause";
+  if (onExhausted !== "pause" && onExhausted !== "notify") {
+    return { ok: false, reason: "budget.onExhausted must be pause or notify" };
+  }
+  return {
+    ok: true,
+    budget: {
+      monthly: { amount, currency: typeof monthly?.currency === "string" ? monthly.currency : "USD" },
+      warnAt,
+      onExhausted,
+    },
+  };
 }
 
 function apiError(code: ErrorCode, userMessage: string, status: number, detail?: unknown): Response {
@@ -499,6 +535,9 @@ async function chat(ws: WorkspaceId, req: Request, roomId?: RoomId): Promise<Res
     if (error instanceof TurnCancelled) {
       return apiError("conflict", "The turn was interrupted", 409);
     }
+    if (error instanceof BudgetExhausted) {
+      return apiError("budget_exhausted", error.message, 402);
+    }
     return apiError("runner_unavailable", "The coordinator could not answer", 503, String(error).slice(0, 500));
   }
 }
@@ -800,6 +839,13 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       if (!body) return apiError("bad_request", "Expected a JSON object", 400);
       if (typeof body.name === "string" && body.name.trim()) {
         ledger.db.query("UPDATE workspaces SET name = ? WHERE id = ?").run(body.name.trim(), ws.id);
+      }
+      if (body.budget === null) {
+        ledger.setWorkspaceBudget(ws.id, undefined);
+      } else if (body.budget !== undefined) {
+        const parsed = parseBudget(body.budget);
+        if (!parsed.ok) return apiError("bad_request", parsed.reason, 400);
+        ledger.setWorkspaceBudget(ws.id, parsed.budget);
       }
       flush();
       return json(ledger.getWorkspace(ws.id));

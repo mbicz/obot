@@ -40,6 +40,9 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   const [importUrl, setImportUrl] = useState("");
   const [importSha, setImportSha] = useState("");
   const [importName, setImportName] = useState("Restored workspace");
+  const [budgetAmount, setBudgetAmount] = useState("");
+  const [budgetWarn, setBudgetWarn] = useState("80");
+  const [budgetMode, setBudgetMode] = useState<"pause" | "notify">("pause");
 
   const load = async () => {
     const [nextHealth, nextMetrics, workspacePage, tokenPage, nextUsage, sourcePage, linkPage, pluginPage, pairingPage] = await Promise.all([
@@ -56,6 +59,43 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
     if (!channelPlugin) setChannelPlugin(pluginPage.data.find((plugin) => plugin.channel)?.id ?? "");
   };
   const polling = usePolling(load, 5000, [api, epoch, workspace?.id]);
+  const budgetRow = usage?.budgets.find((row) => row.scope === "workspace" && row.id === workspace?.id);
+
+  const saveBudget = async () => {
+    if (!workspace) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const amount = Number(budgetAmount);
+      if (!Number.isFinite(amount) || amount < 0) throw new Error("Budget must be a non-negative number");
+      await api.patch(`/v1/workspaces/${encodeURIComponent(workspace.id)}`, {
+        budget: {
+          monthly: { amount, currency: "USD" },
+          warnAt: Number(budgetWarn) || 80,
+          onExhausted: budgetMode,
+        },
+      });
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearBudget = async () => {
+    if (!workspace) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.patch(`/v1/workspaces/${encodeURIComponent(workspace.id)}`, { budget: null });
+      await load();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const selectedPlugin = plugins.find((plugin) => plugin.id === pluginId);
   const channelPlugins = plugins.filter((plugin) => plugin.channel);
@@ -456,6 +496,29 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="key-value"><span>Cost</span><span>{usage ? `$${usage.total.amount.toFixed(4)} ${usage.total.currency}` : "—"}</span></div>
         <div className="component-list">
           {usage?.byAgent.slice(0, 6).map((row) => <div key={row.agent}><span>{row.agent}</span><span>{row.runs} runs</span><span>${row.cost.amount.toFixed(4)}</span></div>)}
+        </div>
+        <div className="budget-block">
+          <div className="key-value">
+            <span>Monthly budget</span>
+            <span data-testid="budget-state">{budgetRow ? `${Math.round(budgetRow.used * 100)}% · ${budgetRow.state}` : "none"}</span>
+          </div>
+          {budgetRow && (
+            <div className="budget-meter" role="progressbar" aria-label="Budget used"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetRow.used * 100)}>
+              <span style={{ width: `${Math.min(100, Math.round(budgetRow.used * 100))}%` }} className={`budget-fill budget-${budgetRow.state}`} />
+            </div>
+          )}
+          <div className="form-row">
+            <input data-testid="budget-amount" aria-label="Monthly budget in USD" inputMode="decimal" value={budgetAmount} placeholder="USD per month" onChange={(event) => setBudgetAmount(event.target.value)} />
+            <input data-testid="budget-warn" aria-label="Warn at percent" inputMode="numeric" value={budgetWarn} placeholder="Warn at %" onChange={(event) => setBudgetWarn(event.target.value)} />
+            <select data-testid="budget-mode" aria-label="When the budget is exhausted" value={budgetMode} onChange={(event) => setBudgetMode(event.target.value === "notify" ? "notify" : "pause")}>
+              <option value="pause">Pause new work</option>
+              <option value="notify">Keep going and notify</option>
+            </select>
+            <button type="button" className="btn btn-primary" data-testid="budget-save" disabled={busy || !workspace || !budgetAmount.trim()} onClick={() => void saveBudget()}>Save budget</button>
+            <button type="button" className="btn" data-testid="budget-clear" disabled={busy || !budgetRow} onClick={() => void clearBudget()}>Clear</button>
+          </div>
+          <p className="panel-note">Cost is estimated from tokens at the configured price. Above the warn threshold the cheap model answers; at the limit the budget either pauses new turns and runs or keeps going and writes one notice.</p>
         </div>
       </Panel>
       <Panel title="Metrics"><pre className="metrics" data-testid="settings-metrics">{metrics || "No metrics loaded."}</pre></Panel>

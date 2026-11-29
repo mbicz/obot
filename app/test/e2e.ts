@@ -113,6 +113,15 @@ async function get(path: string): Promise<any> {
   return (await fetch(`${api}${path}`)).json();
 }
 
+async function patch(path: string, body: unknown): Promise<{ status: number; data: any }> {
+  const res = await fetch(`${api}${path}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
 async function main(): Promise<void> {
   const db = join(TMP, "e2e.db");
   for (const f of [db, `${db}-wal`, `${db}-shm`]) rmSync(f, { force: true });
@@ -526,6 +535,45 @@ async function main(): Promise<void> {
   const usage = await get(`/v1/usage?workspace=${ws.id}`);
   check("usage endpoint reports the workspace window and shape",
     Boolean(usage.period?.from) && Array.isArray(usage.byAgent) && usage.total?.currency === "USD");
+
+  // ───────── budgets ─────────
+  // A budget is a workspace setting. Spend is priced per reply, so a tiny
+  // limit is exhausted deterministically by one answer. A fresh workspace keeps
+  // prior chat spend out of the numbers.
+  const budgetWorkspace = (await post("/v1/workspaces", { name: "Budget E2E", kind: "app" })).data;
+  const budgetWs = budgetWorkspace.id;
+  const badBudget = await patch(`/v1/workspaces/${budgetWs}`, { budget: { monthly: { amount: -1 } } });
+  check("a negative budget is refused", badBudget.status === 400);
+  const setBudget = await patch(`/v1/workspaces/${budgetWs}`, {
+    budget: { monthly: { amount: 0.000001, currency: "USD" }, warnAt: 10, onExhausted: "pause" },
+  });
+  check("a workspace budget is stored",
+    setBudget.status === 200 && setBudget.data.budget?.onExhausted === "pause", JSON.stringify(setBudget.data.budget));
+  const budgetChat1 = await post(`/v1/workspaces/${budgetWs}/chat`, {
+    id: `in_budget_a_${nonce}`, text: "BUDGET first turn", via: "api",
+  });
+  check("the first turn fits under a tiny budget", budgetChat1.status === 200, String(budgetChat1.status));
+  const budgetUsage = await get(`/v1/usage?workspace=${budgetWs}`);
+  const budgetRow = budgetUsage.budgets?.find((row: any) => row.id === budgetWs);
+  check("usage reports the budget state", Boolean(budgetRow) && budgetRow.state === "exhausted", JSON.stringify(budgetRow));
+  const budgetChat2 = await post(`/v1/workspaces/${budgetWs}/chat`, {
+    id: `in_budget_b_${nonce}`, text: "BUDGET second turn", via: "api",
+  });
+  check("an exhausted budget refuses a new turn",
+    budgetChat2.status === 402 && budgetChat2.data?.code === "budget_exhausted", String(budgetChat2.status));
+
+  // Notify mode keeps answering and records one durable notice.
+  await patch(`/v1/workspaces/${budgetWs}`, {
+    budget: { monthly: { amount: 0.000001, currency: "USD" }, warnAt: 10, onExhausted: "notify" },
+  });
+  const budgetChat3 = await post(`/v1/workspaces/${budgetWs}/chat`, {
+    id: `in_budget_c_${nonce}`, text: "BUDGET notify turn", via: "api",
+  });
+  check("notify mode keeps answering", budgetChat3.status === 200, String(budgetChat3.status));
+  const notices = await get(`/v1/entries?workspace=${budgetWs}&kinds=attention`);
+  check("notify mode writes one budget notice", Array.isArray(notices.data) && notices.data.length === 1);
+  const cleared = await patch(`/v1/workspaces/${budgetWs}`, { budget: null });
+  check("a budget can be cleared", cleared.status === 200 && cleared.data.budget === undefined);
 
   const observation = await post("/v1/entries", {
     workspace: ws.id, kind: "observation", text: "E2E observation", scope: { kind: "workspace" },
