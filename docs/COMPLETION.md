@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 77.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 78.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -48,7 +48,7 @@ engineering and a few contract operations.
 | 19 | Gmail/IMAP poll connector is packaged | ◐ | Legacy mail command; no plugin module |
 | 20 | Calendar/Drive/Notion adapters or explicit non-goal | ☐ | Decide and document; no adapter |
 
-## C. Tasks, runs and autonomy (9.0 / 10)
+## C. Tasks, runs and autonomy (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -56,7 +56,7 @@ engineering and a few contract operations.
 | 22 | Leases and fences prevent duplicate runs | ✅ | `ledger.ts`; core fence tests |
 | 23 | Bounded loop stops at budget and asks the owner | ✅ | `obot.loop.*`; attention card; e2e |
 | 24 | Completion contract verified by owner or observation | ✅ | `CompletionContract`; e2e launch gate |
-| 25 | CI/PR events auto-verify a task | ☐ | Write task observations from GitHub events |
+| 25 | CI/PR events auto-verify a task | ✅ | Generic `observation` on `ContextItem`/`Envelope`; `ledger.recordObservation`; `plugins/github.ts`; unit and e2e |
 | 26 | Retry, backoff and stuck-run recovery | ✅ | `supervisor.ts`; watchdog tests |
 | 27 | Task pause/resume/cancel/follow/rollover | ✅ | `index.ts` task verbs; e2e |
 | 28 | Input queue steer/followup/interrupt/collect + reorder/cancel | ✅ | `PATCH /v1/inputs/{id}`; ledger test |
@@ -146,8 +146,8 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 105 tests / 7,248 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 90 checks |
+| 85 | Deterministic unit test per service | ✅ | 108 tests / 7,263 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 93 checks |
 | 87 | Studio e2e covers every page | ◐ | 122 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–99 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–100 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36). Next: CI observations (25), room presence (47).
+   proposals (35, 36). Next: room presence (47), accessibility/states (59, 60).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

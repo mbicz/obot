@@ -25,6 +25,11 @@ interface ContextItem {
   url?: string;
   threads?: string[];  // plugin-local thread keys
   data?: Record<string, unknown>; // ignored by the core
+  observation?: {      // optional completion evidence, written as a task observation
+    contract: "ci-green" | "pr-approved" | "pr-merged";
+    ref?: string;      // task branch or obot.branch / obot.pr value
+    text?: string;
+  };
 }
 
 interface SourcePlugin {
@@ -47,13 +52,20 @@ A plugin is a `.ts` or `.js` module in `OBOT_PLUGINS_DIR` (default `plugins/`).
 It exports the object as default or as `plugin`. The server scans the directory
 at boot and registers every module. Duplicate or malformed ids fail loudly.
 
-The repository ships three examples, none of them imported by the core:
+The repository ships four examples, none of them imported by the core:
 
 | Plugin | Mode | What it does |
 |---|---|---|
 | `command` | poll | Runs a command that prints a JSON array of context items. |
-| `webhook` | push | Accepts `{ text, ... }` or `{ items: [...] }`. |
+| `webhook` | push | Accepts `{ text, ... }` or `{ items: [...] }`, including `observation`. |
+| `github` | push | Turns a passed check into `ci-green`, an approval into `pr-approved`, and a merge into `pr-merged`; a failed run carries no evidence. |
 | `slack` | channel | Recognizes a Slack message and returns sender, text and message id. |
+
+An `observation` is the only way an adapter verifies a completion contract. The
+core matches it to every open task in the workspace whose `contracts` include
+the kind and whose `worktree.branch` (or `obot.branch` / `obot.pr` env) equals
+`ref`; with no `ref`, every matching open task gets the observation. A failed
+check is context, not evidence, and never satisfies a contract.
 
 ## Poll
 

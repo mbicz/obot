@@ -6051,6 +6051,32 @@
               },
               "url": {
                 "type": "string"
+              },
+              "observation": {
+                "type": "object",
+                "properties": {
+                  "contract": {
+                    "type": "string",
+                    "enum": [
+                      "ci-green",
+                      "pr-approved",
+                      "pr-merged",
+                      "owner-ack"
+                    ]
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Branch, PR number or commit the evidence belongs to."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Human-readable evidence; defaults to the envelope text."
+                  }
+                },
+                "required": [
+                  "contract"
+                ],
+                "description": "Structured completion evidence from an adapter. The core writes one durable observation per matching task; it never infers this from the text."
               }
             },
             "required": [

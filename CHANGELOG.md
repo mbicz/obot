@@ -41,6 +41,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Completion evidence: a plugin can attach `observation` to a context item;
+  `ledger.recordObservation` writes task observations for matching contracts
+  and branches. The `github` plugin maps green checks, approvals and merges,
+  and a failed check carries no evidence.
 
 ### Fixed
 

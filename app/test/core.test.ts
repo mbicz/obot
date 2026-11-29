@@ -25,6 +25,7 @@ import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
+import githubPlugin from "../../plugins/github.ts";
 import { EngagementService } from "../server/engagement.ts";
 import { seedDemo } from "../server/demo.ts";
 import { evalCel, parseDisposition, toDisposition, validateCel, validateTrigger } from "../server/domain.ts";
@@ -1041,9 +1042,94 @@ describe("memory and dreaming", () => {
 
     // The built-in plugins are just modules in a directory.
     const builtins = await loadPlugins(join(APP_DIR, "..", "plugins"));
-    expect(builtins.list().map((entry) => entry.id).sort()).toEqual(["command", "slack", "webhook"]);
+    expect(builtins.list().map((entry) => entry.id).sort()).toEqual(["command", "github", "slack", "webhook"]);
     expect(builtins.list().find((entry) => entry.id === "slack")?.channel).toBe(true);
     expect(genericItems({ text: "plain body" })[0]?.text).toBe("plain body");
+  });
+
+  test("the github plugin emits evidence only for a passed check or a merged PR", () => {
+    const repository = { full_name: "acme/obot" };
+    const green = githubPlugin.ingest!({
+      body: {
+        repository,
+        check_run: { id: 1, name: "test", conclusion: "success", head_sha: "abc", check_suite: { head_branch: "feat/x" } },
+      },
+      config: {},
+    }) ?? [];
+    expect(green).toHaveLength(1);
+    expect(green[0]!.observation).toEqual({
+      contract: "ci-green", ref: "feat/x", text: "ci-green passed: test on feat/x",
+    });
+
+    const red = githubPlugin.ingest!({
+      body: { repository, check_run: { id: 2, name: "test", conclusion: "failure", check_suite: { head_branch: "feat/x" } } },
+      config: {},
+    }) ?? [];
+    expect(red).toHaveLength(1);
+    expect(red[0]!.observation).toBeUndefined();
+
+    const approved = githubPlugin.ingest!({
+      body: {
+        repository, action: "submitted",
+        pull_request: { number: 7, head: { ref: "feat/x" } },
+        review: { id: 3, state: "approved" },
+      },
+      config: {},
+    }) ?? [];
+    expect(approved[0]!.observation?.contract).toBe("pr-approved");
+    expect(approved[0]!.observation?.ref).toBe("feat/x");
+
+    const merged = githubPlugin.ingest!({
+      body: {
+        repository, action: "closed",
+        pull_request: { number: 7, merged: true, base: { ref: "main" }, head: { ref: "feat/x" } },
+      },
+      config: {},
+    }) ?? [];
+    expect(merged[0]!.observation?.contract).toBe("pr-merged");
+
+    // An unrelated event is context without evidence.
+    expect(githubPlugin.ingest!({ body: { repository, zen: "hi" }, config: {} })).toEqual([]);
+  });
+
+  test("completion evidence attaches only to the task with that contract and branch", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Evidence", "app");
+    const role = ledger.defaultRole();
+    const worktree = (branch: string) => ({ repo: "acme/obot", branch, base: "main", runner: "local" as const });
+    const matching = ledger.createTask({
+      workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "ship it",
+      contracts: [{ kind: "ci-green" }], worktree: worktree("feat/x"),
+    });
+    ledger.createTask({
+      workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "another branch",
+      contracts: [{ kind: "ci-green" }], worktree: worktree("feat/y"),
+    });
+    ledger.createTask({
+      workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "another contract",
+      contracts: [{ kind: "pr-merged" }], worktree: worktree("feat/x"),
+    });
+
+    const written = ledger.recordObservation({
+      workspace: ws.id, contract: "ci-green", ref: "feat/x", text: "ci-green passed: test", source: "github",
+    });
+    expect(written).toHaveLength(1);
+    expect(written[0]!.scope).toEqual({ kind: "task", task: matching.id });
+    expect(ledger.observationsFor(matching.id).some((entry) =>
+      (entry.body as { text?: string }).text === "ci-green passed: test")).toBe(true);
+
+    // Without a ref, only the contract kind narrows it; both ci-green tasks match.
+    const broad = ledger.recordObservation({
+      workspace: ws.id, contract: "ci-green", text: "ci-green passed somewhere", source: "github",
+    });
+    expect(broad).toHaveLength(2);
+
+    // A finished task is not revived by late evidence.
+    ledger.updateTask(matching.id, { state: "done" });
+    expect(ledger.recordObservation({
+      workspace: ws.id, contract: "ci-green", ref: "feat/x", text: "late", source: "github",
+    })).toHaveLength(0);
   });
 
   test("a dream cycle keeps pinned owner notes and adopts cited observations", async () => {
@@ -1753,6 +1839,32 @@ describe("ambient loop", () => {
     expect(ledger.listTasks({ workspace: ws.id }).data.some((t) => t.goal === "Handle push")).toBe(true);
     const duplicate = await ambient.intake(envelope, ws.id);
     expect(duplicate.outcome).toEqual({ kind: "dropped", reason: "duplicate" });
+  });
+
+  test("an event with structured evidence writes a task observation before routing", async () => {
+    const dir = tmp();
+    const cfg = config(dir);
+    const ledger = ledgerFor(dir);
+    const supervisor = new Supervisor(ledger, new RuntimeRegistry(cfg, provider), cfg);
+    const ambient = new AmbientLoop(ledger, supervisor, provider);
+    cleanups.push(() => supervisor.close());
+
+    const ws = ledger.createWorkspace("Evidence", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({
+      workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "ship it",
+      contracts: [{ kind: "ci-green" }],
+      worktree: { repo: "acme/obot", branch: "feat/x", base: "main", runner: "local" },
+    });
+
+    const disposition = await ambient.intake({
+      id: "env_evidence", source: "src_github" as never, kind: "ci", where: "acme/obot",
+      actor: { id: "github", isBot: true, isSelf: false }, addressed: [], text: "CI passed",
+      ts: 1, threads: [], observation: { contract: "ci-green", ref: "feat/x", text: "ci-green passed: test" },
+    }, ws.id);
+    expect(disposition.outcome.kind).toBe("filtered");
+    expect(ledger.observationsFor(task.id).some((entry) =>
+      entry.by.source === "acme/obot" && (entry.body as { text?: string }).text === "ci-green passed: test")).toBe(true);
   });
 
   test("an event wake records its cause on the task and the feed", async () => {

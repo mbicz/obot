@@ -2609,6 +2609,36 @@ export class Ledger {
     return rows.map((r) => this.toEntry(r));
   }
 
+  /**
+   * Write one task-scoped observation per matching task. This is the only path
+   * adapters use for `ci-green`, `pr-approved` and `pr-merged`; the core still
+   * decides which tasks the ref belongs to.
+   */
+  recordObservation(input: {
+    workspace: WorkspaceId;
+    contract: CompletionContract["kind"];
+    ref?: string;
+    text: string;
+    source: string;
+  }): Entry[] {
+    const terminal = new Set<Task["state"]>(["done", "failed", "cancelled"]);
+    const ref = input.ref?.trim();
+    const tasks = this.listTasks({ workspace: input.workspace }).data.filter((task) =>
+      !terminal.has(task.state)
+      && task.contracts.some((contract) => contract.kind === input.contract)
+      && (!ref
+        || task.worktree?.branch === ref
+        || task.env?.["obot.branch"] === ref
+        || task.env?.["obot.pr"] === ref));
+    return tasks.map((task) => this.appendLedgerEntry({
+      workspace: input.workspace,
+      kind: "observation",
+      actor: input.source,
+      text: input.text,
+      scope: { kind: "task", task: task.id },
+    }));
+  }
+
   /** Durable observations scoped to a task, newest first. Evidence, not an agent claim. */
   observationsFor(taskId: TaskId): Entry[] {
     const task = this.getTask(taskId);

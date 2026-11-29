@@ -1,4 +1,5 @@
 import type { AgentId, Cel, Duration, EntryId, FiringId, Instant, PolicyId, RoleId, SourceId, TaskId, TemplateId, ThreadKey, TriggerId, WorkspaceId } from "./primitives";
+import type { CompletionContract } from "./work";
 
 /**
  * A configured event stream. Each kind normalizes into Envelopes; push kinds receive via
@@ -38,6 +39,18 @@ export interface Envelope {
   ts: number;
   threads: ThreadKey[];
   url?: string;
+  /**
+   * Structured completion evidence from an adapter. The core writes one durable
+   * observation per matching task; it never infers this from the text.
+   * @req WRK-6
+   */
+  observation?: {
+    contract: CompletionContract["kind"];
+    /** Branch, PR number or commit the evidence belongs to. */
+    ref?: string;
+    /** Human-readable evidence; defaults to the envelope text. */
+    text?: string;
+  };
 }
 
 /** @req TRG-1 TRG-2 TRG-4 TRG-5 TRG-8 */

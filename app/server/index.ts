@@ -13,7 +13,7 @@ import { Mem0Index } from "./mem0.ts";
 import { CommandPoller } from "./poll.ts";
 import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { ChannelRouter } from "./channels.ts";
-import { contextEnvelope, genericItems, loadPlugins } from "./plugin.ts";
+import { contextEnvelope, contextObservation, genericItems, loadPlugins } from "./plugin.ts";
 import { PairingError, PairingService } from "./pairing.ts";
 import { discoveryRecord } from "./discovery.ts";
 import {
@@ -226,6 +226,7 @@ function envelopeFromCloudEvent(event: CloudEventShape, workspace: WorkspaceId, 
     ts: event.time && Number.isFinite(event.time) ? event.time : Date.now(),
     threads: Array.isArray(data.threads) ? data.threads as Envelope["threads"] : [],
     url: typeof data.url === "string" ? data.url : undefined,
+    ...(contextObservation(data.observation) ? { observation: contextObservation(data.observation) } : {}),
   };
 }
 
@@ -1747,6 +1748,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       ts: typeof body.ts === "number" ? body.ts : Date.now(),
       threads: (body.threads as Envelope["threads"]) ?? [],
       url: typeof body.url === "string" ? body.url : undefined,
+      ...(contextObservation(body.observation) ? { observation: contextObservation(body.observation) } : {}),
     };
     const disposition = await ambient.intake(envelope, workspace.id);
     flush();

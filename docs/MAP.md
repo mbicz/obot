@@ -95,10 +95,10 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 
 | Area | Implemented | Missing |
 |---|---|---|
-| Streaming | LiteLLM streams internally; the host keeps the partial | AHP token deltas |
+| Streaming | LiteLLM streams token deltas; AHP forwards `chat/delta`; replay keeps the full part | CLI runners emit whole turns |
 | Steering | abort + corrected turn from the partial | mid-stream injection |
-| Autonomy | bounded loop + hybrid contract | CI/PR observation feed; no automatic `ci-green`/`pr-*` verification |
-| Event channels | generic envelope + CEL; MCP/CloudEvents/webhook ingest | Slack, GitHub, Linear, email, Kafka consumers, MCP push |
+| Autonomy | bounded loop, hybrid contract, generic `observation`; `plugins/github.ts` verifies `ci-green`/`pr-*` | forge polling (webhooks only) |
+| Event channels | generic envelope + CEL; MCP/CloudEvents/webhook ingest; Slack, GitHub plugins | Linear, email, Kafka consumers, MCP push |
 | Rooms | explicit rooms/DMs, membership, per-room queues | typing/join/leave presence; room-level ACL |
 | Task queue | inputs with `steer`/`followup`/`interrupt`/`collect` | reorder/cancel endpoints (`PATCH /v1/inputs/{id}`) |
 | Memory | ledger, notes, version history, dream cycle, per-turn injection, recall, inferred owner language, background dreaming, optional mem0 index | proposals, SQL query, automatic CI/PR observations, model-assisted dream quality not measured |
@@ -240,8 +240,8 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 105 pass / 7,248 assertions |
-| App e2e | `bun run --cwd app e2e` | 90 checks |
+| App tests | `bun run --cwd app test` | 108 pass / 7,263 assertions |
+| App e2e | `bun run --cwd app e2e` | 93 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 122 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |

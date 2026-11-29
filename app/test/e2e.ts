@@ -525,6 +525,29 @@ async function main(): Promise<void> {
     check("a run can be cancelled by id", cancelledRun.status === 200 && cancelledRun.data.id === directRuns.data[0].id,
       `status=${cancelledRun.status} state=${cancelledRun.data?.state}`);
   }
+  const evidenceTask = await post("/v1/tasks", {
+    workspace: ws.id, agent: ws.coordinator, role: roles.data[0].id,
+    goal: "Verify CI evidence", contracts: [{ kind: "ci-green" }],
+    worktree: { repo: "acme/obot", branch: "feat/e2e", base: "main", runner: "local" },
+  });
+  check("a task can declare a completion contract",
+    evidenceTask.status === 201 && evidenceTask.data.contracts[0]?.kind === "ci-green", String(evidenceTask.status));
+  await fetch(`${api}/v1/tasks/${evidenceTask.data.id}:pause`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
+  const observed = await post("/v1/events", {
+    id: `evt_github_${nonce}`, source: "github", workspace: ws.id, kind: "ci", where: "acme/obot",
+    actor: { id: "github", isBot: true, isSelf: false },
+    text: "ci-green passed: test on feat/e2e",
+    observation: { contract: "ci-green", ref: "feat/e2e", text: "ci-green passed: test on feat/e2e" },
+  });
+  check("an event with completion evidence is accepted", observed.status === 202, String(observed.status));
+  const evidenceTimeline = await get(`/v1/tasks/${evidenceTask.data.id}/timeline`);
+  check("structured evidence lands as a task observation",
+    evidenceTimeline.data.some((entry: { kind: string; body?: { text?: string } }) =>
+      entry.kind === "observation" && entry.body?.text?.includes("ci-green passed") === true),
+    `entries=${evidenceTimeline.data.length}`);
+
   const missingInput = await fetch(`${api}/v1/inputs/in_missing`, {
     method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ position: 1 }),
   });

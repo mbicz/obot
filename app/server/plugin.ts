@@ -27,6 +27,16 @@ export interface ContextItem {
   threads?: string[];
   /** Plugin-specific payload; the core ignores it. */
   data?: Record<string, unknown>;
+  /**
+   * Optional completion evidence. The integration decides what counts; the core
+   * only writes it as a task-scoped observation. `ref` matches a task branch or
+   * `obot.branch` / `obot.pr` env value.
+   */
+  observation?: {
+    contract: "ci-green" | "pr-approved" | "pr-merged";
+    ref?: string;
+    text?: string;
+  };
 }
 
 /** A config hint for a generic settings form. */
@@ -96,6 +106,19 @@ export function contextEnvelope(source: Source, item: ContextItem): Envelope {
     ts: Number.isFinite(at) ? at : Date.now(),
     threads: threads as Envelope["threads"],
     url: item.url,
+    ...(item.observation ? { observation: item.observation } : {}),
+  };
+}
+
+/** Parse an adapter's completion evidence, rejecting unknown contract kinds. */
+export function contextObservation(value: unknown): ContextItem["observation"] | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const input = value as Record<string, unknown>;
+  if (input.contract !== "ci-green" && input.contract !== "pr-approved" && input.contract !== "pr-merged") return undefined;
+  return {
+    contract: input.contract,
+    ...(typeof input.ref === "string" && input.ref ? { ref: input.ref } : {}),
+    ...(typeof input.text === "string" && input.text ? { text: input.text } : {}),
   };
 }
 
@@ -113,6 +136,7 @@ export function genericItems(body: Record<string, unknown>): ContextItem[] {
     at: typeof body.at === "string" ? body.at : undefined,
     url: typeof body.url === "string" ? body.url : undefined,
     threads: Array.isArray(body.threads) ? body.threads.filter((value): value is string => typeof value === "string") : undefined,
+    ...(contextObservation(body.observation) ? { observation: contextObservation(body.observation) } : {}),
   }];
 }
 

@@ -137,6 +137,18 @@ export class AmbientLoop {
       return this.#dispose(envelope, workspace, { kind: "dropped", reason: "not-allowed" });
     }
 
+    // Structured evidence is written before routing so a task can be verified
+    // even when no trigger matches the event.
+    if (envelope.observation) {
+      this.ledger.recordObservation({
+        workspace,
+        contract: envelope.observation.contract,
+        ...(envelope.observation.ref ? { ref: envelope.observation.ref } : {}),
+        text: envelope.observation.text ?? envelope.text,
+        source: envelope.where,
+      });
+    }
+
     // Explicit agent configuration comes before any trigger or model routing. A
     // subscription never authorizes: the source allowlist above already decided that.
     const subscriptions = this.#matchedSubscriptions(envelope, workspace);
