@@ -79,8 +79,11 @@ try {
       }
       const body = await req.text();
       const stream = /"stream"\s*:\s*true/.test(body);
-      // A slow turn gives the cancellation path a real in-flight window.
-      if (body.includes("SLOW-STUDIO")) await Bun.sleep(4000);
+      // A slow turn gives the cancellation path a real in-flight window. The
+      // steer source stays live long enough that CI scheduling cannot end it
+      // between the send and the Steer click.
+      if (body.includes("STEER-SLOW")) await Bun.sleep(15_000);
+      else if (body.includes("SLOW-STUDIO")) await Bun.sleep(4000);
       const surface = JSON.stringify([{
         version: "1.0",
         createSurface: {
@@ -560,7 +563,7 @@ try {
     check("studio stops the live turn", true);
 
     // Steer: the next send cancels the live turn and starts a corrected one.
-    nativeSet(roomAgain, "SLOW-STUDIO");
+    nativeSet(roomAgain, "STEER-SLOW");
     document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-stop"]'), 15_000, "second stop button");
     nativeSet(roomAgain, "STEER-STUDIO");
