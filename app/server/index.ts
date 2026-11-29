@@ -76,7 +76,6 @@ const attachmentsDir = attachmentDir(cfg.dbPath);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls));
 const channels = new ChannelRouter(ledger, chatService, plugins);
-chatService.onDelta = (room, delta, agent) => streamHub.publish(room, delta, agent);
 const runtimes = new RuntimeRegistry(cfg, provider);
 const supervisor = new Supervisor(ledger, runtimes, cfg, {}, skills);
 const ambient = new AmbientLoop(ledger, supervisor, smallProvider);
@@ -91,6 +90,10 @@ chatService.onHandoff = (task) => {
 const broker = new AuthorityBroker(ledger, cfg, cfg.actionCommand ? new LocalCommandExecutor(cfg.actionCommand) : undefined);
 const modelLabel = activeModel(cfg);
 const ahp = new Ahp(ledger, { model: modelLabel, chat: chatService });
+chatService.onDelta = (room, delta, agent) => {
+  streamHub.publish(room, delta, agent);
+  ahp.delta(room, delta, agent);
+};
 const bootAt = new Date().toISOString();
 
 // Ensure the durable defaults exist for a fresh or upgraded database.

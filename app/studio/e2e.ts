@@ -78,6 +78,7 @@ try {
         return new NativeResponse("not found", { status: 404 });
       }
       const body = await req.text();
+      const stream = /"stream"\s*:\s*true/.test(body);
       // A slow turn gives the cancellation path a real in-flight window.
       if (body.includes("SLOW-STUDIO")) await Bun.sleep(4000);
       const surface = JSON.stringify([{
@@ -96,8 +97,18 @@ try {
       if (body.includes('"image_url"')) {
         return NativeResponse.json({ choices: [{ message: { content: "IMAGE-STUDIO" } }] });
       }
+      const content = `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\``;
+      if (stream) {
+        // Three deltas prove token streaming and that the durable part is not
+        // appended a second time.
+        const chunks = [content.slice(0, 12), content.slice(12, 80), content.slice(80)];
+        return new NativeResponse(
+          chunks.map((chunk) => `data: ${JSON.stringify({ choices: [{ delta: { content: chunk } }] })}\n\n`).join("") + "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
       return NativeResponse.json({
-        choices: [{ message: { content: `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\`` } }],
+        choices: [{ message: { content } }],
       });
     },
   });
@@ -216,9 +227,15 @@ try {
   } as never);
   await waitFor(() => events.some((event) => event.action.type === "chat/turnComplete"), 15_000, "AHP turn completion");
   const started = events.find((event) => event.action.type === "chat/turnStarted");
+  const deltas = events
+    .filter((event) => event.action.type === "chat/delta")
+    .map((event) => (event.action as { content?: string }).content ?? "");
   const part = events.find((event) => event.action.type === "chat/responsePart");
   check("AHP echoes the owner turn", started?.action.turnId === turnId, started?.action.turnId ?? "missing");
-  check("AHP streams the reply part", part?.action.part?.content?.includes("PONG-STUDIO") === true, part?.action.part?.content?.slice(0, 80) ?? "missing");
+  check("AHP streams token deltas", deltas.length >= 2, `deltas=${deltas.length}`);
+  check("AHP deltas concatenate to the reply", deltas.join("").includes("PONG-STUDIO"), deltas.join("").slice(0, 80));
+  check("the streamed part starts empty and is filled by deltas",
+    part?.action.part?.content === "", part?.action.part?.content?.slice(0, 40) ?? "missing");
 
   // A room turn can collect several speakers. The mentioned bot answers, and the
   // coordinator auto-joins the agent-to-agent thread without being named.
@@ -287,7 +304,12 @@ try {
   } as never);
   await waitFor(() => events.some((event) => event.action.type === "chat/turnComplete" && event.action.turnId === correctedId), 20_000, "steered turn complete");
   const correctedParts = events.filter((event) => event.action.type === "chat/responsePart" && event.action.turnId === correctedId);
-  check("AHP steers by cancelling and starting a corrected turn", correctedParts.some((event) => event.action.part?.content?.includes("PONG-STUDIO")), `${correctedParts.length} parts`);
+  const correctedText = events
+    .filter((event) => event.action.type === "chat/delta" && event.action.turnId === correctedId)
+    .map((event) => (event.action as { content?: string }).content ?? "")
+    .join("");
+  check("AHP steers by cancelling and starting a corrected turn",
+    correctedText.includes("PONG-STUDIO"), `${correctedParts.length} parts, ${correctedText.length} delta chars`);
 
   await ahp.shutdown();
 

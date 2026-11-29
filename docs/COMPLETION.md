@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 76.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 77.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -78,13 +78,13 @@ engineering and a few contract operations.
 | 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
 | 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
 
-## E. Chat, rooms and streaming (7.5 / 10)
+## E. Chat, rooms and streaming (8.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 41 | Idempotent owner input; no greeting on connect | ✅ | e2e `postsOnLoad=0`; chat-service |
 | 42 | Per-speaker streaming deltas | ✅ | `stream.ts`; `/v1/rooms/{id}/stream`; e2e |
-| 43 | AHP `chat/delta` token streaming | ☐ | AHP sends whole parts; add delta action |
+| 43 | AHP `chat/delta` token streaming | ✅ | `Ahp.delta`; first delta creates an empty part; replay keeps the full part |
 | 44 | Mid-stream steering | ◐ | Abort + corrected turn; no live prefix injection |
 | 45 | Stop keeps the partial and resumes correctly | ✅ | `TurnCancelled`; core + studio e2e |
 | 46 | Multi-speaker rounds and `@handle` routing | ✅ | chat-service; e2e `replies=2` |
@@ -97,7 +97,7 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 120 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 122 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -146,9 +146,9 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 104 tests / 7,238 assertions |
+| 85 | Deterministic unit test per service | ✅ | 105 tests / 7,248 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 90 checks |
-| 87 | Studio e2e covers every page | ◐ | 120 checks; not every panel |
+| 87 | Studio e2e covers every page | ◐ | 122 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–98 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–99 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |

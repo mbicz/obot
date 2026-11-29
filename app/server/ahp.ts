@@ -108,6 +108,7 @@ interface MappedAction {
 }
 
 interface ActiveTurn {
+  workspace: WorkspaceId;
   turnId: string;
   partId: string;
   startedAt: string;
@@ -122,6 +123,8 @@ export class Ahp {
   readonly #active = new Map<RoomId, ActiveTurn>();
   /** AHP-dispatched input id -> origin, consumed by the owner entry projection. */
   readonly #pending = new Map<string, ActionOrigin>();
+  /** Live streamed text per response part, until the durable part lands. */
+  readonly #streamed = new Map<string, { turnId: string; speaker: string; text: string }>();
 
   readonly websocket = {
     data: {} as AhpSocketData,
@@ -155,12 +158,37 @@ export class Ahp {
         });
         // A second flush of the same ledger event must not duplicate the action.
         if (!stored.inserted) return;
+        let action = mapped.action;
+        // Live subscribers already appended the streamed tokens to an empty
+        // part. Send only the unstreamed suffix; replay still sees the full
+        // durable part, because the stored action above is untouched.
+        if (action.type === ActionType.ChatResponsePart && action.part.kind === ResponsePartKind.Markdown) {
+          let streamedId = action.part.id;
+          let streamed = this.#streamed.get(streamedId);
+          // Later replies in a round get a generated entry id, so the durable
+          // part id differs from the id the deltas used. Match by speaker.
+          if (!streamed) {
+            for (const [key, value] of this.#streamed) {
+              if (value.turnId === action.turnId && action.part.id.startsWith(`part_${value.speaker}_`)) {
+                streamedId = key;
+                streamed = value;
+                break;
+              }
+            }
+          }
+          if (streamed && streamed.turnId === action.turnId) {
+            const suffix = action.part.content.slice(streamed.text.length);
+            this.#streamed.delete(streamedId);
+            if (!suffix) return;
+            action = { type: ActionType.ChatDelta, turnId: action.turnId, partId: streamedId, content: suffix };
+          }
+        }
         const frame = JSON.stringify({
           jsonrpc: "2.0",
           method: "action",
           params: {
             channel: mapped.channel,
-            action: mapped.action,
+            action,
             serverSeq: stored.seq,
             origin: mapped.origin,
           } satisfies ActionEnvelope,
@@ -177,6 +205,7 @@ export class Ahp {
     const active = this.#active.get(failure.room);
     if (!active || active.inputId !== failure.inputId) return;
     this.#active.delete(failure.room);
+    this.#clearStreamed(active.turnId);
     const duration = Math.max(0, Date.now() - Date.parse(active.startedAt));
     const frame = JSON.stringify({
       jsonrpc: "2.0",
@@ -203,6 +232,7 @@ export class Ahp {
     const active = this.#active.get(cancelled.room);
     if (active && active.turnId !== cancelled.turnId) return;
     this.#active.delete(cancelled.room);
+    this.#clearStreamed(cancelled.turnId);
     const frame = JSON.stringify({
       jsonrpc: "2.0",
       method: "action",
@@ -219,6 +249,52 @@ export class Ahp {
     });
     for (const ws of this.#sockets) {
       if (ws.data.subscriptions.has(chatUri(cancelled.workspace, cancelled.room))) ws.send(frame);
+    }
+  }
+
+  /**
+   * Stream one token chunk to AHP subscribers. The first chunk creates an empty
+   * markdown part; the durable `chat/responsePart` later closes it. Deltas are
+   * ephemeral (no ledger row), so a reconnect replays the full part instead.
+   */
+  delta(room: RoomId, delta: string, speaker?: string): void {
+    if (!delta) return;
+    const active = this.#active.get(room);
+    if (!active) return;
+    const partId = `part_${speaker ?? "agent"}_${replyIdFor(active.inputId)}`;
+    let streamed = this.#streamed.get(partId);
+    if (!streamed) {
+      streamed = { turnId: active.turnId, speaker: speaker ?? "agent", text: "" };
+      this.#streamed.set(partId, streamed);
+      this.#broadcast(chatUri(active.workspace, room), {
+        type: ActionType.ChatResponsePart,
+        turnId: active.turnId,
+        part: { kind: ResponsePartKind.Markdown, id: partId, content: "" },
+      });
+    }
+    streamed.text += delta;
+    this.#broadcast(chatUri(active.workspace, room), {
+      type: ActionType.ChatDelta,
+      turnId: active.turnId,
+      partId,
+      content: delta,
+    });
+  }
+
+  #broadcast(channel: URI, action: StateAction): void {
+    const frame = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "action",
+      params: { channel, action, serverSeq: this.ledger.latestAhpSeq(), origin: undefined } satisfies ActionEnvelope,
+    });
+    for (const ws of this.#sockets) {
+      if (ws.data.subscriptions.has(channel)) ws.send(frame);
+    }
+  }
+
+  #clearStreamed(turnId: string): void {
+    for (const [partId, streamed] of this.#streamed) {
+      if (streamed.turnId === turnId) this.#streamed.delete(partId);
     }
   }
 
@@ -718,6 +794,7 @@ export class Ahp {
         if (track) {
           if (origin) this.#pending.delete(inputId);
           this.#active.set(room, {
+            workspace: event.entry.workspace,
             turnId,
             partId: `part_${replyIdFor(inputId)}`,
             startedAt: message?.at ?? event.entry.at,
@@ -775,7 +852,10 @@ export class Ahp {
         ];
       }
       case "chat.round": {
-        if (track) this.#active.delete(event.room);
+        if (track) {
+          this.#active.delete(event.room);
+          this.#clearStreamed(event.turnId);
+        }
         return [
           {
             channel: chatUri(event.workspace, event.room),

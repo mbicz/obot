@@ -39,6 +39,9 @@ the project aims at semantic versioning once 1.0 is tagged.
 - `GET /v1/entries` returns the ledger in sequence order with kind and trust
   filters; the Studio has an Audit page over it. The unused Home page is gone.
 
+- AHP `chat/delta` token streaming: live clients build the reply from deltas;
+  a reconnect replays the full durable part without duplicating it.
+
 ### Fixed
 
 - A reply that begins with an unrelated `{` could loop forever in disposition

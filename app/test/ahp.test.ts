@@ -24,14 +24,22 @@ function reservePort(): number {
 }
 
 /** Minimal LiteLLM stand-in: every completion answers PONG unless configured to fail or delay. */
-function stubInference(options: { delayMs?: number; fail?: boolean } = {}): string {
+function stubInference(options: { delayMs?: number; fail?: boolean; stream?: boolean } = {}): string {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       if (new URL(req.url).pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
+      const body = await req.json().catch(() => undefined) as { stream?: boolean } | undefined;
       if (options.delayMs) await Bun.sleep(options.delayMs);
       if (options.fail) return new Response("boom", { status: 500 });
+      if (options.stream && body?.stream) {
+        const frames = ["PO", "NG"].map((content) =>
+          `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join("");
+        return new Response(`${frames}data: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
       return Response.json({ choices: [{ message: { content: "PONG" } }] });
     },
   });
@@ -362,6 +370,76 @@ describe("AHP session API", () => {
     const rejected = await client.waitNotification((message) =>
       message.method === "action" && Boolean(message.params?.rejectionReason));
     expect(rejected.params!.rejectionReason).toBeTruthy();
+  }, 30_000);
+
+  test("chat/delta streams tokens and replay still yields the full part", async () => {
+    const { api, ws } = await startObot(stubInference({ stream: true }));
+    const created = await fetch(`${api}/v1/workspaces`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Deltas", kind: "app" }),
+    });
+    const workspace = await created.json() as { id: string };
+    const chatChannel = `ahp-chat:/${workspace.id}`;
+
+    const client = new AhpClient(ws);
+    cleanups.push(() => client.close());
+    await client.open();
+    resultOf(await client.request("initialize", {
+      clientId: "delta-test",
+      protocolVersions: ["1.1.0"],
+      initialSubscriptions: ["ahp-root://"],
+    }));
+    resultOf(await client.request("subscribe", { channel: chatChannel }));
+
+    const turnId = `turn-${crypto.randomUUID()}`;
+    client.notify("dispatchAction", {
+      channel: chatChannel,
+      clientSeq: 1,
+      action: {
+        type: "chat/turnStarted",
+        turnId,
+        startedAt: new Date().toISOString(),
+        message: { text: "STREAM-ME", origin: { kind: "user" } },
+      },
+    });
+
+    await client.waitNotification((message) =>
+      message.method === "action"
+      && message.params?.action?.type === "chat/delta"
+      && message.params?.action?.turnId === turnId);
+    await client.waitNotification((message) =>
+      message.method === "action"
+      && message.params?.action?.type === "chat/turnComplete"
+      && message.params?.action?.turnId === turnId);
+
+    const live = client.notifications
+      .filter((message) => message.method === "action"
+        && message.params?.channel === chatChannel
+        && message.params?.action?.turnId === turnId)
+      .map((message) => message.params!.action);
+    const deltas = live.filter((action) => action.type === "chat/delta").map((action) => action.content);
+    expect(deltas).toEqual(["PO", "NG"]);
+    // The first delta creates the markdown part; the durable full part is not
+    // appended live, so the text is not duplicated.
+    expect(live.filter((action) => action.type === "chat/responsePart")).toHaveLength(1);
+    expect(live.filter((action) => action.type === "chat/responsePart")[0].part.content).toBe("");
+    expect(live.some((action) => action.type === "chat/responsePart" && action.part.content === "PONG")).toBe(false);
+
+    // A replay reconstructs the same turn from the durable response part.
+    const replay = resultOf(await client.request("reconnect", {
+      clientId: "delta-test",
+      lastSeenServerSeq: 0,
+      subscriptions: [chatChannel],
+    }));
+    const replayed = replay.actions.filter((envelope: { channel: string }) => envelope.channel === chatChannel);
+    const parts = replayed
+      .filter((envelope: { action: { type: string } }) => envelope.action.type === "chat/responsePart")
+      .map((envelope: { action: { part: { content: string } } }) => envelope.action.part.content);
+    expect(parts).toContain("PONG");
+
+    const snapshot = resultOf(await client.request("subscribe", { channel: chatChannel }));
+    expect(snapshot.snapshot.state.turns[0].responseParts[0].content).toBe("PONG");
   }, 30_000);
 
   test("a failed turn ends with chat/error and never fakes completion", async () => {

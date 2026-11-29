@@ -297,13 +297,15 @@ token.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 120
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 122
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
 - the PWA manifest and offline shell worker are served, and the worker skips
   `/v1`, `/ahp` and `/sealed`;
 - the Audit page renders raw ledger rows and filters by kind;
+- AHP streams token deltas that concatenate to the reply, while replay yields
+  the full durable part;
 - `/v1` and `/ahp` are proxied through the Studio origin;
 - the official AHP client negotiates 1.1.0, receives root/session/chat snapshots,
   dispatches a turn, and observes the echoed turn, markdown reply and completion;
