@@ -21,6 +21,7 @@ import { contextEnvelope, genericItems, loadPlugins, type SourcePlugin } from ".
 import { PairingError, PairingService, deriveClientKey, open, proofFor, seal } from "../server/pairing.ts";
 import { SealedChannel, parseSealedRequest, parseWireFrame } from "../server/sealed.ts";
 import { DISCOVERY_KEYS, discoveryRecord } from "../server/discovery.ts";
+import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -1041,6 +1042,43 @@ describe("memory and dreaming", () => {
     expect(ledger.noteVersions(note.id).length).toBeGreaterThanOrEqual(2);
   });
 
+  test("a staged memory proposal can be adopted or rejected", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const memory = new MemoryService(ledger);
+    const ws = ledger.createWorkspace("Proposals", "app");
+    ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "deploy is green",
+      scope: { kind: "workspace" },
+    });
+
+    const staged = await memory.dream(ws.id, "manual", { autoAdopt: false });
+    expect(staged.state).toBe("staged");
+    expect(staged.upserts.length).toBeGreaterThan(0);
+    expect(ledger.listNotes({ workspace: ws.id }).data).toHaveLength(0);
+
+    const adopted = memory.adopt(staged.id);
+    expect(adopted?.consolidation.state).toBe("adopted");
+    expect(ledger.listNotes({ workspace: ws.id }).data.some((note) => note.text.includes("deploy"))).toBe(true);
+
+    ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "cache is warm",
+      scope: { kind: "workspace" },
+    });
+    const rejected = await memory.dream(ws.id, "manual", { autoAdopt: false });
+    expect(memory.reject(rejected.id, "not useful")?.state).toBe("rejected");
+    expect(ledger.listNotes({ workspace: ws.id }).data.some((note) => note.text.includes("cache"))).toBe(false);
+
+    // A proposal whose base notes changed is stale, not silently applied.
+    ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "queue is empty",
+      scope: { kind: "workspace" },
+    });
+    const stale = await memory.dream(ws.id, "manual", { autoAdopt: false });
+    memory.remember(ws.id, "A newer owner note changed the digest.");
+    expect(memory.adopt(stale.id)?.consolidation.state).toBe("stale");
+  });
+
   test("a dream window advances only over the entries it read", async () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
@@ -1590,6 +1628,43 @@ describe("discovery record", () => {
     expect(wire).not.toContain("token");
     expect(wire).not.toContain("workspace");
     expect(wire).not.toContain("owner");
+  });
+});
+
+describe("read-only ledger query", () => {
+  test("SELECT runs, unsafe statements fail and rows are capped", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const workspace = ledger.createWorkspace("Query WS", "app");
+    const result = runReadOnly(ledger.db,
+      `SELECT id, name FROM workspaces WHERE id = '${workspace.id}'`);
+    expect(result.columns).toEqual(["id", "name"]);
+    expect(result.rows).toEqual([[workspace.id, "Query WS"]]);
+    expect(result.truncated).toBe(false);
+
+    for (const sql of [
+      "DELETE FROM workspaces",
+      "SELECT 1; DROP TABLE workspaces",
+      "PRAGMA table_info(workspaces)",
+      "SELECT * FROM sqlite_master",
+      "SELECT load_extension('x')",
+      "SELECT * FROM workspaces -- comment",
+      "SELECT * FROM workspaces /* comment */",
+    ]) {
+      expect(() => validateReadOnly(sql)).toThrow(QueryError);
+    }
+    expect(() => validateReadOnly("UPDATE workspaces SET name = 'x'")).toThrow(QueryError);
+
+    // A missing column is a bad query, not a crash.
+    expect(() => runReadOnly(ledger.db, "SELECT missing FROM workspaces")).toThrow(QueryError);
+    // The connection is writable again after the gate closes.
+    expect(ledger.db.query("PRAGMA query_only").get()).toEqual({ query_only: 0 });
+  });
+
+  test("only allowlisted tables are reachable", () => {
+    expect(() => validateReadOnly("SELECT * FROM users")).toThrow(QueryError);
+    expect(() => validateReadOnly("SELECT * FROM workspaces JOIN secrets ON 1")).toThrow(QueryError);
+    expect(() => validateReadOnly("SELECT * FROM workspaces")).not.toThrow();
   });
 });
 

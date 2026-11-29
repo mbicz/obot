@@ -266,6 +266,15 @@ async function main(): Promise<void> {
   const ws: Workspace = created.data;
   check("coordinator agent assigned", /^agt_/.test(ws.coordinator), ws.coordinator);
 
+  const queried = await post("/v1/query", {
+    workspace: ws.id,
+    sql: `SELECT id, name FROM workspaces WHERE id = '${ws.id}'`,
+  });
+  check("read-only query returns the owner's row",
+    queried.status === 200 && queried.data.rows?.[0]?.[1] === "E2E", JSON.stringify(queried.data.rows));
+  const unsafe = await post("/v1/query", { workspace: ws.id, sql: "DELETE FROM workspaces" });
+  check("read-only query rejects a write", unsafe.status === 400, String(unsafe.status));
+
   // 3b. onboarding can seed a complete demo workspace.
   const demo = await post("/v1/bootstrap", { name: "Demo E2E", demo: true });
   check("bootstrap creates a demo workspace",

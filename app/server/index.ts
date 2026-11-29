@@ -19,6 +19,7 @@ import { discoveryRecord } from "./discovery.ts";
 import {
   SealedChannel, parseSealedRequest, parseWireFrame, type SealedReply, type SealedRequest,
 } from "./sealed.ts";
+import { QueryError, runReadOnly } from "./query.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
@@ -1038,6 +1039,22 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       scope: body.scope as Scope | undefined,
     });
     return json(hits);
+  }
+
+  if (path === "/v1/query" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.workspace !== "string" || typeof body.sql !== "string") {
+      return apiError("bad_request", "workspace and sql are required", 400);
+    }
+    if (!ledger.getWorkspace(body.workspace as WorkspaceId)) {
+      return apiError("not_found", "Workspace not found", 404);
+    }
+    try {
+      return json(runReadOnly(ledger.db, body.sql));
+    } catch (error) {
+      if (error instanceof QueryError) return apiError("bad_request", error.message, 400);
+      throw error;
+    }
   }
 
   if (path === "/v1/consolidations" && method === "GET") {

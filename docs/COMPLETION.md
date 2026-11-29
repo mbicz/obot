@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-28: 73.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-28: 75.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -63,7 +63,7 @@ engineering and a few contract operations.
 | 29 | Run transcript and cancel by run id | ✅ | `POST /v1/runs/{id}:cancel`; e2e |
 | 30 | Child tasks and delegation | ✅ | `create-child`; `TERMINAL_CHILD_STATES` |
 
-## D. Memory and skills (6.0 / 10)
+## D. Memory and skills (8.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -71,9 +71,9 @@ engineering and a few contract operations.
 | 32 | Ordinary language infers durable memory | ✅ | `memory.ts`; inference tests |
 | 33 | Dream cycle has a digest precondition | ✅ | `memory.ts`; dream tests |
 | 34 | Pinned owner notes are never dropped | ✅ | dream test; `pinned` |
-| 35 | Read-only memory query over the ledger | ◐ | `POST /v1/query` typed, not wired |
-| 36 | Memory proposals adopt/reject | ☐ | `GET /v1/proposals` typed only |
-| 37 | Conflict resolution UI | ☐ | No proposal UI |
+| 35 | Read-only memory query over the ledger | ✅ | `query.ts`; `/v1/query`; SELECT-only, table allowlist, row cap; tests |
+| 36 | Memory proposals adopt/reject | ✅ | Staged consolidation → adopt / reject / stale; `core.test.ts`; Memory UI |
+| 37 | Conflict resolution UI | ◐ | Memory dream card shows violations and adopt/reject; no dedicated e2e |
 | 38 | Skill bundles from disk or git, versioned | ✅ | `skills.ts`; `Skills.tsx`; e2e |
 | 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
 | 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
@@ -146,8 +146,8 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 100 tests / 7,207 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 84 checks |
+| 85 | Deterministic unit test per service | ✅ | 103 tests / 7,231 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 86 checks |
 | 87 | Studio e2e covers every page | ◐ | 118 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–97 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–98 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -176,8 +176,8 @@ Close in this order; each step unlocks the next.
 
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
-2. **70 → 75** — done: bundle split + PWA (56, 55). Next: memory query and
-   proposals (35, 36), CI observations (25), room presence (47).
+2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
+   proposals (35, 36). Next: CI observations (25), room presence (47).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

@@ -32,6 +32,10 @@ the project aims at semantic versioning once 1.0 is tagged.
   `/v1`, `/ahp` or `/sealed`.
 - The app test script is scoped to `app/test`, so studio tests run only in the
   studio job.
+- `POST /v1/query`: one read-only SELECT over allowlisted ledger tables, with a
+  row cap and `query_only` enforcement.
+- Memory proposals: staged consolidation adopt/reject/stale path is covered by
+  a deterministic test.
 
 ### Fixed
 
