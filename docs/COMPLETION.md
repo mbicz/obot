@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 78.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 79.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -123,11 +123,11 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
-## H. Auth, isolation and operations (4.0 / 10)
+## H. Auth, isolation and operations (5.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; scoped tokens |
+| 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; an explicit token is always resolved; credential routes require `secrets` |
 | 72 | OAuth/OIDC for a hosted deployment | ☐ | Not started |
 | 73 | Organizations, roles, invitations | ☐ | Not started |
 | 74 | Audit view over ledger entries | ✅ | `GET /v1/entries` filters + Studio Audit page; unit, app and Studio e2e |
@@ -135,7 +135,7 @@ engineering and a few contract operations.
 | 76 | Metrics and trace propagation | ✅ | `/v1/metrics`; ACP traceparent |
 | 77 | Budget enforcement and cost-aware routing | ◐ | Usage aggregation; no enforcement |
 | 78 | Outbox, notifications and webhook management | ◐ | Ledger outbox; endpoints typed only |
-| 79 | Credentials store, encrypted at rest | ☐ | No store |
+| 79 | Credentials store, encrypted at rest | ✅ | AES-256-GCM vault (`vault.ts`), migration 20, `/v1/credentials`; plaintext never in SQLite; unit and e2e |
 | 80 | Server identity key in the OS keychain | ☐ | Plaintext in SQLite; document rotation |
 
 ## I. Contract and verification (7.0 / 10)
@@ -146,8 +146,8 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 108 tests / 7,263 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 93 checks |
+| 85 | Deterministic unit test per service | ✅ | 110 tests / 7,287 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 99 checks |
 | 87 | Studio e2e covers every page | ◐ | 122 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–100 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–101 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36). Next: room presence (47), accessibility/states (59, 60).
+   proposals (35, 36). Next: room presence (47), cost enforcement (77), outbox and notifications (78).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

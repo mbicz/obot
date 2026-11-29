@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
-  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Disposition, Entry, EntryId, ExportId, ExportJob,
+  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Credential, CredentialId, Disposition, Entry, EntryId, ExportId, ExportJob,
   FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
   Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source, SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage,
   Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
@@ -13,6 +13,7 @@ import type { Config } from "./config.ts";
 import { defaultChoices } from "./runtime.ts";
 import { migrate } from "./schema.ts";
 import { taskStateFor } from "./domain.ts";
+import { SecretVault } from "./vault.ts";
 
 export const COORDINATOR_ID = "agt_coordinator" as AgentId;
 export const hash = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -361,8 +362,11 @@ export class Ledger {
   readonly db: Database;
   readonly migrations: number[];
 
+  readonly #vault: SecretVault;
+
   constructor(private readonly cfg: Config, path: string) {
     mkdirSync(dirname(path), { recursive: true });
+    this.#vault = new SecretVault({ key: cfg.vaultKey, keyFile: join(dirname(path), "vault.key") });
     this.db = new Database(path);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
@@ -2281,6 +2285,85 @@ export class Ledger {
   listSources(ws?: WorkspaceId): Page<ReturnType<Ledger["getSource"]> & object> {
     const rows = (ws ? this.db.query("SELECT id FROM sources WHERE workspace = ?").all(ws) : this.db.query("SELECT id FROM sources").all()) as Array<{ id: string }>;
     return { data: rows.map((r) => this.getSource(r.id)).filter(Boolean) as never[] };
+  }
+
+  // ───────── encrypted credential vault ─────────
+
+  /** Store or rotate a secret. Only the sealed value and a fingerprint are persisted. */
+  putCredential(input: { id?: CredentialId; name: string; kind: string; agent?: AgentId; secret: string }): Credential {
+    const at = now();
+    const id = (input.id ?? newId("cred")) as CredentialId;
+    const existing = this.credentialById(id);
+    this.db.query(
+      `INSERT INTO credentials (id,name,kind,agent,fingerprint,sealed,created_at,rotated_at)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, agent=excluded.agent,
+         fingerprint=excluded.fingerprint, sealed=excluded.sealed, rotated_at=excluded.rotated_at`,
+    ).run(
+      id, input.name, input.kind, input.agent ?? null,
+      SecretVault.fingerprint(input.secret), this.#vault.seal(id, input.secret),
+      existing?.createdAt ?? at, existing ? at : null,
+    );
+    return this.credentialById(id)!;
+  }
+
+  listCredentials(): Page<Credential> {
+    const rows = this.db.query("SELECT id,name,kind,agent,fingerprint,created_at,rotated_at FROM credentials ORDER BY created_at ASC").all() as Array<{
+      id: string; name: string; kind: string; agent: string | null; fingerprint: string; created_at: string; rotated_at: string | null;
+    }>;
+    return { data: rows.map((row) => this.#credential(row)) };
+  }
+
+  credentialById(id: CredentialId | string): Credential | undefined {
+    const row = this.db.query("SELECT id,name,kind,agent,fingerprint,created_at,rotated_at FROM credentials WHERE id = ?").get(id) as {
+      id: string; name: string; kind: string; agent: string | null; fingerprint: string; created_at: string; rotated_at: string | null;
+    } | null;
+    return row ? this.#credential(row) : undefined;
+  }
+
+  /** Internal only: the plaintext leaves the vault for the caller that needs it. */
+  credentialSecret(id: string): string | undefined {
+    const row = this.db.query("SELECT id, sealed FROM credentials WHERE id = ?").get(id) as { id: string; sealed: string } | null;
+    if (!row) return undefined;
+    try {
+      return this.#vault.open(row.id, row.sealed);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A source credential is either a `cred_...` id or a legacy literal secret. */
+  resolveCredential(reference: string): string | undefined {
+    if (!reference || reference === "none") return undefined;
+    const secret = this.credentialSecret(reference);
+    if (secret !== undefined) return secret;
+    return reference.startsWith("cred_") ? undefined : reference;
+  }
+
+  credentialInUse(id: string): string | undefined {
+    const row = this.db.query("SELECT id FROM sources WHERE credential = ? LIMIT 1").get(id) as { id: string } | null;
+    return row?.id;
+  }
+
+  deleteCredential(id: string): { removed: boolean; inUse?: string } {
+    if (!this.credentialById(id)) return { removed: false };
+    const inUse = this.credentialInUse(id);
+    if (inUse) return { removed: false, inUse };
+    return { removed: this.db.query("DELETE FROM credentials WHERE id = ?").run(id).changes === 1 };
+  }
+
+  #credential(row: {
+    id: string; name: string; kind: string; agent: string | null; fingerprint: string; created_at: string; rotated_at: string | null;
+  }): Credential {
+    return {
+      id: row.id as CredentialId,
+      name: row.name,
+      kind: row.kind,
+      ...(row.agent ? { agent: row.agent as AgentId } : {}),
+      fingerprint: row.fingerprint,
+      createdAt: row.created_at,
+      ...(row.rotated_at ? { rotatedAt: row.rotated_at } : {}),
+    };
   }
 
   // ───────── channels and link codes ─────────

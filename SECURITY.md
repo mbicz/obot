@@ -30,7 +30,10 @@ minor tag.
 - A paired device token is still a full owner bearer token on the normal API;
   the sealed WebSocket is an additional transport, not yet the only one. Revoke
   devices you no longer use.
-- There is no multi-tenant isolation, SSO, audit export or credential vault.
+- There is no multi-tenant isolation, SSO, OAuth or audit export. Credentials in
+  `/v1/credentials` are sealed with AES-256-GCM and the key is kept in
+  `OBOT_VAULT_KEY` or a 0600 keyfile outside the database; source secrets are
+  still readable by the server process that resolves them.
 - `/.well-known/obot.json` is public by design: it carries the endpoint, public
   key and fingerprint only. Relay and torrent-style discovery are design-only;
   no third-party service is contacted.

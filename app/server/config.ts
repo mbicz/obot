@@ -141,6 +141,8 @@ export interface Config {
   publicUrl?: string;
   /** Explicit opt-in to a non-loopback bind without a token. */
   allowInsecure: boolean;
+  /** Optional 32-byte base64 vault key; otherwise a 0600 keyfile sits beside the DB. */
+  vaultKey?: string;
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -400,5 +402,6 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     authRequired: env.OBOT_AUTH !== undefined ? env.OBOT_AUTH === "required" : Boolean(user.authRequired),
     publicUrl: env.OBOT_PUBLIC_URL ?? user.publicUrl ?? undefined,
     allowInsecure: env.OBOT_ALLOW_INSECURE === "1" || Boolean(user.allowInsecure),
+    vaultKey: env.OBOT_VAULT_KEY || undefined,
   };
 }

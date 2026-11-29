@@ -593,6 +593,25 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE paired_devices ADD COLUMN key_salt TEXT;
     `,
   },
+  {
+    version: 20,
+    name: "encrypted-credentials",
+    sql: `
+      -- Secrets are sealed with AES-256-GCM before they reach SQLite; only the
+      -- fingerprint and metadata are queryable. The key never lives in this file:
+      -- it comes from OBOT_VAULT_KEY or a 0600 keyfile beside the database.
+      CREATE TABLE IF NOT EXISTS credentials (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        agent TEXT,
+        fingerprint TEXT NOT NULL,
+        sealed TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        rotated_at TEXT
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

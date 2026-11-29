@@ -32,6 +32,11 @@ bun run --cwd app server
   one-time `/v1/pairings/accept`.
 - `OBOT_PUBLIC_URL` is advertised in pairing QR links. Set it to the DNS name or
   overlay address the client will use; the default is loopback.
+- `OBOT_VAULT_KEY` is a 32-byte base64 key for sealed credentials. Without it,
+  obot creates `vault.key` (0600) beside the database on first boot. Back up the
+  key with the database; a copied database without the key cannot decrypt stored
+  secrets. Keep the key out of the database directory in production, for example
+  via a secret manager or a separate volume.
 - TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.
   obot speaks plain HTTP and expects the proxy to terminate TLS.
 

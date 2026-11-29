@@ -28,9 +28,9 @@ import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
-  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, ChatMessage, Consolidation, Envelope, EntryId,
+  Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, ChatMessage, Consolidation, Credential, Envelope, EntryId,
   ErrorCode, FeedItem, Health, Input, Note, Page, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session,
-  Source, Task, Token, Trigger, Workspace, WorkspaceId,
+  Source, Task, Token, TokenScope, Trigger, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -517,9 +517,10 @@ const LOCAL_OWNER_TOKEN: Token = {
 };
 
 function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
-  if (!cfg.authRequired && !cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
   const secret = bearer(req) ?? url.searchParams.get("token") ?? undefined;
-  if (!secret) return { ok: false };
+  // An explicit token is always resolved, even when auth is optional. Falling
+  // back to the local owner on an unknown token would silently ignore scopes.
+  if (!secret) return cfg.authRequired || cfg.token ? { ok: false } : { ok: true, token: LOCAL_OWNER_TOKEN };
   if (cfg.token && secret === cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
   const token = ledger.tokenBySecret(secret);
   if (token) return { ok: true, token };
@@ -539,6 +540,10 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
       lastUsedAt: device.lastSeenAt,
     },
   };
+}
+
+function tokenHasScope(token: Token | undefined, scope: TokenScope): boolean {
+  return Boolean(token && (token.scopes.includes(scope) || token.scopes.includes("admin")));
 }
 
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
@@ -1724,7 +1729,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
       const requiresSignature = Boolean(source?.config?.requireSignature) || req.headers.has("webhook-signature");
       if (requiresSignature) {
         if (!source) return apiError("unauthorized", "Unknown source for signature verification", 401);
-        const check = verifyStandardWebhook(source.credential, req.headers, raw);
+        const check = verifyStandardWebhook(ledger.resolveCredential(source.credential) ?? "", req.headers, raw);
         if (!check.ok) return apiError("unauthorized", check.reason ?? "Invalid webhook signature", 401);
       }
       const disposition = await ambient.intake(envelopeFromCloudEvent(cloud, workspace.id), workspace.id);
@@ -1803,6 +1808,38 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   }
 
   // ───────── authority ─────────
+
+  if (path === "/v1/credentials" && method === "GET") {
+    if (!tokenHasScope(auth?.token, "secrets")) return apiError("forbidden", "The secrets scope is required", 403);
+    return json(ledger.listCredentials());
+  }
+  const credentialMatch = /^\/v1\/credentials\/([^/]+)$/.exec(path);
+  if (credentialMatch && (method === "PUT" || method === "DELETE")) {
+    if (!tokenHasScope(auth?.token, "secrets")) return apiError("forbidden", "The secrets scope is required", 403);
+    const id = decodeURIComponent(credentialMatch[1]!);
+    if (!/^cred_[A-Za-z0-9_-]+$/.test(id)) return apiError("bad_request", "Credential ids start with cred_", 400);
+    if (method === "DELETE") {
+      const result = ledger.deleteCredential(id);
+      if (result.inUse) return apiError("conflict", "Credential is used by a source", 409, { source: result.inUse });
+      if (!result.removed) return apiError("not_found", "Credential not found", 404);
+      flush();
+      return json({ removed: true });
+    }
+    const body = await readBody(req);
+    if (!body || typeof body.name !== "string" || typeof body.kind !== "string" || typeof body.secret !== "string" || !body.secret) {
+      return apiError("bad_request", "name, kind and a non-empty secret are required", 400);
+    }
+    if (body.agent !== undefined && typeof body.agent !== "string") return apiError("bad_request", "agent must be an id", 400);
+    const credential = ledger.putCredential({
+      id: id as Credential["id"],
+      name: body.name.trim(),
+      kind: body.kind.trim(),
+      ...(typeof body.agent === "string" && body.agent ? { agent: body.agent as Agent["id"] } : {}),
+      secret: body.secret,
+    });
+    flush();
+    return json(credential);
+  }
 
   if (path === "/v1/grants" && method === "GET") {
     return json(ledger.listGrants((url.searchParams.get("agent") ?? undefined) as Agent["id"] | undefined));

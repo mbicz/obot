@@ -290,6 +290,43 @@ async function main(): Promise<void> {
   check("the audit list filters by trust",
     Array.isArray(auditOwner.data) && (auditOwner.data as Array<{ trust: string }>).every((entry) => entry.trust === "owner"));
 
+  // 3a. secrets live in an encrypted vault and never come back out.
+  const credentialId = `cred_e2e_${nonce.toLowerCase()}`;
+  const stored = await fetch(`${api}/v1/credentials/${credentialId}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "E2E hook", kind: "webhook", secret: "whsec_e2e_secret" }),
+  });
+  const storedCredential = await stored.json();
+  check("the vault stores a credential and returns metadata only",
+    stored.status === 200 && storedCredential.id === credentialId
+      && /^sha256:/.test(storedCredential.fingerprint)
+      && !JSON.stringify(storedCredential).includes("whsec_e2e_secret"),
+    `status=${stored.status}`);
+  const listedCredentials = await get("/v1/credentials");
+  check("the credential list never returns a secret",
+    listedCredentials.data.some((item: { id: string }) => item.id === credentialId)
+      && !JSON.stringify(listedCredentials).includes("whsec_e2e_secret"));
+
+  const credentialSource = await post("/v1/sources", {
+    workspace: ws.id, plugin: "webhook", credential: credentialId,
+  });
+  check("a source can reference a credential id", credentialSource.status === 201, String(credentialSource.status));
+  const blockedCredential = await fetch(`${api}/v1/credentials/${credentialId}`, { method: "DELETE" });
+  check("a credential in use cannot be deleted", blockedCredential.status === 409, String(blockedCredential.status));
+  await fetch(`${api}/v1/sources/${credentialSource.data.id}`, { method: "DELETE" });
+  const removedCredential = await fetch(`${api}/v1/credentials/${credentialId}`, { method: "DELETE" });
+  check("an unused credential can be deleted",
+    removedCredential.status === 200 && (await removedCredential.json() as { removed?: boolean }).removed === true);
+
+  const readToken = await post("/v1/tokens", {
+    name: "read-only", kind: "owner", scopes: ["read"], workspaces: "*",
+  });
+  const forbiddenSecrets = await fetch(`${api}/v1/credentials`, {
+    headers: { authorization: `Bearer ${readToken.data.secret}` },
+  });
+  check("the secrets scope is required for the vault", forbiddenSecrets.status === 403, String(forbiddenSecrets.status));
+
   // 3b. onboarding can seed a complete demo workspace.
   const demo = await post("/v1/bootstrap", { name: "Demo E2E", demo: true });
   check("bootstrap creates a demo workspace",

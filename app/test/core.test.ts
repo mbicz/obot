@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { PairingError, PairingService, deriveClientKey, open, proofFor, seal } f
 import { SealedChannel, parseSealedRequest, parseWireFrame } from "../server/sealed.ts";
 import { DISCOVERY_KEYS, discoveryRecord } from "../server/discovery.ts";
 import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
+import { SecretVault } from "../server/vault.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -171,13 +172,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials"]) {
       expect(names).toContain(name);
     }
   });
@@ -1794,6 +1795,59 @@ describe("demo seed", () => {
     expect(seed.notes.every((note) => note.cites.length > 0)).toBe(true);
     expect(ledger.listAttention({ workspace: seed.workspace.id, state: "open" }).data.length).toBeGreaterThan(0);
     expect(ledger.listTriggers({ workspace: seed.workspace.id }).data.some((trigger) => trigger.kind === "schedule")).toBe(true);
+  });
+});
+
+describe("credential vault", () => {
+  test("a secret is sealed with AAD and the keyfile is private", () => {
+    const dir = tmp();
+    const keyFile = join(dir, "vault.key");
+    const vault = new SecretVault({ keyFile });
+    const sealed = vault.seal("cred_a", "s3cret-value");
+    expect(sealed.startsWith("v1:")).toBe(true);
+    expect(sealed.includes("s3cret")).toBe(false);
+    expect(vault.open("cred_a", sealed)).toBe("s3cret-value");
+    // The record id is authenticated, so moving the ciphertext fails.
+    expect(() => vault.open("cred_b", sealed)).toThrow();
+    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    // A restart with the same keyfile opens the previous value.
+    expect(new SecretVault({ keyFile }).open("cred_a", sealed)).toBe("s3cret-value");
+  });
+
+  test("the ledger stores credentials sealed and returns metadata only", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const credential = ledger.putCredential({ name: "Hook", kind: "webhook", secret: "whsec-top-secret" });
+    expect(credential.id).toMatch(/^cred_/);
+    expect(credential.fingerprint).toMatch(/^sha256:[a-f0-9]{32}$/);
+    expect(credential.rotatedAt).toBeUndefined();
+    expect(ledger.listCredentials().data).toEqual([credential]);
+    expect(ledger.credentialSecret(credential.id)).toBe("whsec-top-secret");
+    expect(ledger.resolveCredential(credential.id)).toBe("whsec-top-secret");
+    expect(ledger.resolveCredential("legacy-plain-secret")).toBe("legacy-plain-secret");
+    expect(ledger.resolveCredential("cred_missing")).toBeUndefined();
+
+    // Neither the database nor the API surface contains the plaintext.
+    const raw = readFileSync(join(dir, "obot.db")).toString("latin1");
+    expect(raw.includes("whsec-top-secret")).toBe(false);
+    expect(JSON.stringify(ledger.listCredentials())).not.toContain("whsec-top-secret");
+
+    const rotated = ledger.putCredential({
+      id: credential.id, name: "Hook", kind: "webhook", secret: "whsec-rotated",
+    });
+    expect(rotated.fingerprint).not.toBe(credential.fingerprint);
+    expect(rotated.rotatedAt).toBeDefined();
+    expect(ledger.credentialSecret(credential.id)).toBe("whsec-rotated");
+
+    // A source reference blocks deletion until the source is gone.
+    const ws = ledger.createWorkspace("Vault", "app");
+    const source = ledger.createSource({
+      workspace: ws.id, plugin: "webhook", credential: credential.id,
+    });
+    expect(ledger.deleteCredential(credential.id)).toEqual({ removed: false, inUse: source.id });
+    expect(ledger.deleteSource(source.id)).toBe(true);
+    expect(ledger.deleteCredential(credential.id)).toEqual({ removed: true });
+    expect(ledger.deleteCredential(credential.id)).toEqual({ removed: false });
   });
 });
 

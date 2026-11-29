@@ -41,6 +41,12 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Credentials live in an AES-256-GCM vault: `/v1/credentials` stores metadata
+  and ciphertext, requires the `secrets` scope, and refuses to delete a
+  credential that a source still references. The key comes from
+  `OBOT_VAULT_KEY` or a 0600 keyfile beside the database.
+- An explicit bearer token is always resolved, even when auth is optional, so
+  an unknown token can no longer fall back to the local owner.
 - Completion evidence: a plugin can attach `observation` to a context item;
   `ledger.recordObservation` writes task observations for matching contracts
   and branches. The `github` plugin maps green checks, approvals and merges,
