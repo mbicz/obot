@@ -9638,6 +9638,38 @@
       }
     },
     {
+      "name": "get_rooms_by_id_presence",
+      "description": "GET /v1/rooms/{id}/presence: Derived presence: who is speaking or working in the room right now.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/RoomId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_room": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RoomId": {
+            "$ref": "#/$defs/Id_room"
+          }
+        }
+      }
+    },
+    {
       "name": "get_rooms_by_id_chat",
       "description": "GET /v1/rooms/{id}/chat: Room conversation history.",
       "inputSchema": {

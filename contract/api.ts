@@ -4,7 +4,7 @@ import type { Brief, Consolidation, Entry, EntryKind, Note, RecallHit } from "./
 import type { ServerEvent, ServerEventType } from "./events";
 import type { Envelope, EventDisposition, Firing, Source, Trigger } from "./intake";
 import type { AgentFile, ExportJob, Health, OutboundWebhook, Runner, RuntimeInfo, Token, TokenScope, Usage } from "./ops";
-import type { Attention, ChatMessage, Delivery, FeedItem, Room } from "./people";
+import type { Attention, ChatMessage, Delivery, FeedItem, Presence, Room } from "./people";
 import type {
   ActionId, AgentId, AttentionId, ConsolidationId, CredentialId, DeliveryId, EntryId, ExportId, GrantId, Instant,
   InputId, KnowledgeId, ListQuery, NoteId, Page, PolicyId, RoleId, RoomId, RunId, RunnerId, Scope, Seq, SkillId, SourceId,
@@ -319,6 +319,8 @@ export interface ControlApi {
   "PATCH /v1/rooms/{id}": { path: { id: RoomId }; body: { name?: string; lead?: AgentId; members?: AgentId[] }; res: Room };
   /** Delete a room; its messages stay in the ledger. @req HUM-3 @scope write @limit write */
   "DELETE /v1/rooms/{id}": { path: { id: RoomId }; res: { removed: boolean } };
+  /** Derived presence: who is speaking or working in the room right now. @req HUM-3 @scope read @limit read */
+  "GET /v1/rooms/{id}/presence": { path: { id: RoomId }; res: Presence };
   /** Room conversation history. @req HUM-3 @scope read @limit read */
   "GET /v1/rooms/{id}/chat": { path: { id: RoomId }; query: ListQuery & { after?: Seq }; res: Page<ChatMessage> };
   /** Send a message into one room. @req HUM-3 IDN-1 @scope write @limit write */

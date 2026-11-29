@@ -541,6 +541,19 @@ try {
       triggers.data.some((trigger) => trigger.kind === "check" && trigger.reason.includes("campervan")));
     await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 15_000, "profile turn complete");
 
+    // Presence is derived on the server from the live turn, so a member shows
+    // as speaking only while the reply is generating.
+    check("studio shows quiet presence when nobody is replying",
+      (document.querySelector('[data-testid="room-presence"]')?.textContent ?? "").includes("quiet"));
+    nativeSet(roomInput, "SLOW-STUDIO presence probe");
+    document.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.click();
+    await waitFor(() => (document.querySelector('[data-testid="room-presence"]')?.textContent ?? "").includes("speaking"), 15_000, "presence speaking");
+    check("studio shows the member who is speaking",
+      Boolean(document.querySelector('[data-testid="room-speaking"]')));
+    await waitFor(() => !document.querySelector('[data-testid="chat-stop"]'), 20_000, "presence turn complete");
+    await waitFor(() => (document.querySelector('[data-testid="room-presence"]')?.textContent ?? "").includes("quiet"), 10_000, "presence quiet again");
+    check("studio clears presence when the turn ends", true);
+
     // Memory is a graph. `me`, `owner`, `person` are all just roots; the server
     // does not hardcode any of them.
     document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();

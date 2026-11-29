@@ -69,6 +69,20 @@ export interface Room {
   updatedAt: Instant;
 }
 
+/**
+ * Who is in a room right now. Membership is durable; presence is derived from
+ * live turns and runs and is never stored. @req HUM-3
+ */
+export interface Presence {
+  room: RoomId;
+  workspace: WorkspaceId;
+  /** Members generating a reply at this instant. */
+  speaking: AgentId[];
+  /** Members with a live run. */
+  working: AgentId[];
+  at: Instant;
+}
+
 /** How a message entered the room. Channels are plugins, not core kinds. */
 export type MessageVia = "web" | "api" | `channel:${string}`;
 

@@ -1303,6 +1303,15 @@ export class Ledger {
     return rows.map((r) => this.toRun(r));
   }
 
+  /** Tasks with a non-ended run, used for derived presence. */
+  tasksWithLiveRuns(workspace: WorkspaceId): Task[] {
+    const rows = this.db.query(
+      `SELECT DISTINCT tasks.* FROM runs JOIN tasks ON tasks.id = runs.task
+       WHERE runs.state != 'ended' AND tasks.workspace = ?`,
+    ).all(workspace) as TaskRow[];
+    return rows.map((row) => this.toTask(row));
+  }
+
   stuckRuns(stuckAfterMs: number, at = Date.now()): Run[] {
     const rows = this.db.query("SELECT * FROM runs WHERE state IN ('starting','working','idle')").all() as RunRow[];
     return rows.map((r) => this.toRun(r)).filter((r) => {

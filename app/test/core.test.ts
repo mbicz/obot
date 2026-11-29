@@ -261,6 +261,79 @@ describe("budgets", () => {
   });
 });
 
+describe("room presence and membership", () => {
+  test("presence shows a member only while their reply is live", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    let release: (() => void) | undefined;
+    let open = false;
+    const gated: InferenceProvider = {
+      ...provider,
+      reply: async () => {
+        // The first call parks until the assertion has seen the speaker; later
+        // calls (an auto-join reply) return immediately.
+        if (!open) await new Promise<void>((resolve) => { release = resolve; });
+        return { text: "slow answer", ms: 1 };
+      },
+    };
+    const chat = new ChatService(ledger, gated);
+    const ws = ledger.createWorkspace("Presence", "app");
+    const coder = ledger.createAgent({ workspace: ws.id, name: "Coder", soul: "Ship code." });
+    const room = ledger.createRoom({ workspace: ws.id, name: "Build", members: [ws.coordinator, coder.id] });
+
+    const idle = chat.presence(room.id)!;
+    expect(idle).toMatchObject({ room: room.id, workspace: ws.id, speaking: [], working: [] });
+
+    const turn = chat.submit({ id: "in_presence", workspace: ws.id, room: room.id, text: "@coder ship it", via: "api" });
+    // The provider is gated, so the speaker is observable mid-turn.
+    for (let attempt = 0; attempt < 50 && chat.presence(room.id)!.speaking.length === 0; attempt += 1) {
+      await Bun.sleep(5);
+    }
+    expect(chat.presence(room.id)!.speaking).toEqual([coder.id]);
+    open = true;
+    release?.();
+    await turn;
+    expect(chat.presence(room.id)!.speaking).toEqual([]);
+    expect(chat.presence("room_missing" as never)).toBeUndefined();
+  });
+
+  test("a removed member stops speaking and a non-member mention is ignored", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    let speakers: string[] = [];
+    const named: InferenceProvider = {
+      ...provider,
+      reply: async (turns) => {
+        const system = turns.find((turn) => turn.role === "system")?.text ?? "";
+        speakers.push(/Reply as ([^.]+)\./.exec(system)?.[1] ?? "unknown");
+        return { text: "ack", ms: 1 };
+      },
+    };
+    const chat = new ChatService(ledger, named);
+    const ws = ledger.createWorkspace("Membership", "app");
+    const coder = ledger.createAgent({ workspace: ws.id, name: "Coder", soul: "Ship code." });
+    // The coder leads, so an auto-join does not add the coordinator on the first turn.
+    const room = ledger.createRoom({ workspace: ws.id, name: "Build", members: [ws.coordinator, coder.id], lead: coder.id });
+
+    await chat.submit({ id: "in_member_1", workspace: ws.id, room: room.id, text: "@coder take this", via: "api" });
+    expect(speakers).toEqual(["Coder"]);
+
+    // Leave: the whole-list patch drops the coder. A mention must not revive them.
+    const afterLeave = ledger.updateRoom(room.id, { members: [ws.coordinator] })!;
+    expect(afterLeave.members).toEqual([ws.coordinator]);
+    expect(afterLeave.lead).toBe(ws.coordinator);
+    speakers = [];
+    await chat.submit({ id: "in_member_2", workspace: ws.id, room: room.id, text: "@coder still there?", via: "api" });
+    expect(speakers).toEqual(["Coordinator"]);
+
+    // An agent from another workspace cannot join, so it can never speak here.
+    const other = ledger.createWorkspace("Elsewhere", "app");
+    const foreign = ledger.createAgent({ workspace: other.id, name: "Intruder", soul: "Nope." });
+    const joined = ledger.updateRoom(room.id, { members: [ws.coordinator, foreign.id] })!;
+    expect(joined.members).toEqual([ws.coordinator]);
+  });
+});
+
 describe("outbox", () => {
   const event = (seq: number): ServerEvent => ({
     type: "task.updated", seq: seq as ServerEvent["seq"], task: { id: "tsk_1" } as never,

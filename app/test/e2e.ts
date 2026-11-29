@@ -411,6 +411,37 @@ async function main(): Promise<void> {
   check("reply carries a markdown card", reply.cards?.[0]?.kind === "markdown");
   console.log(`    inference ${elapsed}ms provider=litellm reply=${JSON.stringify(reply.text.slice(0, 140))}`);
 
+  // 6b. derived presence: a member is speaking only while the reply generates.
+  // A separate workspace keeps this probe out of the main chat history.
+  const presenceWs = (await post("/v1/workspaces", { name: "Presence E2E", kind: "app" })).data;
+  const presenceRooms = await get(`/v1/rooms?workspace=${presenceWs.id}`);
+  const presenceLobby = presenceRooms.data[0];
+  const slowId = `in_presence_${nonce.toLowerCase()}`;
+  const slowTurn = fetch(`${api}/v1/workspaces/${presenceWs.id}/chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: slowId, text: "E2E-SLOW presence probe", via: "api" }),
+  });
+  const speakingSeen = await (async () => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const presence = await get(`/v1/rooms/${presenceLobby.id}/presence`);
+      if (presence.speaking?.length > 0) return presence;
+      await Bun.sleep(50);
+    }
+    return undefined;
+  })();
+  check("presence reports the speaking member mid-turn",
+    Array.isArray(speakingSeen?.speaking) && speakingSeen!.speaking.length === 1, JSON.stringify(speakingSeen?.speaking));
+  check("presence is scoped to the room and workspace",
+    speakingSeen?.room === presenceLobby.id && speakingSeen?.workspace === presenceWs.id);
+  const slowDone = await slowTurn;
+  check("the slow turn still answers", slowDone.status === 200, String(slowDone.status));
+  const quiet = await get(`/v1/rooms/${presenceLobby.id}/presence`);
+  check("presence is empty after the turn ends", quiet.speaking.length === 0, JSON.stringify(quiet.speaking));
+  const missingPresence = await fetch(`${api}/v1/rooms/room_missing/presence`);
+  check("presence for an unknown room is a 404", missingPresence.status === 404);
+
   // 7. history + feed projections
   const history = await get(`/v1/workspaces/${ws.id}/chat`);
   check("history has owner + coordinator turns", history.data.length === 2, `count=${history.data.length}`);
@@ -428,7 +459,12 @@ async function main(): Promise<void> {
   const replayFull = await readSseUntil(`${api}/v1/stream?after=0`, {}, (t) => t.includes("event: entry.appended") && t.includes("event: feed.item"));
   check("after= replay returns both ledger events", replayFull.includes("event: entry.appended") && replayFull.includes("event: feed.item"));
   const replayResume = await readSseUntil(`${api}/v1/stream`, { "Last-Event-ID": String(Math.max(1, Number(sseId) - 1)) }, (t) => t.includes("event: feed.item"));
-  check("Last-Event-ID resume skips earlier events", replayResume.includes("event: feed.item") && !replayResume.includes("event: entry.appended"));
+  // The presence probe publishes its own events, so compare sequence numbers
+  // instead of assuming what the earlier stream contained.
+  const resumeIds = [...replayResume.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]));
+  check("Last-Event-ID resume starts at the requested seq",
+    replayResume.includes("event: feed.item") && resumeIds.every((id) => id >= Number(sseId) - 1),
+    `ids=${resumeIds.slice(0, 4).join(",")} after=${sseId}`);
 
   ac.abort();
   await sseTask.catch(() => {});

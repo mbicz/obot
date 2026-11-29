@@ -1047,6 +1047,12 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     }
   }
 
+  const roomPresenceMatch = /^\/v1\/rooms\/([^/]+)\/presence$/.exec(path);
+  if (roomPresenceMatch && method === "GET") {
+    const presence = chatService.presence(decodeURIComponent(roomPresenceMatch[1]!) as RoomId);
+    return presence ? json(presence) : apiError("not_found", "Room not found", 404);
+  }
+
   const chatInterruptMatch = /^\/v1\/workspaces\/([^/]+)\/chat:interrupt$/.exec(path);
   if (chatInterruptMatch && method === "POST") {
     const ws = decodeURIComponent(chatInterruptMatch[1]!) as WorkspaceId;

@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Room presence: `GET /v1/rooms/{id}/presence` reports the members speaking or
+  working right now, derived from live turns and runs; joins and leaves stay a
+  membership patch, mentions only reach members, and the Studio roster shows a
+  speaking chip.
 - Outbound webhooks: registered endpoints receive every subscribed server
   event as a signed POST (`webhook-id`, `webhook-timestamp`,
   `webhook-signature`), queued before delivery, retried with backoff and

@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 82.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 83.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -78,7 +78,7 @@ engineering and a few contract operations.
 | 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
 | 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
 
-## E. Chat, rooms and streaming (8.5 / 10)
+## E. Chat, rooms and streaming (9.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -88,7 +88,7 @@ engineering and a few contract operations.
 | 44 | Mid-stream steering | ◐ | Abort + corrected turn; no live prefix injection |
 | 45 | Stop keeps the partial and resumes correctly | ✅ | `TurnCancelled`; core + studio e2e |
 | 46 | Multi-speaker rounds and `@handle` routing | ✅ | chat-service; e2e `replies=2` |
-| 47 | Room membership, presence, join/leave, ACL | ☐ | Membership exists; no presence/ACL |
+| 47 | Room membership, presence, join/leave, ACL | ✅ | `GET /v1/rooms/{id}/presence` (derived from live turns and runs); `PATCH` replaces membership = join/leave with workspace validation; mentions only reach members, a removed member stops speaking, the lead is re-picked; roster chip in Studio; unit, app and Studio e2e |
 | 48 | Image input parity across provider and UI | ✅ | attachments; provider content parts; studio e2e |
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
@@ -97,7 +97,7 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 152 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 155 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -142,13 +142,13 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 81 | All 144 operations wired or deprecated | ◐ | 133 route-matched; config repo, templates, policies and proposals remain |
+| 81 | All 145 operations wired or deprecated | ◐ | 134 route-matched; config repo, templates, policies and proposals remain |
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 120 tests / 7,346 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 119 checks |
-| 87 | Studio e2e covers every page | ◐ | 152 checks; not every panel |
+| 85 | Deterministic unit test per service | ✅ | 122 tests / 7,355 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 124 checks |
+| 87 | Studio e2e covers every page | ◐ | 155 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–106 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–107 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36, 37). Next: room presence (47), empty/loading states (60), contract ops (81, 82), identity key in the keychain (80).
+   proposals (35, 36, 37). Next: empty/loading states (60), contract ops (81, 82), identity key in the keychain (80).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  Agent, AgentId, ChatMessage, RoleId, Room, RoomId, ServerEvent, Task, WorkspaceId,
+  Agent, AgentId, ChatMessage, Presence, RoleId, Room, RoomId, ServerEvent, Task, WorkspaceId,
 } from "../../contract/index.ts";
 import { CommandConflict, Ledger, agentSlug, hash, newId } from "./ledger.ts";
 import { COORDINATOR_SOUL, extractImages, type InferenceProvider, type Turn } from "./providers.ts";
@@ -119,6 +119,8 @@ export class ChatService {
   readonly #active = new Map<string, number>();
   /** The turn currently generating in each workspace, if any. */
   readonly #live = new Map<RoomId, ActiveTurn>();
+  /** Agents generating a reply per room, for derived presence. */
+  readonly #speaking = new Map<RoomId, Set<AgentId>>();
   onEvents?: (events: ServerEvent[]) => void;
   /** Ephemeral text deltas for an open room stream; the ledger stays durable. */
   onDelta?: (room: RoomId, delta: string, agent: AgentId) => void;
@@ -142,6 +144,27 @@ export class ChatService {
     /** Cheaper model that answers once a budget crosses its warn threshold. */
     private readonly small?: InferenceProvider,
   ) {}
+
+  /**
+   * Derived presence: speaking comes from live turns, working from live runs.
+   * Only current members appear; leaving a room removes you from presence too.
+   */
+  presence(room: RoomId): Presence | undefined {
+    const row = this.ledger.getRoom(room);
+    if (!row) return undefined;
+    const members = new Set(row.members);
+    const speaking = [...(this.#speaking.get(room) ?? [])].filter((id) => members.has(id));
+    const working = this.ledger.tasksWithLiveRuns(row.workspace)
+      .filter((task) => members.has(task.agent))
+      .map((task) => task.agent);
+    return {
+      room: row.id,
+      workspace: row.workspace,
+      speaking,
+      working: [...new Set(working)],
+      at: new Date().toISOString(),
+    };
+  }
 
   /** Stop the live turn in a workspace. Returns idle when there is nothing to stop. */
   async interrupt(input: { workspace: WorkspaceId; room: RoomId; turnId?: string }): Promise<{ status: "idle" | "stopped"; turnId?: string; partial?: string }> {
@@ -496,6 +519,9 @@ export class ChatService {
     const row = this.ledger.getRoom(room);
     if (!row) throw new Error("unknown room");
     this.#active.set(agent.id, (this.#active.get(agent.id) ?? 0) + 1);
+    const speaking = this.#speaking.get(room) ?? new Set<AgentId>();
+    speaking.add(agent.id);
+    this.#speaking.set(room, speaking);
     try {
       const history = this.ledger.chatTail(row.workspace, 24, room).data;
       const roster = row.members.map((id) => this.ledger.getAgent(id)).filter((entry): entry is Agent => Boolean(entry)).map((entry) => {
@@ -567,6 +593,9 @@ export class ChatService {
       const remaining = (this.#active.get(agent.id) ?? 1) - 1;
       if (remaining <= 0) this.#active.delete(agent.id);
       else this.#active.set(agent.id, remaining);
+      const set = this.#speaking.get(room);
+      set?.delete(agent.id);
+      if (set && set.size === 0) this.#speaking.delete(room);
     }
   }
 

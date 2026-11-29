@@ -26,6 +26,7 @@ import type {
   Delivery,
   NotificationPrefs,
   OutboundWebhook,
+  Presence,
   Usage,
   TriggerAction,
   Workspace,
@@ -316,6 +317,10 @@ export class ApiClient {
 
   usage(workspace?: WorkspaceId): Promise<Usage> {
     return this.get<Usage>(`/v1/usage${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ""}`);
+  }
+
+  presence(room: string): Promise<Presence> {
+    return this.get<Presence>(`/v1/rooms/${encodeURIComponent(room)}/presence`);
   }
 
   webhooks(): Promise<Page<OutboundWebhook>> {

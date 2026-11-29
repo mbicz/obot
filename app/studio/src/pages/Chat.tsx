@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ResponsePartKind, TurnState, type ActiveTurn, type ChatState, type RootState, type Turn } from "@microsoft/agent-host-protocol";
-import type { Agent, ChatMemory, ChatMessage, Room, RoomId, Workspace } from "../../../../contract/index.ts";
+import type { Agent, ChatMemory, ChatMessage, Presence, Room, RoomId, Workspace } from "../../../../contract/index.ts";
 import { ApiFailure, type ApiClient, wsToken } from "../api.ts";
 import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ahp.ts";
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
@@ -72,6 +72,25 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
     setAgents(agentPage.data);
   };
   const polling = usePolling(load, 5000, [workspace.id]);
+  // Presence is derived on the server from live turns and runs, so it is polled
+  // faster than history and never blocks the transcript.
+  const [presence, setPresence] = useState<Presence>();
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const next = await api.presence(room.id);
+        if (!cancelled) setPresence(next);
+      } catch {
+        if (!cancelled) setPresence(undefined);
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), 2_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [api, room.id]);
+  const speaking = new Set(presence?.speaking ?? []);
+  const speakingNames = members.filter((agent) => speaking.has(agent.id)).map((agent) => agent.name);
 
   useEffect(() => {
     setHistory([]); setPending(undefined); setError(undefined); setStreamed([]);
@@ -384,6 +403,9 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
           <div className="room-title">
             <h2>{room.name}</h2>
             <span className="meta-faint">{members.length} {members.length === 1 ? "bot" : "bots"} · {coordinator} leads</span>
+            <span className="meta-faint" data-testid="room-presence" aria-live="polite">
+              {speakingNames.length > 0 ? `${speakingNames.join(", ")} speaking` : presence?.working.length ? `${presence.working.length} working` : "quiet"}
+            </span>
           </div>
           <div className="room-people">
             <details className="room-roster" data-testid="room-roster">
@@ -403,6 +425,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
                       <span className="room-person-main">
                         <strong>{agent.name}</strong>
                         <span>@{agent.chat.handles[0] ?? agent.id}</span>
+                        {speaking.has(agent.id) && <span className="presence-chip" data-testid="room-speaking">speaking</span>}
                       </span>
                     </button>
                     <button

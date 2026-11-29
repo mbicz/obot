@@ -23,6 +23,8 @@ export function startInferenceStub(): InferenceStub {
         return new Response("not found", { status: 404 });
       }
       const body = await req.text();
+      // A slow turn lets the e2e observe derived presence mid-reply.
+      if (body.includes("E2E-SLOW")) await Bun.sleep(3_000);
       const text = body.match(NONCE)?.at(-1) ?? "OK";
       let stream = false;
       try {

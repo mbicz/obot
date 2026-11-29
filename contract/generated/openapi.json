@@ -4625,7 +4625,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-11410-11486-api.ts-11404-11487-api.ts-11399-11487-api.ts-11355-11489-api.ts-11215-11490-api.ts-1163-32073-api.ts-0-32120"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-11420-11496-api.ts-11414-11497-api.ts-11409-11497-api.ts-11365-11499-api.ts-11225-11500-api.ts-1173-32269-api.ts-0-32316"
                 }
               }
             }
@@ -9086,7 +9086,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-20675-20718-api.ts-20669-20719-api.ts-20664-20719-api.ts-20602-20721-api.ts-20454-20722-api.ts-1163-32073-api.ts-0-32120"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-20685-20728-api.ts-20679-20729-api.ts-20674-20729-api.ts-20612-20731-api.ts-20464-20732-api.ts-1173-32269-api.ts-0-32316"
                 }
               }
             }
@@ -12680,6 +12680,68 @@
         ],
         "x-obot-scope": "write",
         "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/rooms/{id}/presence": {
+      "get": {
+        "operationId": "get_rooms_by_id_presence",
+        "summary": "Derived presence: who is speaking or working in the room right now",
+        "description": "Derived presence: who is speaking or working in the room right now.",
+        "tags": [
+          "rooms"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoomId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "HUM-3"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
       }
     },
     "/v1/rooms/{id}/chat": {
@@ -17010,7 +17072,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-11410-11486-api.ts-11404-11487-api.ts-11399-11487-api.ts-11355-11489-api.ts-11215-11490-api.ts-1163-32073-api.ts-0-32120": {
+      "Page_structure-api.ts-11420-11496-api.ts-11414-11497-api.ts-11409-11497-api.ts-11365-11499-api.ts-11225-11500-api.ts-1173-32269-api.ts-0-32316": {
         "type": "object",
         "properties": {
           "data": {
@@ -18971,7 +19033,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-20675-20718-api.ts-20669-20719-api.ts-20664-20719-api.ts-20602-20721-api.ts-20454-20722-api.ts-1163-32073-api.ts-0-32120": {
+      "Page_structure-api.ts-20685-20728-api.ts-20679-20729-api.ts-20674-20729-api.ts-20612-20731-api.ts-20464-20732-api.ts-1173-32269-api.ts-0-32316": {
         "type": "object",
         "properties": {
           "data": {
@@ -19835,6 +19897,42 @@
           "data"
         ],
         "description": "Cursor page."
+      },
+      "Presence": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          },
+          "speaking": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Members generating a reply at this instant."
+          },
+          "working": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Members with a live run."
+          },
+          "at": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "room",
+          "workspace",
+          "speaking",
+          "working",
+          "at"
+        ],
+        "description": "Who is in a room right now. Membership is durable; presence is derived from live turns and runs and is never stored."
       },
       "Page_Delivery": {
         "type": "object",
