@@ -14,8 +14,9 @@ import { FeedPage } from "./pages/Feed.tsx";
 import { WelcomePage } from "./pages/Welcome.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
 import { SkillsPage } from "./pages/Skills.tsx";
+import { AuditPage } from "./pages/Audit.tsx";
 
-type Page = "room" | "agents" | "memory" | "skills" | "activity" | "attention" | "tasks" | "schedules" | "settings";
+type Page = "room" | "agents" | "memory" | "skills" | "activity" | "attention" | "tasks" | "schedules" | "audit" | "settings";
 
 type NavItem = { id: Page; label: string; icon: Parameters<typeof Icon>[0]["name"] };
 
@@ -36,6 +37,7 @@ const SECONDARY: NavItem[] = [
   { id: "activity", label: "Activity", icon: "activity" },
   { id: "attention", label: "Needs you", icon: "attention" },
   { id: "schedules", label: "Schedules", icon: "clock" },
+  { id: "audit", label: "Audit", icon: "task" },
 ];
 
 const NAV = [...PRIMARY, ...SECONDARY];
@@ -335,6 +337,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           {workspace && page === "attention" && <AttentionPage api={api} workspace={workspace} onOpenTask={openTask} />}
           {workspace && page === "tasks" && <TasksPage api={api} workspace={workspace} selectedTask={taskFocus} onSelectTask={setTaskFocus} epoch={epoch} onChanged={refresh} />}
           {workspace && page === "schedules" && <SchedulesPage api={api} workspace={workspace} epoch={epoch} onChanged={refresh} />}
+          {workspace && page === "audit" && <AuditPage api={api} workspace={workspace} />}
           {page === "settings" && <SettingsPage api={api} ahpUrl={sessionUrl} ahpStatus={ahpStatus} epoch={epoch} workspace={workspace} onWorkspaceCreated={(created) => { setWorkspaces((current) => [...current, created]); setWorkspaceId(created.id); }} />}
         </div>
       </main>

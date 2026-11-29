@@ -275,6 +275,21 @@ async function main(): Promise<void> {
   const unsafe = await post("/v1/query", { workspace: ws.id, sql: "DELETE FROM workspaces" });
   check("read-only query rejects a write", unsafe.status === 400, String(unsafe.status));
 
+  const decision = await post("/v1/entries", {
+    workspace: ws.id, kind: "decision", scope: { kind: "workspace" }, text: "Audit check",
+  });
+  check("the owner can append an audited decision", decision.status === 201, String(decision.status));
+  const audit = await get(`/v1/entries?workspace=${ws.id}&after=0&limit=50`);
+  check("the audit list returns ledger entries in sequence order",
+    Array.isArray(audit.data) && audit.data.length > 0 &&
+    (audit.data as Array<{ seq: number }>).every((entry, index, all) => index === 0 || entry.seq > all[index - 1]!.seq),
+    `entries=${audit.data?.length}`);
+  const auditOne = await get(`/v1/entries/${decision.data.id}`);
+  check("an audit entry is addressable by id", auditOne.id === decision.data.id && auditOne.digest.includes("Audit check"));
+  const auditOwner = await get(`/v1/entries?workspace=${ws.id}&trust=owner`);
+  check("the audit list filters by trust",
+    Array.isArray(auditOwner.data) && (auditOwner.data as Array<{ trust: string }>).every((entry) => entry.trust === "owner"));
+
   // 3b. onboarding can seed a complete demo workspace.
   const demo = await post("/v1/bootstrap", { name: "Demo E2E", demo: true });
   check("bootstrap creates a demo workspace",

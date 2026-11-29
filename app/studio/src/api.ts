@@ -6,6 +6,7 @@ import type {
   Attention,
   ChatMessage,
   Consolidation,
+  Entry,
   ExportJob,
   FeedItem,
   Health,
@@ -549,6 +550,15 @@ export class ApiClient {
 
   feed(workspace: WorkspaceId): Promise<Page<FeedItem>> {
     return this.get<Page<FeedItem>>(`/v1/feed?workspace=${encodeURIComponent(workspace)}`);
+  }
+
+  entries(workspace: WorkspaceId, options: { after?: number; kinds?: string[]; trust?: string; limit?: number } = {}): Promise<Page<Entry>> {
+    const params = new URLSearchParams({ workspace });
+    if (options.after) params.set("after", String(options.after));
+    if (options.kinds?.length) params.set("kinds", options.kinds.join(","));
+    if (options.trust) params.set("trust", options.trust);
+    if (options.limit) params.set("limit", String(options.limit));
+    return this.get<Page<Entry>>(`/v1/entries?${params.toString()}`);
   }
 
   chat(workspace: WorkspaceId): Promise<Page<ChatMessage>> {

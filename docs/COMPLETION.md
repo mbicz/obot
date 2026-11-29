@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-28: 75.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 76.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,12 +93,12 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (8.0 / 10)
+## F. Studio and desktop (8.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 118 checks |
-| 52 | Every page wired; no dead screens | ◐ | `Home.tsx`/`Feed.tsx` remain |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 120 checks |
+| 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
 | 55 | Responsive web / PWA install target | ✅ | `public/manifest.webmanifest`, `sw.js`, icon; `pwa.test.ts`; e2e serves both |
@@ -123,14 +123,14 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
-## H. Auth, isolation and operations (3.5 / 10)
+## H. Auth, isolation and operations (4.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; scoped tokens |
 | 72 | OAuth/OIDC for a hosted deployment | ☐ | Not started |
 | 73 | Organizations, roles, invitations | ☐ | Not started |
-| 74 | Audit view over ledger entries | ◐ | Ledger is the audit trail; no view |
+| 74 | Audit view over ledger entries | ✅ | `GET /v1/entries` filters + Studio Audit page; unit, app and Studio e2e |
 | 75 | Rate limit on unauthenticated routes | ✅ | `ratelimit.ts`; pairing accept 10/min |
 | 76 | Metrics and trace propagation | ✅ | `/v1/metrics`; ACP traceparent |
 | 77 | Budget enforcement and cost-aware routing | ◐ | Usage aggregation; no enforcement |
@@ -146,9 +146,9 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 103 tests / 7,231 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 86 checks |
-| 87 | Studio e2e covers every page | ◐ | 118 checks; not every panel |
+| 85 | Deterministic unit test per service | ✅ | 104 tests / 7,238 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 90 checks |
+| 87 | Studio e2e covers every page | ◐ | 120 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |

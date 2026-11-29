@@ -2565,6 +2565,35 @@ export class Ledger {
     return r ? this.toChat(r) : undefined;
   }
 
+  /** Audit view: ledger entries in sequence order with optional filters. */
+  listEntries(input: {
+    workspace: WorkspaceId;
+    after?: number;
+    kinds?: string[];
+    trust?: string;
+    limit?: number;
+  }): Entry[] {
+    const where = ["workspace = ?"];
+    const params: Array<string | number> = [input.workspace];
+    if (input.after !== undefined) {
+      where.push("seq > ?");
+      params.push(input.after);
+    }
+    if (input.kinds?.length) {
+      where.push(`kind IN (${input.kinds.map(() => "?").join(",")})`);
+      params.push(...input.kinds);
+    }
+    // Trust is derived from the actor at projection time, not stored in a
+    // column, so filter after mapping and read a wider batch when it is set.
+    const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+    params.push(input.trust ? 500 : limit);
+    const rows = this.db.query(
+      `SELECT * FROM entries WHERE ${where.join(" AND ")} ORDER BY seq ASC LIMIT ?`,
+    ).all(...params) as EntryRow[];
+    const entries = rows.map((r) => this.toEntry(r));
+    return input.trust ? entries.filter((entry) => entry.trust === input.trust).slice(0, limit) : entries;
+  }
+
   /** Recent ledger entries for a workspace, newest first. */
   recentEntries(workspace: WorkspaceId, limit = 100): Entry[] {
     const rows = this.db.query(

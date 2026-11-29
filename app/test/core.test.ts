@@ -181,6 +181,31 @@ describe("ledger contract", () => {
     }
   });
 
+  test("the audit list filters by sequence, kind and trust", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Audit", "app");
+    const first = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "one", scope: { kind: "workspace" },
+    });
+    const second = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "decision", actor: "owner", text: "two", scope: { kind: "workspace" },
+    });
+    const third = ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "agent:agt_x", text: "three", scope: { kind: "workspace" },
+    });
+
+    expect(ledger.listEntries({ workspace: ws.id }).map((entry) => entry.seq)).toEqual([first.seq, second.seq, third.seq]);
+    expect(ledger.listEntries({ workspace: ws.id, after: first.seq }).map((entry) => entry.id)).toEqual([second.id, third.id]);
+    expect(ledger.listEntries({ workspace: ws.id, kinds: ["observation"] }).map((entry) => entry.id)).toEqual([first.id, third.id]);
+    expect(ledger.listEntries({ workspace: ws.id, trust: "observed" }).map((entry) => entry.id)).toEqual([first.id, third.id]);
+    expect(ledger.listEntries({ workspace: ws.id, trust: "owner" }).map((entry) => entry.id)).toEqual([second.id]);
+    expect(ledger.listEntries({ workspace: ws.id, limit: 1 })).toHaveLength(1);
+    // Another workspace never leaks into the page.
+    const other = ledger.createWorkspace("Other", "app");
+    expect(ledger.listEntries({ workspace: other.id })).toHaveLength(0);
+  });
+
   test("owner tokens are hashed, resolvable and revocable", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);

@@ -36,6 +36,8 @@ the project aims at semantic versioning once 1.0 is tagged.
   row cap and `query_only` enforcement.
 - Memory proposals: staged consolidation adopt/reject/stale path is covered by
   a deterministic test.
+- `GET /v1/entries` returns the ledger in sequence order with kind and trust
+  filters; the Studio has an Audit page over it. The unused Home page is gone.
 
 ### Fixed
 

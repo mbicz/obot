@@ -935,6 +935,22 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     return json(page);
   }
 
+  if (path === "/v1/entries" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
+    if (!workspace) return apiError("bad_request", "workspace is required", 400);
+    const after = Number(url.searchParams.get("after") ?? 0);
+    const kinds = url.searchParams.getAll("kinds").flatMap((value) => value.split(",")).filter(Boolean);
+    const limit = Number(url.searchParams.get("limit") ?? 100);
+    const data = ledger.listEntries({
+      workspace,
+      ...(Number.isFinite(after) && after > 0 ? { after } : {}),
+      ...(kinds.length ? { kinds } : {}),
+      ...(url.searchParams.get("trust") ? { trust: url.searchParams.get("trust")! } : {}),
+      ...(Number.isFinite(limit) ? { limit } : {}),
+    });
+    return json({ data });
+  }
+
   if (path === "/v1/entries" && method === "POST") {
     const body = await readBody(req);
     if (

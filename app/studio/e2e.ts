@@ -690,6 +690,26 @@ try {
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity feed");
   check("studio renders the activity feed", (document.querySelectorAll('[data-testid="feed-item"]').length > 0));
 
+  await json(`${api}/v1/entries`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ workspace: workspace.id, kind: "observation", scope: { kind: "workspace" }, text: "audit observation" }),
+  });
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-audit"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="audit-list"]'), 10_000, "audit list");
+  check("studio renders the raw ledger audit",
+    document.querySelectorAll('[data-testid="audit-entry"]').length > 0);
+  const auditKind = document.querySelector<HTMLSelectElement>('[data-testid="audit-kind"]');
+  if (auditKind) {
+    auditKind.value = "observation";
+    auditKind.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  await waitFor(() => {
+    const rows = Array.from(document.querySelectorAll('[data-testid="audit-entry"] .feed-kind'));
+    return rows.length > 0 && rows.every((row) => row.textContent === "observation");
+  }, 10_000, "audit kind filter");
+  check("studio filters the audit by kind", true);
+
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
