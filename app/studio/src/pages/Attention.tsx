@@ -84,6 +84,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
               )}
               <div className="attention-free">
                 <input
+                  aria-label="Answer"
                   value={drafts[item.id] ?? ""}
                   placeholder="Or type an answer…"
                   onChange={(event) =>

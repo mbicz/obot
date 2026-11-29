@@ -41,6 +41,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- The Studio passes an accessibility audit on every page and open form:
+  every control has a name or label, one nav item carries `aria-current`, and
+  the text tokens meet WCAG AA on every surface. A pure contrast test guards
+  the palette.
 - Credentials live in an AES-256-GCM vault: `/v1/credentials` stores metadata
   and ciphertext, requires the `secrets` scope, and refuses to delete a
   credential that a source still references. The key comes from

@@ -14,6 +14,28 @@ const STUDIO_DIR = import.meta.dir;
 const APP_DIR = join(STUDIO_DIR, "..");
 const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
 
+/** Audit the real rendered DOM for names, labels and landmarks. */
+function auditA11y(page: string): void {
+  const problems: string[] = [];
+  const nameOf = (el: Element): string =>
+    (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent ?? "").trim();
+  for (const el of document.querySelectorAll("button, a[href], [role='button'], [role='tab'], [role='link']")) {
+    if (!nameOf(el)) problems.push(`unnamed <${el.tagName.toLowerCase()}>`);
+  }
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    const id = el.getAttribute("id");
+    const labelled = el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby")
+      ?? (id ? document.querySelector(`label[for="${id}"]`) : null)
+      ?? el.closest("label");
+    if (!labelled) {
+      problems.push(`unlabelled <${el.tagName.toLowerCase()}> ${el.getAttribute("data-testid") ?? el.getAttribute("name") ?? ""}`.trim());
+    }
+  }
+  if (document.querySelectorAll('[aria-current="page"]').length !== 1) problems.push("expected exactly one aria-current");
+  if (!document.querySelector("main")) problems.push("no main landmark");
+  check(`accessible names and labels on ${page}`, problems.length === 0, problems.slice(0, 6).join("; "));
+}
+
 function check(name: string, ok: boolean, detail?: string): void {
   checks.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
@@ -346,6 +368,7 @@ try {
   check("studio shows AHP connected", document.querySelector('[data-testid="ahp-status"]')?.textContent?.includes("Live") ?? false);
   await waitFor(() => document.querySelector('[data-testid="room-roster"]'), 10_000, "room roster");
   await waitFor(() => document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder"), 10_000, "room roster bots");
+  auditA11y("room");
   check("room roster shows the bots",
     document.querySelector('[data-testid="room-roster"]')?.textContent?.includes("Coder") ?? false,
     document.querySelector('[data-testid="room-roster"]')?.textContent?.slice(0, 160));
@@ -450,6 +473,7 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="nav-memory"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="page-memory"]'), 5_000, "memory page");
     check("studio renders the memory page", Boolean(document.querySelector('[data-testid="memory-note"]')));
+    auditA11y("memory");
     check("studio shows what cited a memory", Boolean(document.querySelector('[data-testid="memory-cites"]')));
     check("design filters one memory list instead of two columns",
       Boolean(document.querySelector('[data-testid="memory-filter-all"]'))
@@ -535,6 +559,7 @@ try {
     await waitFor(() => Array.from(document.querySelectorAll('[data-testid="skill-bundle"]'))
       .some((bundle) => bundle.textContent?.includes("skill_test_authored")), 10_000, "skill listed in UI");
     check("studio lists skill bundles", true);
+    auditA11y("skills");
     check("studio shows the skills source", Boolean(document.querySelector('[data-testid="skills-source"]')));
     check("studio offers a refresh for a git skills root",
       Boolean(document.querySelector('[data-testid="skills-refresh"]')));
@@ -543,6 +568,7 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="skill-new-open"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="skill-new"]'), 5_000, "skill authoring form");
     check("studio offers skill authoring", Boolean(document.querySelector('[data-testid="skill-create"]')));
+    auditA11y("skill authoring");
 
     document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after skills");
@@ -575,6 +601,7 @@ try {
     // A project room is explicit: create it, then add a bot.
     document.querySelector<HTMLButtonElement>('[data-testid="room-create-open"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="room-create"]'), 5_000, "room create form");
+    auditA11y("room create");
     nativeSet(document.querySelector<HTMLInputElement>('[data-testid="room-name"]'), "Project Atlas");
     const coderCheck = Array.from(document.querySelectorAll<HTMLLabelElement>(".room-create .member-check"))
       .find((label) => label.textContent?.trim() === "Coder")?.querySelector("input");
@@ -591,7 +618,9 @@ try {
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="add-teammate"]'), 5_000, "team page");
+  auditA11y("agents");
   await waitFor(() => document.querySelector('[data-testid="custom-profile"]'), 10_000, "custom profile");
+  auditA11y("teammate profile");
   check("team shows the generated profile surface",
     document.querySelector('[data-testid="custom-profile"]')?.textContent?.includes("Surface from the agent.") ?? false,
     document.querySelector('[data-testid="custom-profile"]')?.textContent?.slice(0, 80));
@@ -675,6 +704,7 @@ try {
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="schedule-form"]'), 5_000, "schedules page");
+  auditA11y("schedules");
   nativeSet(document.querySelector('[data-testid="schedule-goal"]'), "Studio schedule");
   await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="schedule-create"]')?.disabled, 5_000, "schedule create enabled");
   document.querySelector<HTMLButtonElement>('[data-testid="schedule-create"]')?.click();
@@ -683,6 +713,7 @@ try {
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-tasks"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="task-goal"]'), 5_000, "tasks page");
+  auditA11y("tasks");
   nativeSet(document.querySelector('[data-testid="task-goal"]'), "Studio task");
   await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.disabled, 5_000, "task create enabled");
   document.querySelector<HTMLButtonElement>('[data-testid="task-create"]')?.click();
@@ -714,6 +745,7 @@ try {
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity feed");
   check("studio renders the activity feed", (document.querySelectorAll('[data-testid="feed-item"]').length > 0));
+  auditA11y("activity");
 
   await json(`${api}/v1/entries`, {
     method: "POST",
@@ -722,6 +754,7 @@ try {
   });
   document.querySelector<HTMLButtonElement>('[data-testid="nav-audit"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="audit-list"]'), 10_000, "audit list");
+  auditA11y("audit");
   check("studio renders the raw ledger audit",
     document.querySelectorAll('[data-testid="audit-entry"]').length > 0);
   const auditKind = document.querySelector<HTMLSelectElement>('[data-testid="audit-kind"]');
@@ -737,11 +770,12 @@ try {
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="settings-api"]'), 5_000, "settings page");
+  auditA11y("settings");
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
   const pluginSelect = document.querySelector<HTMLSelectElement>('[data-testid="source-plugin"]');
   check("studio lists source plugins",
-    ["command", "webhook", "slack"].every((id) =>
+    ["command", "github", "webhook", "slack"].every((id) =>
       Array.from(pluginSelect?.options ?? []).some((option) => option.value === id)),
     Array.from(pluginSelect?.options ?? []).map((option) => option.value).join(","));
   if (pluginSelect) {

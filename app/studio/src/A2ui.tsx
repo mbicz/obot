@@ -199,9 +199,9 @@ function ComponentView({ id, context, position }: { id: string; context: RenderC
         <>
           <label className="a2ui-label">{text("label")}</label>
           {component.variant === "longText" ? (
-            <textarea className="a2ui-input" rows={3} value={String(current ?? "")} placeholder={text("placeholder")} onChange={(change) => path && context.setModel(writePath(context.model, path, change.target.value))} />
+            <textarea className="a2ui-input" aria-label={text("label") || "Text"} rows={3} value={String(current ?? "")} placeholder={text("placeholder")} onChange={(change) => path && context.setModel(writePath(context.model, path, change.target.value))} />
           ) : (
-            <input className="a2ui-input" type={component.variant === "number" ? "number" : "text"} value={String(current ?? "")} placeholder={text("placeholder")} onChange={(change) => path && context.setModel(writePath(context.model, path, component.variant === "number" ? Number(change.target.value) : change.target.value))} />
+            <input className="a2ui-input" aria-label={text("label") || "Text"} type={component.variant === "number" ? "number" : "text"} value={String(current ?? "")} placeholder={text("placeholder")} onChange={(change) => path && context.setModel(writePath(context.model, path, component.variant === "number" ? Number(change.target.value) : change.target.value))} />
           )}
         </>
       ));
@@ -256,7 +256,7 @@ function ComponentView({ id, context, position }: { id: string; context: RenderC
       const path = binding && typeof binding["@path"] === "string" ? binding["@path"] : undefined;
       const current = Number(path ? atPath(context.model, path) : value("value") ?? 0);
       return shell("a2ui-field", (
-        <input className="a2ui-slider" type="range" min={Number(component.min ?? 0)} max={Number(component.max ?? 100)} value={current} onChange={(change) => path && context.setModel(writePath(context.model, path, Number(change.target.value)))} />
+        <input className="a2ui-slider" aria-label={text("label") || "Value"} type="range" min={Number(component.min ?? 0)} max={Number(component.max ?? 100)} value={current} onChange={(change) => path && context.setModel(writePath(context.model, path, Number(change.target.value)))} />
       ));
     }
     case "DateTimeInput": {
@@ -264,7 +264,7 @@ function ComponentView({ id, context, position }: { id: string; context: RenderC
       const path = binding && typeof binding["@path"] === "string" ? binding["@path"] : undefined;
       const type = component.enableTime && !component.enableDate ? "time" : component.enableDate && !component.enableTime ? "date" : "datetime-local";
       return shell("a2ui-field", (
-        <input className="a2ui-input" type={type} value={String(path ? atPath(context.model, path) ?? "" : "")} onChange={(change) => path && context.setModel(writePath(context.model, path, change.target.value))} />
+        <input className="a2ui-input" aria-label={text("label") || "Date and time"} type={type} value={String(path ? atPath(context.model, path) ?? "" : "")} onChange={(change) => path && context.setModel(writePath(context.model, path, change.target.value))} />
       ));
     }
     case "Tabs":

@@ -112,6 +112,7 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
       <section className="memory-search">
         <input
           value={query}
+          aria-label="Search memory"
           placeholder="Search memory, e.g. deploy target"
           data-testid="memory-search"
           onChange={(event) => setQuery(event.target.value)}

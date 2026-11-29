@@ -126,9 +126,9 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
       </button>
       {showNew && (
         <form className="skill-new" data-testid="skill-new" onSubmit={(event) => { event.preventDefault(); void create(); }}>
-          <input value={form.id} placeholder="id, e.g. reserve-california" data-testid="skill-id" onChange={(event) => setForm((current) => ({ ...current, id: event.target.value }))} />
-          <input value={form.name} placeholder="Name" data-testid="skill-name" onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} />
-          <textarea value={form.instructions} placeholder="# Name&#10;&#10;When to use this skill and what to do." data-testid="skill-instructions-input" rows={6} onChange={(event) => setForm((current) => ({ ...current, instructions: event.target.value }))} />
+          <input value={form.id} aria-label="Skill id" placeholder="id, e.g. reserve-california" data-testid="skill-id" onChange={(event) => setForm((current) => ({ ...current, id: event.target.value }))} />
+          <input value={form.name} aria-label="Skill name" placeholder="Name" data-testid="skill-name" onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} />
+          <textarea value={form.instructions} aria-label="Skill instructions" placeholder="# Name&#10;&#10;When to use this skill and what to do." data-testid="skill-instructions-input" rows={6} onChange={(event) => setForm((current) => ({ ...current, instructions: event.target.value }))} />
           <button type="submit" className="btn btn-primary" data-testid="skill-create" disabled={busy || !form.id.trim() || !form.name.trim() || !form.instructions.trim()}>
             {busy ? "Writing…" : "Create"}
           </button>

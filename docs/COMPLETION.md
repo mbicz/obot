@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 79.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 80.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,11 +93,11 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (8.5 / 10)
+## F. Studio and desktop (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 122 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 134 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -105,7 +105,7 @@ engineering and a few contract operations.
 | 56 | Bundle is split under a size budget | ✅ | `vite.config.ts` manual chunks; `bundle.test.ts` (max 219 kB) |
 | 57 | Desktop bundle builds and launches | ✅ | `bundle.sh`; packaged plugin load verified |
 | 58 | Signed builds and auto-update | ☐ | No signing or updater |
-| 59 | Keyboard, labels and contrast pass | ◐ | Some labels; no audit |
+| 59 | Keyboard, labels and contrast pass | ✅ | Every page/form audited for names, labels, landmarks and one `aria-current`; WCAG AA token test; focus ring and reduced motion |
 | 60 | Empty, loading and error states everywhere | ◐ | Most panels; not systematic |
 
 ## G. Remote hosting, pairing and native (7.5 / 10)
@@ -148,7 +148,7 @@ engineering and a few contract operations.
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
 | 85 | Deterministic unit test per service | ✅ | 110 tests / 7,287 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 99 checks |
-| 87 | Studio e2e covers every page | ◐ | 122 checks; not every panel |
+| 87 | Studio e2e covers every page | ◐ | 134 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–101 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–102 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36). Next: room presence (47), cost enforcement (77), outbox and notifications (78).
+   proposals (35, 36). Next: room presence (47), cost enforcement (77), outbox and notifications (78), empty/loading states (60).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

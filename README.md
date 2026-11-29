@@ -130,10 +130,10 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **110 app tests / 7,287 assertions**, **99 app e2e checks**, **122
+Current results: **110 app tests / 7,287 assertions**, **99 app e2e checks**, **134
 Studio e2e checks**, contract clean at **80 requirements · 144 operations · 17
 agent tools · 268 tagged elements**. DeepSeek eval: **6/6** scenarios. Overall
-completion: **79 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
+completion: **80 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
 
 ## Configuration
 

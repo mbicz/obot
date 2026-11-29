@@ -78,7 +78,7 @@ export function SchedulesPage({ api, workspace, epoch, onChanged }: { api: ApiCl
           <select aria-label="Trigger kind" data-testid="schedule-kind" value={kind} onChange={(e) => setKind(e.target.value as TriggerKind)}>
             <option value="schedule">Schedule</option><option value="event">Event (CEL)</option><option value="check">Task check</option><option value="webhook">Webhook</option>
           </select>
-          {kind !== "check" && <input data-testid="schedule-goal" value={goal} placeholder="Goal for each firing" onChange={(e) => setGoal(e.target.value)} />}
+          {kind !== "check" && <input data-testid="schedule-goal" aria-label="Goal for each firing" value={goal} placeholder="Goal for each firing" onChange={(e) => setGoal(e.target.value)} />}
         </div>
         {kind === "schedule" && <div className="form-row"><input data-testid="schedule-cron" value={cron} aria-label="Cron schedule" onChange={(e) => setCron(e.target.value)} /><input value={tz} aria-label="Timezone" onChange={(e) => setTz(e.target.value)} /></div>}
         {kind === "event" && <input value={when} aria-label="CEL condition" onChange={(e) => setWhen(e.target.value)} />}

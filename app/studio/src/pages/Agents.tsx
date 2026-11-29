@@ -148,10 +148,10 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onMes
       {showCreate && (
         <form className="creation-panel" onSubmit={create} data-testid="agent-form">
           <div className="form-row">
-            <input data-testid="agent-name" value={name} placeholder="Name" onChange={(event) => setName(event.target.value)} />
+            <input data-testid="agent-name" aria-label="Teammate name" value={name} placeholder="Name" onChange={(event) => setName(event.target.value)} />
             <button className="btn btn-primary" data-testid="agent-create" disabled={!name.trim() || !soul.trim()}>Add</button>
           </div>
-          <textarea data-testid="agent-soul" rows={2} value={soul} placeholder="What do they do?" onChange={(event) => setSoul(event.target.value)} />
+          <textarea data-testid="agent-soul" aria-label="What the teammate does" rows={2} value={soul} placeholder="What do they do?" onChange={(event) => setSoul(event.target.value)} />
         </form>
       )}
 
@@ -423,16 +423,16 @@ function TimeWakeEditor({ api, workspace, agent, roles, onChanged }: {
     <form className="time-wake" onSubmit={add} data-testid="time-wake">
       <div className="field-label">Add a time wake</div>
       <div className="sub-card-fields">
-        <div className="field"><label>What should it do?</label><input value={goal} placeholder="Check the build" onChange={(event) => setGoal(event.target.value)} /></div>
+        <div className="field"><label>What should it do?<input value={goal} placeholder="Check the build" onChange={(event) => setGoal(event.target.value)} /></label></div>
         <div className="field">
           <label>How often</label>
           <select data-testid="time-wake-preset" value={preset} onChange={(event) => choosePreset(event.target.value as (typeof TIME_PRESETS)[number]["id"])}>
             {TIME_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
           </select>
         </div>
-        <div className="field"><label>Timezone</label><input value={tz} onChange={(event) => setTz(event.target.value)} /></div>
+        <div className="field"><label>Timezone<input value={tz} onChange={(event) => setTz(event.target.value)} /></label></div>
         {preset === "custom" && (
-          <div className="field"><label>Cron</label><input className="mono" value={cron} onChange={(event) => setCron(event.target.value)} /></div>
+          <div className="field"><label>Cron<input className="mono" value={cron} onChange={(event) => setCron(event.target.value)} /></label></div>
         )}
       </div>
       <div className="form-row">
@@ -640,10 +640,10 @@ function ManifestEditor({ api, agent, agents, roles, sources, onChanged }: {
 
       <form className="stack-form" style={{ marginTop: 12 }} onSubmit={addChild}>
         <div className="form-row">
-          <input value={childName} placeholder="Report name" data-testid="child-name" onChange={(event) => setChildName(event.target.value)} />
+          <input value={childName} aria-label="Report name" placeholder="Report name" data-testid="child-name" onChange={(event) => setChildName(event.target.value)} />
           <button className="btn btn-small" disabled={!childName.trim() || !childSoul.trim()} data-testid="child-add">Add report</button>
         </div>
-        <textarea rows={2} value={childSoul} placeholder="What do they do?" data-testid="child-soul" onChange={(event) => setChildSoul(event.target.value)} />
+        <textarea rows={2} value={childSoul} aria-label="What the report does" placeholder="What do they do?" data-testid="child-soul" onChange={(event) => setChildSoul(event.target.value)} />
       </form>
 
       <div className="profile-muted" style={{ marginTop: 10 }}>

@@ -74,6 +74,7 @@ export function WelcomePage({ api, onReady }: {
         <div className="form-row">
           <input
             data-testid="welcome-token"
+            aria-label="Server token"
             value={token}
             placeholder="obot_…"
             onChange={(event) => setToken(event.target.value)}

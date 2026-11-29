@@ -273,7 +273,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="key-value"><span>AHP transport</span><StateBadge state={ahpStatus} /></div>
       </Panel>
       <Panel title="Security">
-        <div className="key-value"><span>Bearer token</span><input value={tokenDraft} placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
+        <div className="key-value"><span>Bearer token</span><input value={tokenDraft} aria-label="Bearer token" placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
         <div className="form-row">
           <button type="button" className="btn" data-testid="token-save" onClick={saveToken}>Save & reload</button>
           <button type="button" className="btn" data-testid="token-create" disabled={busy} onClick={() => void mintToken()}>Create owner token</button>
@@ -299,13 +299,13 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="component-list" data-testid="settings-health">{health?.components.map((component) => <div key={`${component.kind}-${component.id}`}><StateBadge state={component.status} /><span>{component.kind}</span><span>{component.detail}</span></div>)}</div>
       </Panel>
       <Panel title="Workspaces">
-        <form className="form-row" onSubmit={create}><input data-testid="workspace-name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
+        <form className="form-row" onSubmit={create}><input data-testid="workspace-name" aria-label="New workspace name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
         <div className="workspace-list">{workspaces.length === 0 ? <Empty>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
       </Panel>
       <Panel title="Connections">
         <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
         <div className="form-row">
-          <select data-testid="source-plugin" value={pluginId} onChange={(event) => {
+          <select data-testid="source-plugin" aria-label="Source plugin" value={pluginId} onChange={(event) => {
             setPluginId(event.target.value);
             setConfigFields({});
           }}>
@@ -324,6 +324,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
                 <input
                   key={field.key}
                   data-testid={`source-config-${field.key}`}
+                  aria-label={field.label ?? field.key}
                   type={field.secret ? "password" : "text"}
                   value={configFields[field.key] ?? ""}
                   placeholder={field.placeholder ?? field.label ?? field.key}
@@ -350,7 +351,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       <Panel title="Channels">
         <p className="panel-note">A channel message becomes a room turn only after its sender claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
         <div className="form-row">
-          <select data-testid="channel-plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
+          <select data-testid="channel-plugin" aria-label="Channel plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
             {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
             {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
           </select>
@@ -363,8 +364,8 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
         )}
         <form className="form-row" onSubmit={claimLink}>
-          <input value={claimCode} placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
-          <input value={claimHandle} placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
+          <input value={claimCode} aria-label="Channel link code" placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
+          <input value={claimHandle} aria-label="Channel user id" placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
           <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
         </form>
         <div className="workspace-list">
@@ -381,9 +382,9 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <p className="panel-note">Run this Studio against a server on another host. A profile is a base URL and an optional bearer token; nothing is discovered or proxied by a third party.</p>
         <div className="key-value"><span>Current API</span><code data-testid="server-current">{api.base}</code></div>
         <div className="form-row">
-          <input value={serverName} placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
-          <input value={serverApi} placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
-          <input value={serverToken} placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
+          <input value={serverName} aria-label="Server name" placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
+          <input value={serverApi} aria-label="Server API URL" placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
+          <input value={serverToken} aria-label="Server bearer token" placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
           <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add</button>
         </div>
         {serverNote && (
@@ -406,7 +407,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       <Panel title="Devices">
         <p className="panel-note">Pair a native app with a one-time QR link. The code is single-use; the app and server derive an X25519 key and seal frames with AES-256-GCM, so a relay or discovery service sees only ciphertext. Server fingerprint <code data-testid="pairing-fingerprint">{pairingFingerprint || "…"}</code>.</p>
         <div className="form-row">
-          <input value={pairingName} placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
+          <input value={pairingName} aria-label="Device name" placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
           <button type="button" className="btn" data-testid="pairing-create" disabled={busy} onClick={() => void createPairing()}>Pair a device</button>
         </div>
         {pairingOffer && (
@@ -443,9 +444,9 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
         )}
         <div className="form-row">
-          <input value={importUrl} placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
-          <input value={importSha} placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
-          <input value={importName} placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
+          <input value={importUrl} aria-label="Export URL" placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
+          <input value={importSha} aria-label="Export sha256" placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
+          <input value={importName} aria-label="Imported workspace name" placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
           <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import</button>
         </div>
       </Panel>

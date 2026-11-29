@@ -237,6 +237,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
               key={item.id}
               type="button"
               className={page === item.id ? "active" : ""}
+              aria-current={page === item.id ? "page" : undefined}
               data-testid={`nav-${item.id}`}
               onClick={() => setPage(item.id)}
             >
@@ -262,6 +263,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
                 key={item.id}
                 type="button"
                 className={page === item.id ? "active" : ""}
+                aria-current={page === item.id ? "page" : undefined}
                 data-testid={`nav-${item.id}`}
                 onClick={() => setPage(item.id)}
               >

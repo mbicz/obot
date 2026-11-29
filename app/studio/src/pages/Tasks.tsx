@@ -102,9 +102,9 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
           <span className="count-pill">{tasks.length}</span>
         </div>
         <form className="stack-form" onSubmit={create}>
-          <input data-testid="task-goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
-          <input data-testid="task-input" value={input} placeholder="Optional first input" onChange={(e) => setInput(e.target.value)} />
-          <input data-testid="task-until" value={until} placeholder="Optional: keep going until… (e.g. CI is green)" onChange={(e) => setUntil(e.target.value)} />
+          <input data-testid="task-goal" aria-label="Task goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
+          <input data-testid="task-input" aria-label="Optional first input" value={input} placeholder="Optional first input" onChange={(e) => setInput(e.target.value)} />
+          <input data-testid="task-until" aria-label="Optional loop condition" value={until} placeholder="Optional: keep going until… (e.g. CI is green)" onChange={(e) => setUntil(e.target.value)} />
           <div className="form-row">
             <select aria-label="Task priority" value={priority} onChange={(e) => setPriority(e.target.value as Task["priority"])}>
               {(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value}>{value}</option>)}

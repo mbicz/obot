@@ -350,7 +350,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
               setNewMembers([]);
             }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
           }}>
-            <input value={newRoomName} placeholder="Project room name" data-testid="room-name" onChange={(event) => setNewRoomName(event.target.value)} />
+            <input value={newRoomName} aria-label="Project room name" placeholder="Project room name" data-testid="room-name" onChange={(event) => setNewRoomName(event.target.value)} />
             <div className="member-list">
               {agents.filter((agent) => agent.state !== "archived").map((agent) => (
                 <label key={agent.id} className="member-check">
@@ -489,6 +489,7 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
             <textarea
               ref={inputRef}
               data-testid="chat-input"
+              aria-label={live ? "Steer the live turn" : "Message the room"}
               value={draft}
               rows={1}
               placeholder={live ? "Steer the live turn…" : `Message ${coordinator} or @mention`}
