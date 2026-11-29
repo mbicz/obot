@@ -266,6 +266,12 @@ async function main(): Promise<void> {
   const ws: Workspace = created.data;
   check("coordinator agent assigned", /^agt_/.test(ws.coordinator), ws.coordinator);
 
+  const health = await get("/v1/health");
+  check("health reports the release version",
+    typeof health.version === "string" && /^\d+\.\d+\.\d+$/.test(health.version), health.version);
+  const root = await get("/");
+  check("the root document reports the same version", root.version === health.version, root.version);
+
   const queried = await post("/v1/query", {
     workspace: ws.id,
     sql: `SELECT id, name FROM workspaces WHERE id = '${ws.id}'`,

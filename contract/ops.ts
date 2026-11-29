@@ -36,6 +36,8 @@ export interface Usage {
 /** @req OPS-2 EXE-5 */
 export interface Health {
   status: "ok" | "degraded" | "down";
+  /** Release version, matching the package that built the server. */
+  version: string;
   components: Array<{
     kind: "store" | "scheduler" | "router" | "runner" | "source" | "outbox" | "watchdog";
     id?: string;

@@ -23,6 +23,7 @@ import { QueryError, runReadOnly } from "./query.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
+import { VERSION } from "./version.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
@@ -346,6 +347,7 @@ function health(): Health {
   const stuckRuns = ledger.stuckRuns(cfg.watchdogMs).length;
   return {
     status: "ok",
+    version: VERSION,
     components: [
       { kind: "store", id: "sqlite", status: "ok", since: bootAt, detail: cfg.dbPath },
       { kind: "scheduler", id: "ambient", status: "ok", since: bootAt, detail: `tick=${cfg.supervisorTickMs}ms` },
@@ -602,7 +604,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   if (path === "/" && method === "GET") {
     return json({
       name: "obot control plane",
-      version: "0.2.0",
+      version: VERSION,
       provider: provider.id,
       smallProvider: smallProvider.id,
       model: modelLabel,
@@ -1670,7 +1672,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
         result: {
           protocolVersion: "2025-06-18",
           capabilities: { tools: {} },
-          serverInfo: { name: "obot", version: "0.2.0" },
+          serverInfo: { name: "obot", version: VERSION },
         },
       });
     }

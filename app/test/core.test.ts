@@ -23,6 +23,7 @@ import { SealedChannel, parseSealedRequest, parseWireFrame } from "../server/sea
 import { DISCOVERY_KEYS, discoveryRecord } from "../server/discovery.ts";
 import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { SecretVault } from "../server/vault.ts";
+import { VERSION } from "../server/version.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -165,6 +166,16 @@ describe("domain", () => {
   test("cron next-fire is evaluated in the trigger timezone", () => {
     const next = cronNext("0 9 * * *", new Date("2026-01-15T13:00:00.000Z"), "America/New_York");
     expect(next?.toISOString()).toBe("2026-01-15T14:00:00.000Z");
+  });
+});
+
+describe("release", () => {
+  test("the server version is semver and matches every package", () => {
+    expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    for (const packageFile of ["package.json", "studio/package.json", "desktop/package.json"]) {
+      const pkg = JSON.parse(readFileSync(join(APP_DIR, packageFile), "utf8")) as { version: string };
+      expect({ packageFile, version: pkg.version }).toEqual({ packageFile, version: VERSION });
+    }
   });
 });
 

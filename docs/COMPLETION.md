@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 80.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 81.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -146,23 +146,23 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 110 tests / 7,287 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 99 checks |
+| 85 | Deterministic unit test per service | ✅ | 111 tests / 7,291 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 101 checks |
 | 87 | Studio e2e covers every page | ◐ | 134 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
 
-## J. Docs, release and product (8.0 / 10)
+## J. Docs, release and product (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–102 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–103 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
-| 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
+| 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
 | 98 | Five-minute demo runs end to end | ✅ | `docs/DEMO.md`; demo seed tests |
 | 99 | Landing page and download path | ✅ | `site/`; Docker + desktop bundle |

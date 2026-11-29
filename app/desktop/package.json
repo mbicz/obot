@@ -1,7 +1,7 @@
 {
   "name": "obot-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.10.0",
   "description": "Electron shell for the obot Studio and local server",
   "main": "main.cjs",
   "scripts": {

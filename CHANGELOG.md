@@ -5,6 +5,8 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
 ### Added
 
 - Generic source plugins: poll, push and channel behind one interface; core has

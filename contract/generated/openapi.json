@@ -14151,6 +14151,10 @@
               "down"
             ]
           },
+          "version": {
+            "type": "string",
+            "description": "Release version, matching the package that built the server."
+          },
           "components": {
             "type": "array",
             "items": {
@@ -14202,6 +14206,7 @@
         },
         "required": [
           "status",
+          "version",
           "components",
           "stuckRuns",
           "openAttention"
