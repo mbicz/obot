@@ -25,6 +25,13 @@ the project aims at semantic versioning once 1.0 is tagged.
 - Fuzz/property tests for disposition, context, schedule, interrupt and sealed
   frame parsers.
 - Studio bundle is split (react / ahp / qr / app) with a size budget gate.
+- Sealed device transport: `/sealed` WebSocket, monotonic sequence as GCM
+  associated data, fail-closed replay/gap/tamper handling.
+- Public discovery record at `/.well-known/obot.json` with no workspace data.
+- Installable Studio PWA: manifest, icon and a service worker that never caches
+  `/v1`, `/ahp` or `/sealed`.
+- The app test script is scoped to `app/test`, so studio tests run only in the
+  studio job.
 
 ### Fixed
 

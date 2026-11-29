@@ -28,7 +28,8 @@ bun run --cwd app server
 - `OBOT_HOST` defaults to `127.0.0.1`. Binding a non-loopback address without
   `OBOT_TOKEN` is refused unless `OBOT_ALLOW_INSECURE=1` is set explicitly.
 - `OBOT_TOKEN` makes every request require a bearer token, except `/v1/health`,
-  `/v1/me` and the one-time `/v1/pairings/accept`.
+  `/v1/me`, the public `/.well-known/obot.json` discovery record and the
+  one-time `/v1/pairings/accept`.
 - `OBOT_PUBLIC_URL` is advertised in pairing QR links. Set it to the DNS name or
   overlay address the client will use; the default is loopback.
 - TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.
@@ -64,7 +65,13 @@ an optional token; no third party is involved.
   open accept route is rate limited to 10 attempts per minute per address.
 - A native client derives an X25519 key at pairing and seals frames with
   AES-256-GCM. A relay or discovery service sees only ciphertext and metadata.
-- Revoke a device from Settings → Devices; its token stops resolving immediately.
+- `/.well-known/obot.json` carries the endpoint, public key and fingerprint. It
+  never carries a workspace, owner, device or token.
+- A paired device may open `/sealed?device=<id>&token=<device token>`. Frames are
+  `{seq, nonce, box}`; the sequence is authenticated, so replay, gaps and edits
+  close the socket (`1008`). The relay cannot read the payload.
+- Revoke a device from Settings → Devices; its token stops resolving and its
+  sealed key can no longer be derived immediately.
 
 ## Verification
 

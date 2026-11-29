@@ -582,6 +582,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS paired_devices_token ON paired_devices(token_hash);
     `,
   },
+  {
+    version: 19,
+    name: "sealed-device-transport",
+    sql: `
+      -- The HKDF salt for a device key is the hash of the one-time pairing code.
+      -- Storing it (never the code) lets the server re-derive the same AES key
+      -- from its identity key and the device public key for sealed frames.
+      -- Devices paired before this migration have no salt and must re-pair.
+      ALTER TABLE paired_devices ADD COLUMN key_salt TEXT;
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

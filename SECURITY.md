@@ -27,10 +27,24 @@ minor tag.
 
 - The server identity private key is plaintext in SQLite. OS-keychain wrapping
   is planned; rotate by re-pairing after moving the database.
-- A paired device token is a full owner bearer token until the sealed transport
-  lands. Revoke devices you no longer use.
+- A paired device token is still a full owner bearer token on the normal API;
+  the sealed WebSocket is an additional transport, not yet the only one. Revoke
+  devices you no longer use.
 - There is no multi-tenant isolation, SSO, audit export or credential vault.
-- Discovery and relay are design-only; no third-party service is contacted.
+- `/.well-known/obot.json` is public by design: it carries the endpoint, public
+  key and fingerprint only. Relay and torrent-style discovery are design-only;
+  no third-party service is contacted.
+
+## Telemetry
+
+obot sends no telemetry. There is no analytics SDK, crash reporter, usage ping
+or update check. The only outbound traffic is what you configure: the model
+provider, source plugins you enable, and the LLM endpoints named in
+`OBOT_LITELLM_BASE` / `OBOT_OPENAI_BASE`. Server logs stay on the host.
+
+Any future telemetry must be opt-in, documented here, and must not carry
+prompts, memories, workspace names or credentials. Until then, the absence of
+telemetry is the setting.
 
 ## Hardening checklist
 

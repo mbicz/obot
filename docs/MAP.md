@@ -11,7 +11,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 | Area | Files | TypeScript LOC | Notes |
 |---|---:|---:|---|
 | `contract/` | 17 | 2,229 | typed source of truth and generators |
-| `app/server/` | 28 | ~11,000 | ledger, intake, supervisor, chat, memory, plugins, pairing, AHP, REST |
+| `app/server/` | 30 | ~11,500 | ledger, intake, supervisor, chat, memory, plugins, pairing, sealed, AHP, REST |
 | `app/studio/src/` | 19 | 4,688 | React console |
 | `app/test/` | 6 | 2,489 | unit and harness tests |
 | `app/eval/` | 1 | 456 | six model-behaviour scenarios |
@@ -23,7 +23,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 Contract surface: **80 requirements · 144 operations · 17 agent tools · 15
 server events · 180 schemas · 10 walkthroughs · 268 tagged elements**.
 
-Server: 28 modules, SQLite migrations **v1–v18**, one process.
+Server: 30 modules, SQLite migrations **v1–v19**, one process.
 
 - `ledger.ts`: append-only entries, event outbox, commands, rooms, tasks, runs,
   sessions, inputs, triggers, attention, grants, actions, notes, surfaces.
@@ -66,7 +66,7 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 
 ### Implemented
 
-- Durable ledger and event outbox; migrations v1–v18.
+- Durable ledger and event outbox; migrations v1–v19.
 - Workspaces, agents, souls, roles, manifests, explicit rooms and DMs.
 - Chat rounds: idempotent owner input, durable replies, `@handle` routing,
   room-lead default, bounded rounds, multi-speaker parts, `chat.round`.
@@ -240,8 +240,8 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 98 pass / 7,185 assertions |
-| App e2e | `bun run --cwd app e2e` | 79 checks |
+| App tests | `bun run --cwd app test` | 100 pass / 7,207 assertions |
+| App e2e | `bun run --cwd app e2e` | 84 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 115 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |

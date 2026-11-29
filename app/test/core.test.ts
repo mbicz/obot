@@ -19,6 +19,8 @@ import { ChatStreamHub } from "../server/stream.ts";
 import { ChannelRouter } from "../server/channels.ts";
 import { contextEnvelope, genericItems, loadPlugins, type SourcePlugin } from "../server/plugin.ts";
 import { PairingError, PairingService, deriveClientKey, open, proofFor, seal } from "../server/pairing.ts";
+import { SealedChannel, parseSealedRequest, parseWireFrame } from "../server/sealed.ts";
+import { DISCOVERY_KEYS, discoveryRecord } from "../server/discovery.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -167,7 +169,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
@@ -1518,6 +1520,76 @@ describe("device pairing", () => {
     expect(service.accept({ code: once.code, publicKey: clientPublic }).device.name).toBe("Tablet");
     expect(() => service.accept({ code: once.code, publicKey: clientPublic })).toThrow(PairingError);
     expect(service.devices()).toHaveLength(1);
+  });
+});
+
+describe("sealed device transport", () => {
+  test("sequence numbers reject replay, gaps and direction swaps", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const service = new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787" });
+    const offer = service.offer();
+    const client = generateKeyPairSync("x25519");
+    const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+    const accepted = service.accept({ code: offer.code, publicKey: clientPublic });
+    const clientKey = deriveClientKey({
+      privateKey: client.privateKey,
+      serverPublicKey: accepted.serverPublicKey,
+      code: offer.code,
+    });
+
+    // The server re-derives the same key without storing it.
+    const serverKey = service.deriveDeviceKey(accepted.device.id);
+    expect(serverKey?.equals(clientKey)).toBe(true);
+
+    const device = new SealedChannel(clientKey, accepted.device.id, "device");
+    const server = new SealedChannel(serverKey!, accepted.device.id);
+
+    const first = device.seal(JSON.stringify({ method: "health" }));
+    expect(first.seq).toBe(1);
+    expect(server.open(first)).toContain("health");
+    // The same frame cannot be replayed.
+    expect(server.open(first)).toBeUndefined();
+
+    const second = device.seal("two");
+    expect(server.open(second)).toBe("two");
+
+    // A frame from the other direction has a different AAD.
+    const serverFrame = server.seal("down");
+    expect(server.open(serverFrame)).toBeUndefined();
+    expect(device.open(serverFrame)).toBe("down");
+
+    // A rewritten sequence no longer matches the tag.
+    const third = device.seal("three");
+    expect(server.open({ ...third, seq: third.seq + 1 })).toBeUndefined();
+    expect(server.open(third)).toBe("three");
+    expect(server.open({ ...third, box: `${third.box.slice(0, -4)}AAAA` })).toBeUndefined();
+
+    expect(parseWireFrame({ seq: 1, nonce: "n", box: "b" })).toEqual({ seq: 1, nonce: "n", box: "b" });
+    expect(parseWireFrame({ seq: "1" })).toBeUndefined();
+    expect(parseSealedRequest({ id: 7, method: "ping" })).toEqual({ id: 7, method: "ping" });
+    expect(parseSealedRequest({ method: 3 })).toBeUndefined();
+
+    // Revoking the device also removes its ability to derive the key.
+    expect(service.revoke(accepted.device.id)).toBe(true);
+    expect(service.deriveDeviceKey(accepted.device.id)).toBeUndefined();
+  });
+});
+
+describe("discovery record", () => {
+  test("the public record exposes no workspace, owner or token data", () => {
+    const record = discoveryRecord({
+      publicUrl: "https://obot.example.com/",
+      publicKey: "public-key",
+      fingerprint: "ABCD-EFGH",
+    });
+    expect(Object.keys(record).sort()).toEqual([...DISCOVERY_KEYS].sort());
+    expect(record.endpoint).toBe("https://obot.example.com");
+    const wire = JSON.stringify(record);
+    expect(wire).not.toContain("ws_");
+    expect(wire).not.toContain("token");
+    expect(wire).not.toContain("workspace");
+    expect(wire).not.toContain("owner");
   });
 });
 

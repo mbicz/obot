@@ -11,3 +11,11 @@ createRoot(root).render(
     <App />
   </StrictMode>,
 );
+
+// The shell is installable, but the service worker must never see API,
+// WebSocket or sealed traffic: it only caches same-origin static assets.
+if (import.meta.env.PROD && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {
+    /* an insecure origin or a blocked worker is not fatal */
+  });
+}

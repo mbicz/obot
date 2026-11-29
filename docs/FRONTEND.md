@@ -297,10 +297,12 @@ token.
 ## Verification
 
 `bun run --cwd app/studio e2e` builds the console, starts the real backend with a
-stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 116
+stub LiteLLM and `OBOT_RUNTIME=fake`, creates a workspace, and checks 118
 predicates:
 
 - the built index and JS asset are served, with the same-origin flag injected;
+- the PWA manifest and offline shell worker are served, and the worker skips
+  `/v1`, `/ahp` and `/sealed`;
 - `/v1` and `/ahp` are proxied through the Studio origin;
 - the official AHP client negotiates 1.1.0, receives root/session/chat snapshots,
   dispatches a turn, and observes the echoed turn, markdown reply and completion;

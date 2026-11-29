@@ -165,6 +165,16 @@ try {
     const js = await fetch(`${studioBase}${asset}`);
     check("studio JS asset is reachable", js.ok, `status=${js.status}`);
   }
+  const pwaManifest = await fetch(`${studioBase}/manifest.webmanifest`);
+  const pwaManifestBody = await pwaManifest.json().catch(() => undefined) as { display?: string; start_url?: string } | undefined;
+  check("studio serves an installable manifest",
+    pwaManifest.ok && pwaManifestBody?.display === "standalone" && pwaManifestBody?.start_url === "/",
+    `status=${pwaManifest.status}`);
+  const pwaWorker = await fetch(`${studioBase}/sw.js`);
+  const pwaWorkerBody = await pwaWorker.text();
+  check("studio serves the offline shell worker",
+    pwaWorker.ok && pwaWorkerBody.includes("obot-shell") && pwaWorkerBody.includes('"/sealed"'), `status=${pwaWorker.status}`);
+
   const proxied = await fetch(`${studioBase}/v1/health`);
   const proxiedBody = await proxied.json().catch(() => undefined) as { status?: string } | undefined;
   check("studio proxies the Management API", proxied.ok && proxiedBody?.status === "ok", `status=${proxied.status}`);

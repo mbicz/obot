@@ -59,6 +59,9 @@ export interface AhpSocketData {
   clientId?: string;
   initialized: boolean;
   subscriptions: Set<URI>;
+  /** Present when the socket is the sealed device transport, not AHP. */
+  sealed?: import("./sealed.ts").SealedChannel;
+  deviceId?: string;
 }
 
 const ROOT_CHANNEL: URI = "ahp-root://";

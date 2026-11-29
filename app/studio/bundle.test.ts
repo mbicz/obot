@@ -2,10 +2,11 @@
  * Bundle budget gate. Runs after `vite build`; fails when one chunk or the
  * whole client grows past the budget, so the split stays real.
  */
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = join(import.meta.dir, "dist/assets");
+const publicDir = join(import.meta.dir, "dist");
+const dir = join(publicDir, "assets");
 const chunks = readdirSync(dir)
   .filter((name) => name.endsWith(".js"))
   .map((name) => ({ name, size: statSync(join(dir, name)).size }))
@@ -25,5 +26,10 @@ check("the client is split into more than one chunk", chunks.length >= 2, `${chu
 check("no chunk exceeds the budget", max <= budget.chunk, `max=${max} budget=${budget.chunk}`);
 check("the whole client stays under budget", total <= budget.total, `total=${total} budget=${budget.total}`);
 check("vendor chunks are separated", chunks.some((c) => c.name.startsWith("react")), chunks.map((c) => c.name).join(" "));
+
+// Vite copies `public/` as-is, so the install target must survive the build.
+for (const name of ["manifest.webmanifest", "sw.js", "icon.svg"]) {
+  check(`the built shell ships ${name}`, existsSync(join(publicDir, name)), name);
+}
 
 if (failures > 0) process.exit(1);

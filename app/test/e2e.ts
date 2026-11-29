@@ -3,6 +3,8 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { runUiHarness } from "./ui.ts";
 import { startInferenceStub } from "./inference-stub.ts";
+import { deriveClientKey } from "../server/pairing.ts";
+import { SealedChannel } from "../server/sealed.ts";
 
 const APP_DIR = new URL("..", import.meta.url).pathname.replace(/\/+$/, "");
 const TMP = process.env.OBOT_E2E_TMP ?? join(process.env.TMPDIR ?? "/tmp", "obot-e2e");
@@ -168,6 +170,64 @@ async function main(): Promise<void> {
   const deviceAuth = { authorization: `Bearer ${accepted.token}` };
   const deviceRead = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });
   check("a paired device token is a bearer credential", deviceRead.status === 200, String(deviceRead.status));
+
+  // Discovery is public but carries no workspace data.
+  const discoveryRes = await fetch(`${authApi}/.well-known/obot.json`);
+  const discovery = await discoveryRes.json() as Record<string, unknown>;
+  check("the discovery record is public and minimal",
+    discoveryRes.status === 200 && discovery.name === "obot" &&
+    !JSON.stringify(discovery).includes("workspace") && !JSON.stringify(discovery).includes("token"),
+    Object.keys(discovery).join(","));
+
+  // A sealed WebSocket: the relay sees only ciphertext and a sequence number.
+  const sealedKey = deriveClientKey({
+    privateKey: client.privateKey,
+    serverPublicKey: offer.publicKey,
+    code: offer.code,
+  });
+  const phone = new SealedChannel(sealedKey, accepted.device.id, "device");
+  const sealed = await new Promise<{ raw?: string; reply?: string; close: number }>((resolve) => {
+    const socket = new WebSocket(
+      `${authApi.replace(/^http/, "ws")}/sealed?device=${encodeURIComponent(accepted.device.id)}&token=${encodeURIComponent(accepted.token)}`,
+    );
+    let raw: string | undefined;
+    let reply: string | undefined;
+    let replayed = false;
+    const timer = setTimeout(() => {
+      socket.close();
+      resolve({ raw, reply, close: -1 });
+    }, 5_000);
+    socket.addEventListener("open", () => socket.send(JSON.stringify(phone.seal(JSON.stringify({ id: 1, method: "health" })))));
+    socket.addEventListener("message", (event) => {
+      const frame = String(event.data);
+      if (raw === undefined) {
+        raw = frame;
+        reply = phone.open(JSON.parse(frame));
+        // Wait a beat so this response cannot race the replay; then send the
+        // exact same frame again. The server must close, not answer twice.
+        replayed = true;
+        socket.send(JSON.stringify(phone.seal(JSON.stringify({ id: 2, method: "ping" }))));
+        socket.send(frame);
+      }
+    });
+    socket.addEventListener("close", (event) => {
+      clearTimeout(timer);
+      resolve({ raw, reply: replayed ? reply : undefined, close: event.code });
+    });
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      resolve({ raw, reply, close: -2 });
+    });
+  });
+  check("a sealed frame reveals no plaintext on the wire",
+    !!sealed.raw && !sealed.raw.includes("status") && !sealed.raw.includes("health") && sealed.raw.includes("\"box\""));
+  check("the sealed reply opens with the paired key",
+    sealed.reply !== undefined && (JSON.parse(sealed.reply) as { result?: { status?: string } }).result?.status === "ok");
+  check("a replayed sealed frame closes the socket", sealed.close === 1008, `close=${sealed.close}`);
+
+  const ownerSealed = await fetch(`${authApi}/sealed?device=${accepted.device.id}`, { headers: authHeaders });
+  check("the sealed route rejects a non-device token", ownerSealed.status === 403, String(ownerSealed.status));
+
   const revoked = await fetch(`${authApi}/v1/pairings/${accepted.device.id}`, { method: "DELETE", headers: authHeaders });
   check("a device can be revoked", revoked.status === 200);
   const afterRevoke = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });

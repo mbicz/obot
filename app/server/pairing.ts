@@ -125,7 +125,7 @@ export function open(key: Buffer, frame: SealedFrame, aad?: string): Buffer | un
 }
 
 interface DeviceRow {
-  id: string; name: string; public_key: string; key_hash: string; token_hash: string;
+  id: string; name: string; public_key: string; key_hash: string; key_salt?: string | null; token_hash: string;
   created_at: string; last_seen_at: string | null; revoked_at: string | null;
 }
 
@@ -230,14 +230,18 @@ export class PairingService {
       name: (input.name ?? row.name).trim().slice(0, 80) || "Device",
       public_key: input.publicKey,
       key_hash: createHash("sha256").update(key).digest("hex"),
+      key_salt: codeHash(input.code).toString("hex"),
       token_hash: createHash("sha256").update(token).digest("hex"),
       created_at: new Date().toISOString(),
       last_seen_at: null,
       revoked_at: null,
     };
     this.#db.query(
-      "INSERT INTO paired_devices (id, name, public_key, key_hash, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
-    ).run(deviceRow.id, deviceRow.name, deviceRow.public_key, deviceRow.key_hash, deviceRow.token_hash, deviceRow.created_at);
+      "INSERT INTO paired_devices (id, name, public_key, key_hash, key_salt, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+    ).run(
+      deviceRow.id, deviceRow.name, deviceRow.public_key, deviceRow.key_hash,
+      deviceRow.key_salt!, deviceRow.token_hash, deviceRow.created_at,
+    );
 
     return {
       device: toDevice(deviceRow),
@@ -258,6 +262,31 @@ export class PairingService {
       "SELECT * FROM paired_devices WHERE token_hash = ? AND revoked_at IS NULL",
     ).get(hash) as DeviceRow | null;
     return row ? toDevice(row) : undefined;
+  }
+
+  /**
+   * Re-derive the device's AES key without storing it. The server keeps the
+   * HKDF salt (a hash of the consumed code), never the code or the key itself.
+   * Returns undefined for an unknown, revoked or pre-v19 device.
+   */
+  deriveDeviceKey(id: string): Buffer | undefined {
+    if (!DEVICE_ID.test(id)) return undefined;
+    const row = this.#db.query(
+      "SELECT public_key, key_salt, revoked_at FROM paired_devices WHERE id = ?",
+    ).get(id) as { public_key: string; key_salt: string | null; revoked_at: string | null } | null;
+    if (!row || row.revoked_at || !row.key_salt) return undefined;
+    try {
+      const client = createPublicKey({
+        key: { kty: "OKP", crv: "X25519", x: row.public_key },
+        format: "jwk",
+      });
+      return deriveKey(
+        diffieHellman({ privateKey: this.#private, publicKey: client }),
+        Buffer.from(row.key_salt, "hex"),
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   revoke(id: string): boolean {

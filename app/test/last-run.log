@@ -1,6 +1,6 @@
-ts=2026-11-29T06:32:18.505Z
+ts=2026-11-29T07:10:14.743Z
 verdict=VERIFIED
-checks=79
+checks=84
 PASS a remote host keeps health open
 PASS a remote host rejects an unauthenticated request — 401
 PASS a remote host accepts the owner token — 200
@@ -8,6 +8,11 @@ PASS a remote host issues a pairing QR — obot://pair?v=1&u=http%3A%2F%2F127.0.
 PASS pairing accept works without a bearer token — 201
 PASS paired devices are listed to the owner
 PASS a paired device token is a bearer credential — 200
+PASS the discovery record is public and minimal — v,name,endpoint,publicKey,fingerprint,pairing,transports
+PASS a sealed frame reveals no plaintext on the wire
+PASS the sealed reply opens with the paired key
+PASS a replayed sealed frame closes the socket — close=1008
+PASS the sealed route rejects a non-device token — 403
 PASS a device can be revoked
 PASS a revoked device token stops resolving — 401
 PASS a non-loopback bind without a token is refused
@@ -19,8 +24,8 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_98cd6e92740c4b359534
-PASS coordinator agent assigned — agt_coord_98cd6e92740c4b359534
+PASS workspace created — ws_9799b7d784d447328da9
+PASS coordinator agent assigned — agt_coord_9799b7d784d447328da9
 PASS bootstrap creates a demo workspace — 3 agents
 PASS demo workspace has rooms, tasks and memories
 PASS demo memories carry a citation
@@ -29,8 +34,8 @@ PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_98cd6e92740c4b359534
-PASS reply contains the real model's answer — OBOT-E2E-J0KU0BC1
+PASS reply is from the coordinator, not an echo — agt_coord_9799b7d784d447328da9
+PASS reply contains the real model's answer — OBOT-E2E-5UWA6WCY
 PASS reply is not the prompt
 PASS reply carries a markdown card
 PASS history has owner + coordinator turns — count=2
@@ -43,19 +48,19 @@ PASS Last-Event-ID resume skips earlier events
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-820GGL
-PASS event source created — src_ed16f1d756cc4092a3d9
+PASS CLI client works against the same API — rc=0 out=CLI-DR4OE7
+PASS event source created — src_19c6e1cda8884160bb0c
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_38a9c3a761024f1a8ca1
+PASS subscribed event bot created — agt_55ce2d63735344699d73
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_j0ku0bc1","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_ccf03c7d09da4952a4bf"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_5uwa6wcy","entry":"ent_7","outcome":{"kind":"delivered","tasks":["task_57369d1915be4366ac76"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — webhook signature mismatch
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_8542eebe52864d2287d8"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_9125dc44534b477f99de"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_60f6b56860f64a528411"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_7d66380a9a1348f8952e"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS ledger observation is appended
@@ -78,5 +83,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-J0KU0BC1
+PASS ACP provider answers end to end — OBOT-ACP-5UWA6WCY
 PASS ACP path sends no greeting — count=2

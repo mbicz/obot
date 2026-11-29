@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-28: 69.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-28: 73.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,22 +93,22 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (7.0 / 10)
+## F. Studio and desktop (8.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 116 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 118 checks |
 | 52 | Every page wired; no dead screens | ◐ | `Home.tsx`/`Feed.tsx` remain |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
-| 55 | Responsive web / PWA install target | ◐ | Responsive CSS; no manifest/service worker |
+| 55 | Responsive web / PWA install target | ✅ | `public/manifest.webmanifest`, `sw.js`, icon; `pwa.test.ts`; e2e serves both |
 | 56 | Bundle is split under a size budget | ✅ | `vite.config.ts` manual chunks; `bundle.test.ts` (max 219 kB) |
 | 57 | Desktop bundle builds and launches | ✅ | `bundle.sh`; packaged plugin load verified |
 | 58 | Signed builds and auto-update | ☐ | No signing or updater |
 | 59 | Keyboard, labels and contrast pass | ◐ | Some labels; no audit |
 | 60 | Empty, loading and error states everywhere | ◐ | Most panels; not systematic |
 
-## G. Remote hosting, pairing and native (5.5 / 10)
+## G. Remote hosting, pairing and native (7.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -117,9 +117,9 @@ engineering and a few contract operations.
 | 63 | LAN, DNS+TLS, overlay and relay documented | ✅ | `docs/DEPLOYMENT.md` |
 | 64 | X25519/HKDF/AES-GCM pairing handshake | ✅ | `pairing.ts`; crypto tests |
 | 65 | One-time code, expiry, fingerprint, revocation | ✅ | pairing tests; e2e revoke |
-| 66 | Sealed WebSocket transport with seq/replay | ☐ | Primitives only; no framed channel |
+| 66 | Sealed WebSocket transport with seq/replay | ✅ | `sealed.ts`; `/sealed`; tests reject replay, gaps, tamper, wrong direction |
 | 67 | Relay mode forwards ciphertext only | ☐ | Design only |
-| 68 | Discovery record exposes no workspace data | ◐ | Documented shape; no implementation |
+| 68 | Discovery record exposes no workspace data | ✅ | `discovery.ts`; `/.well-known/obot.json`; key-set test |
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
@@ -146,24 +146,24 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 98 tests / 7,185 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 79 checks |
-| 87 | Studio e2e covers every page | ◐ | 116 checks; not every panel |
+| 85 | Deterministic unit test per service | ✅ | 100 tests / 7,207 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 84 checks |
+| 87 | Studio e2e covers every page | ◐ | 118 checks; not every panel |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
 
-## J. Docs, release and product (7.0 / 10)
+## J. Docs, release and product (8.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–92 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–97 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ◐ | `CHANGELOG.md`; no tag yet |
-| 97 | Telemetry is opt-in and documented | ☐ | None; state it |
+| 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
 | 98 | Five-minute demo runs end to end | ✅ | `docs/DEMO.md`; demo seed tests |
 | 99 | Landing page and download path | ✅ | `site/`; Docker + desktop bundle |
 | 100 | v1.0 tag with signed artifacts | ☐ | Depends on 58 and 96 |
@@ -174,10 +174,10 @@ engineering and a few contract operations.
 
 Close in this order; each step unlocks the next.
 
-1. **66 → 70** — sealed transport skeleton (66), discovery record test (68),
-   AHP deltas (43), input/run cancel polish (done).
-2. **70 → 75** — memory query and proposals (35, 36), CI observations (25),
-   room presence (47), bundle split + PWA (56, 55).
+1. **66 → 70** — done: sealed transport (66), discovery record test (68),
+   input/run cancel. Next: AHP deltas (43).
+2. **70 → 75** — done: bundle split + PWA (56, 55). Next: memory query and
+   proposals (35, 36), CI observations (25), room presence (47).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

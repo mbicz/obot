@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "serve": "bun serve.ts",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun qr.test.ts && bun run build && bun bundle.test.ts",
+    "check": "bun run typecheck && bun qr.test.ts && bun pwa.test.ts && bun run build && bun bundle.test.ts",
     "e2e": "bun e2e.ts"
   },
   "dependencies": {

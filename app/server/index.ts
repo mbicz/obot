@@ -15,6 +15,10 @@ import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { ChannelRouter } from "./channels.ts";
 import { contextEnvelope, genericItems, loadPlugins } from "./plugin.ts";
 import { PairingError, PairingService } from "./pairing.ts";
+import { discoveryRecord } from "./discovery.ts";
+import {
+  SealedChannel, parseSealedRequest, parseWireFrame, type SealedReply, type SealedRequest,
+} from "./sealed.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } from "./attachments.ts";
 import { seedDemo } from "./demo.ts";
@@ -535,14 +539,14 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
   const authPath = url.pathname;
-  // Webhook ingress authenticates with its own path secret; health, me and the
-  // pairing accept step stay open. The pairing code is the only credential there.
+  // Webhook ingress authenticates with its own path secret; health, me, the
+  // public discovery record and the pairing accept step stay open. The pairing
+  // code is the only credential on accept.
   const pathSecret = authPath.startsWith("/v1/hooks/");
-  const openPath = authPath === "/v1/health" || authPath === "/v1/me" || authPath === "/v1/pairings/accept";
-  if (!openPath && !pathSecret) {
-    const auth = authorize(req, url);
-    if (!auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
-  }
+  const openPath = authPath === "/v1/health" || authPath === "/v1/me" ||
+    authPath === "/v1/pairings/accept" || authPath === "/.well-known/obot.json";
+  const auth = openPath ? undefined : authorize(req, url);
+  if (auth && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
   const path = url.pathname;
   const method = req.method;
 
@@ -553,6 +557,36 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   if (path === "/ahp" && method === "GET") {
     if (ahp.upgrade(req, server)) return undefined;
     return apiError("bad_request", "Expected a WebSocket upgrade", 426);
+  }
+
+  // ───────── sealed device transport ─────────
+  // A paired device only. The token identifies the device; the key is derived
+  // from the handshake, so the server never stores the AES key itself.
+  if (path === "/sealed" && method === "GET") {
+    const deviceId = url.searchParams.get("device") ?? "";
+    if (!auth?.token || auth.token.id !== `tok_${deviceId}`) {
+      return apiError("forbidden", "sealed transport requires the paired device token", 403);
+    }
+    const key = pairings.deriveDeviceKey(deviceId);
+    if (!key) return apiError("forbidden", "device has no sealed key; pair it again", 403);
+    const upgraded = server.upgrade(req, {
+      data: {
+        initialized: false,
+        subscriptions: new Set(),
+        sealed: new SealedChannel(key, deviceId),
+        deviceId,
+      } satisfies AhpSocketData,
+    });
+    if (upgraded) return undefined;
+    return apiError("bad_request", "Expected a WebSocket upgrade", 426);
+  }
+
+  if (path === "/.well-known/obot.json" && method === "GET") {
+    return json(discoveryRecord({
+      publicUrl: cfg.publicUrl ?? `http://${cfg.host}:${cfg.port}`,
+      publicKey: pairings.publicKey,
+      fingerprint: pairings.fingerprint,
+    }));
   }
 
   if (path === "/" && method === "GET") {
@@ -1996,11 +2030,86 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   return apiError("not_found", `No route for ${method} ${path}`, 404);
 }
 
+/**
+ * The sealed transport starts with a deliberately small method set. Extending it
+ * means adding a durable command handler, not opening the normal HTTP surface
+ * to ciphertext: the relay still only forwards frames.
+ */
+function sealedDispatch(request: SealedRequest): SealedReply {
+  const reply = (result: unknown): SealedReply => ({
+    ...(request.id !== undefined ? { id: request.id } : {}),
+    result,
+  });
+  switch (request.method) {
+    case "health":
+      return reply(health());
+    case "capabilities":
+      return reply({ transports: ["ahp", "sealed"], pairing: "qr", protocol: 1 });
+    case "ping":
+      return reply({ pong: true });
+    default:
+      return {
+        ...(request.id !== undefined ? { id: request.id } : {}),
+        error: { code: "method_not_found", message: `Unknown sealed method: ${request.method}` },
+      };
+  }
+}
+
+const sealedSocket = {
+  open: (): void => {},
+  message: (ws: import("bun").ServerWebSocket<AhpSocketData>, raw: string | Buffer): void => {
+    const channel = ws.data.sealed;
+    if (!channel) return;
+    if (typeof raw !== "string") {
+      ws.close(1008, "sealed frames are text");
+      return;
+    }
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(raw);
+    } catch {
+      ws.close(1008, "bad sealed frame");
+      return;
+    }
+    const plaintext = channel.open(parseWireFrame(decoded));
+    if (plaintext === undefined) {
+      ws.close(1008, "bad sealed frame");
+      return;
+    }
+    let request: SealedRequest | undefined;
+    try {
+      request = parseSealedRequest(JSON.parse(plaintext));
+    } catch {
+      request = undefined;
+    }
+    const reply = request
+      ? sealedDispatch(request)
+      : { error: { code: "bad_request", message: "Expected {method, params}" } };
+    ws.send(JSON.stringify(channel.seal(JSON.stringify(reply))));
+  },
+  close: (): void => {},
+};
+
+const sockets = {
+  open: (ws: import("bun").ServerWebSocket<AhpSocketData>): void => {
+    if (ws.data.sealed) return;
+    ahp.websocket.open(ws);
+  },
+  message: (ws: import("bun").ServerWebSocket<AhpSocketData>, raw: string | Buffer): void => {
+    if (ws.data.sealed) sealedSocket.message(ws, raw);
+    else ahp.websocket.message(ws, raw);
+  },
+  close: (ws: import("bun").ServerWebSocket<AhpSocketData>): void => {
+    if (ws.data.sealed) sealedSocket.close();
+    else ahp.websocket.close(ws);
+  },
+};
+
 const server = Bun.serve({
   port: cfg.port,
   hostname: cfg.host,
   fetch: route,
-  websocket: ahp.websocket,
+  websocket: sockets,
 });
 console.log(`[obot] api http://${cfg.host}:${server.port} ahp ws://${cfg.host}:${server.port}/ahp provider=${provider.id} small=${smallProvider.id} model=${modelLabel} runtime=${cfg.runtimeDefault}`);
 
