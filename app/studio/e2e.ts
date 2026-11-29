@@ -122,6 +122,17 @@ try {
       if (body.includes('"image_url"')) {
         return NativeResponse.json({ choices: [{ message: { content: "IMAGE-STUDIO" } }] });
       }
+      // A stale citation proves the dream UI shows a violation instead of
+      // silently adopting an uncited memory.
+      if (body.includes("CONFLICT-MEMORY")) {
+        return NativeResponse.json({
+          choices: [{ message: { content: JSON.stringify({ memories: [{
+            path: "owner/facts",
+            text: "A proposed fact whose citation is not in the dream window.",
+            cites: ["ent_stale"],
+          }] }) } }],
+        });
+      }
       const content = `PONG-STUDIO\n\`\`\`a2ui\n${surface}\n\`\`\``;
       if (stream) {
         // Three deltas prove token streaming and that the durable part is not
@@ -485,6 +496,25 @@ try {
     document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
     await waitFor(() => document.body.textContent?.includes("adopted"), 15_000, "dream adopted");
     check("studio runs a dream cycle and keeps the pinned note", Boolean(document.querySelector('[data-testid="memory-note"]')));
+
+    // A stale citation stages a proposal with a visible violation; the owner
+    // rejects it instead of letting it become durable memory.
+    await json(`${api}/v1/entries`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workspace: workspace.id, kind: "observation", scope: { kind: "workspace" },
+        text: "CONFLICT-MEMORY staged fact",
+      }),
+    });
+    document.querySelector<HTMLButtonElement>('[data-testid="memory-dream"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="memory-violations"]'), 15_000, "dream violation");
+    check("dream surfaces an uncited memory as a violation",
+      document.querySelector('[data-testid="memory-violations"]')?.textContent?.includes("no durable citation") ?? false);
+    auditA11y("dream conflict");
+    document.querySelector<HTMLButtonElement>('[data-testid="memory-reject"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="memory-consolidations"]')?.textContent?.includes("rejected") ?? false, 15_000, "rejected proposal");
+    check("the owner rejects a conflicted proposal", true);
 
     document.querySelector<HTMLButtonElement>('[data-testid="nav-room"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="chat-input"]'), 5_000, "room after memory");

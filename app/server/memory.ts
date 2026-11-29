@@ -678,10 +678,12 @@ export class MemoryService {
         .map((memory) => ({
           path: typeof memory.path === "string" && memory.path.trim() ? memory.path.trim() : "owner/facts",
           text: memory.text!.trim().slice(0, 240),
-          cites: memory.cites!.filter((cite): cite is EntryId => entries.some((entry) => entry.id === cite)),
+          // Keep the model's citations verbatim. Provenance is checked once,
+          // when the proposal is built, so an invented id becomes a visible
+          // violation instead of a memory that silently disappears.
+          cites: memory.cites!.map((cite) => cite as EntryId),
           scope: { kind: "workspace" as const },
-        }))
-        .filter((memory) => memory.cites.length > 0);
+        }));
     } catch {
       return [];
     }

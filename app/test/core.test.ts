@@ -1165,6 +1165,31 @@ describe("memory and dreaming", () => {
     expect(ledger.noteVersions(note.id).length).toBeGreaterThanOrEqual(2);
   });
 
+  test("a model memory with a fabricated citation is staged as a violation", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    // A model that invents a citation. The dream cycle must surface the
+    // violation to the owner and never adopt the memory.
+    const hallucinating: InferenceProvider = {
+      ...provider,
+      reply: async () => ({
+        text: JSON.stringify({ memories: [{ path: "owner/facts", text: "The owner works at Initech.", cites: ["ent_missing"] }] }),
+        ms: 0,
+      }),
+    };
+    const memory = new MemoryService(ledger, { provider: hallucinating });
+    const ws = ledger.createWorkspace("Hallucination", "app");
+    ledger.appendLedgerEntry({
+      workspace: ws.id, kind: "observation", actor: "owner", text: "hello",
+      scope: { kind: "workspace" },
+    });
+
+    const staged = await memory.dream(ws.id, "manual", { autoAdopt: true });
+    expect(staged.state).toBe("staged");
+    expect(staged.violations.some((violation) => violation.includes("no durable citation"))).toBe(true);
+    expect(ledger.listNotes({ workspace: ws.id }).data.some((note) => note.text.includes("Initech"))).toBe(false);
+  });
+
   test("a staged memory proposal can be adopted or rejected", async () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);

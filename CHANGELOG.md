@@ -43,6 +43,9 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- A memory proposal whose citation is not a real ledger entry is staged with
+  a visible violation and cannot be auto-adopted; the owner rejects it from the
+  Memory page.
 - The Studio passes an accessibility audit on every page and open form:
   every control has a name or label, one nav item carries `aria-current`, and
   the text tokens meet WCAG AA on every surface. A pure contrast test guards

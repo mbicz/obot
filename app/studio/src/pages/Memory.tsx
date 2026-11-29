@@ -223,14 +223,14 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
               <span>{latest.trigger}</span>
             </div>
             {latest.violations.length > 0 && (
-              <ul className="memory-violations">
+              <ul className="memory-violations" data-testid="memory-violations">
                 {latest.violations.map((violation) => <li key={violation}>{violation}</li>)}
               </ul>
             )}
             {latest.state === "staged" && (
               <div className="form-row">
-                <button type="button" className="btn btn-small" onClick={() => void api.adoptConsolidation(latest.id).then(load)}>Adopt</button>
-                <button type="button" className="btn btn-small" onClick={() => void api.rejectConsolidation(latest.id, "owner rejected").then(load)}>Reject</button>
+                <button type="button" className="btn btn-small" data-testid="memory-adopt" onClick={() => void api.adoptConsolidation(latest.id).then(load)}>Adopt</button>
+                <button type="button" className="btn btn-small" data-testid="memory-reject" onClick={() => void api.rejectConsolidation(latest.id, "owner rejected").then(load)}>Reject</button>
               </div>
             )}
           </div>
