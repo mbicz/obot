@@ -4,10 +4,10 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
-  Card, ChatMemory, ChatMessage, CompletionContract, Consolidation, ConsolidationId, Credential, CredentialId, Delivery, DeliveryId, Disposition, Entry, EntryId, ExportId, ExportJob,
-  FeedItem, Grant, Input, InputId, Instant, Mandate, Note, NoteId, Page, PluginRef, RecallHit, Role, RoleId, Room, RoomId,
+  Card, ChatMemory, ChatMessage, CompletionContract, ConfigRevision, Consolidation, ConsolidationId, Credential, CredentialId, Delivery, DeliveryId, Disposition, Entry, EntryId, EventDisposition, ExportId, ExportJob,
+  FeedItem, Grant, Input, InputId, Instant, Knowledge, KnowledgeId, Mandate, Note, NoteId, Page, PluginRef, Policy, PolicyId, RecallHit, RevisionId, Role, RoleId, Room, RoomId,
   NotificationPrefs, OutboundWebhook, Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source,
-  SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage, WebhookId,
+  SubscriptionId, Task, TaskId, TaskState, Template, TemplateId, ThreadKey, Usage, View, ViewId, WebhookId,
   Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
 import { systemClock, type Clock } from "./clock.ts";
@@ -1136,6 +1136,246 @@ export class Ledger {
     const live = this.liveRun(id);
     const session = this.getSession(live?.session ?? runs[0]?.session);
     return { ...task, runs, children, session };
+  }
+
+  // ───────── views, knowledge, templates, policies, config ─────────
+
+  putView(input: {
+    id?: ViewId;
+    workspace: WorkspaceId;
+    title: string;
+    filter: string;
+    layout: View["layout"];
+    pinnedCards?: Card[];
+  }): View {
+    const existing = input.id ? this.getView(input.id) : undefined;
+    if (existing && existing.workspace !== input.workspace) throw new Error("view belongs to another workspace");
+    const id = existing?.id ?? input.id ?? (newId("view") as ViewId);
+    const at = this.clock.now();
+    this.db.query(
+      `INSERT INTO views (id,workspace,title,filter,layout,pinned_cards,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title,filter=excluded.filter,
+         layout=excluded.layout,pinned_cards=excluded.pinned_cards,updated_at=excluded.updated_at`,
+    ).run(id, input.workspace, input.title, input.filter, input.layout,
+      JSON.stringify(input.pinnedCards ?? []), at, at);
+    return this.getView(id)!;
+  }
+
+  getView(id: ViewId): View | undefined {
+    const row = this.db.query("SELECT * FROM views WHERE id = ?").get(id) as Record<string, unknown> | null;
+    if (!row) return undefined;
+    return {
+      id: row.id as ViewId,
+      workspace: row.workspace as WorkspaceId,
+      title: String(row.title),
+      filter: String(row.filter),
+      layout: row.layout as View["layout"],
+      ...(String(row.pinned_cards) !== "[]"
+        ? { pinnedCards: parse<Card[]>(row.pinned_cards as string, []) }
+        : {}),
+    };
+  }
+
+  listViews(workspace: WorkspaceId): Page<View> {
+    const rows = this.db.query(
+      "SELECT id FROM views WHERE workspace = ? ORDER BY updated_at DESC, rowid DESC LIMIT 200",
+    ).all(workspace) as Array<{ id: string }>;
+    return { data: rows.map((row) => this.getView(row.id as ViewId)).filter((view): view is View => Boolean(view)) };
+  }
+
+  createKnowledge(input: Omit<Knowledge, "id"> & { id?: KnowledgeId }): Knowledge {
+    const id = input.id ?? (newId("kn") as KnowledgeId);
+    this.db.query(
+      "INSERT INTO knowledge (id,name,kind,ref,scope,created_at) VALUES (?,?,?,?,?,?)",
+    ).run(id, input.name, input.kind, input.ref, JSON.stringify(input.scope), this.clock.now());
+    return this.getKnowledge(id)!;
+  }
+
+  getKnowledge(id: KnowledgeId): Knowledge | undefined {
+    const row = this.db.query("SELECT * FROM knowledge WHERE id = ?").get(id) as Record<string, unknown> | null;
+    return row
+      ? {
+        id: row.id as KnowledgeId,
+        name: String(row.name),
+        kind: row.kind as Knowledge["kind"],
+        ref: String(row.ref),
+        scope: parse<Scope>(row.scope as string, { kind: "workspace" }),
+      }
+      : undefined;
+  }
+
+  listKnowledge(): Page<Knowledge> {
+    const rows = this.db.query("SELECT id FROM knowledge ORDER BY created_at DESC LIMIT 200").all() as Array<{ id: string }>;
+    return { data: rows.map((row) => this.getKnowledge(row.id as KnowledgeId)).filter((item): item is Knowledge => Boolean(item)) };
+  }
+
+  removeKnowledge(id: KnowledgeId): boolean {
+    return this.db.query("DELETE FROM knowledge WHERE id = ?").run(id).changes > 0;
+  }
+
+  putTemplate(input: Omit<Template, "id"> & { id?: TemplateId }): Template {
+    const id = input.id ?? (newId("tpl") as TemplateId);
+    const at = this.clock.now();
+    this.db.query(
+      `INSERT INTO templates (id,name,steps,created_at,updated_at) VALUES (?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name,steps=excluded.steps,updated_at=excluded.updated_at`,
+    ).run(id, input.name, JSON.stringify(input.steps), at, at);
+    return this.getTemplate(id)!;
+  }
+
+  getTemplate(id: TemplateId): Template | undefined {
+    const row = this.db.query("SELECT * FROM templates WHERE id = ?").get(id) as Record<string, unknown> | null;
+    return row
+      ? { id: row.id as TemplateId, name: String(row.name), steps: parse<Template["steps"]>(row.steps as string, []) }
+      : undefined;
+  }
+
+  listTemplates(): Page<Template> {
+    const rows = this.db.query("SELECT id FROM templates ORDER BY name LIMIT 200").all() as Array<{ id: string }>;
+    return { data: rows.map((row) => this.getTemplate(row.id as TemplateId)).filter((item): item is Template => Boolean(item)) };
+  }
+
+  putPolicy(input: {
+    id?: PolicyId;
+    workspace: WorkspaceId;
+    text: string;
+    action: Policy["action"];
+    mode?: Policy["mode"];
+  }): Policy {
+    const existing = input.id ? this.getPolicy(input.id) : undefined;
+    if (existing && existing.workspace !== input.workspace) throw new Error("policy belongs to another workspace");
+    const id = existing?.id ?? input.id ?? (newId("pol") as PolicyId);
+    const at = this.clock.now();
+    const version = existing ? existing.version + 1 : 1;
+    this.db.query(
+      `INSERT INTO policies (id,workspace,text,mode,action,stats,version,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET text=excluded.text,mode=excluded.mode,action=excluded.action,
+         version=excluded.version,updated_at=excluded.updated_at`,
+    ).run(id, input.workspace, input.text, input.mode ?? existing?.mode ?? "observe",
+      JSON.stringify(input.action), JSON.stringify(existing?.stats ?? { wouldAct: 0, labeled: 0, agreed: 0 }),
+      version, existing ? at : at, at);
+    return this.getPolicy(id)!;
+  }
+
+  getPolicy(id: PolicyId): Policy | undefined {
+    const row = this.db.query("SELECT * FROM policies WHERE id = ?").get(id) as Record<string, unknown> | null;
+    if (!row) return undefined;
+    return {
+      id: row.id as PolicyId,
+      workspace: row.workspace as WorkspaceId,
+      text: String(row.text),
+      mode: row.mode as Policy["mode"],
+      action: parse<Policy["action"]>(row.action as string, { agent: "agt_coordinator" as never, role: "role_worker" as never, visibility: "normal" }),
+      stats: parse<Policy["stats"]>(row.stats as string, { wouldAct: 0, labeled: 0, agreed: 0 }),
+      version: Number(row.version),
+    };
+  }
+
+  listPolicies(filter: { workspace?: WorkspaceId } = {}): Page<Policy> {
+    const rows = (filter.workspace
+      ? this.db.query("SELECT id FROM policies WHERE workspace = ? ORDER BY updated_at DESC, rowid DESC LIMIT 200").all(filter.workspace)
+      : this.db.query("SELECT id FROM policies ORDER BY updated_at DESC, rowid DESC LIMIT 200").all()) as Array<{ id: string }>;
+    return { data: rows.map((row) => this.getPolicy(row.id as PolicyId)).filter((item): item is Policy => Boolean(item)) };
+  }
+
+  setPolicyMode(id: PolicyId, mode: Policy["mode"]): Policy | undefined {
+    this.db.query("UPDATE policies SET mode = ?, updated_at = ? WHERE id = ?").run(mode, this.clock.now(), id);
+    return this.getPolicy(id);
+  }
+
+  recordPolicyObservation(policy: PolicyId, entry: EntryId, decision: EventDisposition): void {
+    const seen = this.db.query("SELECT 1 FROM policy_observations WHERE policy = ? AND entry = ?")
+      .get(policy, entry);
+    this.db.query(
+      `INSERT INTO policy_observations (policy,entry,decision,label,note,at) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(policy,entry) DO UPDATE SET decision=excluded.decision,at=excluded.at`,
+    ).run(policy, entry, JSON.stringify(decision), null, null, this.clock.now());
+    if (!seen) {
+      const current = this.getPolicy(policy);
+      if (current) {
+        this.db.query("UPDATE policies SET stats = ? WHERE id = ?").run(
+          JSON.stringify({ ...current.stats, wouldAct: current.stats.wouldAct + 1 }), policy,
+        );
+      }
+    }
+  }
+
+  listPolicyObservations(policy: PolicyId): Page<{ entry: EntryId; decision: EventDisposition; label?: "agree" | "disagree" }> {
+    const rows = this.db.query(
+      "SELECT entry,decision,label FROM policy_observations WHERE policy = ? ORDER BY at DESC LIMIT 200",
+    ).all(policy) as Array<{ entry: string; decision: string; label: string | null }>;
+    return {
+      data: rows.map((row) => ({
+        entry: row.entry as EntryId,
+        decision: parse<EventDisposition>(row.decision as string, undefined as never),
+        ...(row.label ? { label: row.label as "agree" | "disagree" } : {}),
+      })),
+    };
+  }
+
+  labelPolicyObservation(
+    policy: PolicyId,
+    entry: EntryId,
+    label: "agree" | "disagree",
+    note?: string,
+  ): Policy | undefined {
+    const row = this.db.query("SELECT label FROM policy_observations WHERE policy = ? AND entry = ?")
+      .get(policy, entry) as { label: string | null } | null;
+    if (!row) return undefined;
+    this.db.query("UPDATE policy_observations SET label = ?, note = ? WHERE policy = ? AND entry = ?")
+      .run(label, note ?? null, policy, entry);
+    const current = this.getPolicy(policy);
+    if (!current) return undefined;
+    const first = row.label === null;
+    const wasAgree = row.label === "agree";
+    const stats = {
+      ...current.stats,
+      labeled: current.stats.labeled + (first ? 1 : 0),
+      agreed: current.stats.agreed + (label === "agree" ? 1 : 0) - (wasAgree ? 1 : 0),
+    };
+    this.db.query("UPDATE policies SET stats = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(stats), this.clock.now(), policy);
+    return this.getPolicy(policy);
+  }
+
+  recordConfigRevision(input: Omit<ConfigRevision, "id">): ConfigRevision {
+    const id = newId("rev") as RevisionId;
+    this.db.query(
+      "INSERT INTO config_revisions (id,repo,revision_commit,state,errors,activated_at,created_at) VALUES (?,?,?,?,?,?,?)",
+    ).run(id, input.repo, input.commit, input.state, JSON.stringify(input.errors), input.activatedAt ?? null, this.clock.now());
+    return this.getConfigRevision(id)!;
+  }
+
+  getConfigRevision(id: RevisionId): ConfigRevision | undefined {
+    const row = this.db.query("SELECT * FROM config_revisions WHERE id = ?").get(id) as Record<string, unknown> | null;
+    return row
+      ? {
+        id: row.id as RevisionId,
+        repo: String(row.repo),
+        commit: String(row.revision_commit),
+        state: row.state as ConfigRevision["state"],
+        errors: parse<ConfigRevision["errors"]>(row.errors as string, []),
+        ...(row.activated_at ? { activatedAt: String(row.activated_at) } : {}),
+      }
+      : undefined;
+  }
+
+  activeConfigRevision(): ConfigRevision | undefined {
+    const row = this.db.query(
+      "SELECT id FROM config_revisions WHERE state = 'active' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    ).get() as { id: string } | null;
+    return row ? this.getConfigRevision(row.id as RevisionId) : undefined;
+  }
+
+  supersedeConfigRevisions(): void {
+    this.db.query("UPDATE config_revisions SET state = 'superseded' WHERE state = 'active'").run();
+  }
+
+  listConfigRevisions(): Page<ConfigRevision> {
+    const rows = this.db.query("SELECT id FROM config_revisions ORDER BY created_at DESC, rowid DESC LIMIT 200").all() as Array<{ id: string }>;
+    return { data: rows.map((row) => this.getConfigRevision(row.id as RevisionId)).filter((item): item is ConfigRevision => Boolean(item)) };
   }
 
   // ───────── runs & leases ─────────

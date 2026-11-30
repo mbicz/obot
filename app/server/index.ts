@@ -31,12 +31,14 @@ import { Outbox, verifyStandardWebhook } from "./outbox.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { agentToolSchemas, callAgentTool, resolveAgentCall } from "./agent-tools.ts";
-import { validateCel, validateTrigger } from "./domain.ts";
+import { ConfigRepo } from "./configrepo.ts";
+import { evalCel, validateCel, validateTemplate, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
   Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, Budget, ChatMessage, Consolidation, Credential, Delivery,
-  DeliveryId, Envelope, EntryId, ErrorCode, FeedItem, Health, Input, Note, NotificationPrefs, Page, RecallHit, Role, Room, RoomId, Run,
-  Scope, ServerEvent, Session, Source, Task, Token, TokenScope, Trigger, WebhookId, Workspace, WorkspaceId,
+  DeliveryId, Envelope, EntryId, ErrorCode, FeedItem, Health, Input, Knowledge, Note, NotificationPrefs, Page, Policy, RecallHit, Role,
+  Room, RoomId, Run, Scope, ServerEvent, Session, Source, Task, Template, Token, TokenScope, Trigger, View, ViewId, WebhookId, Workspace,
+  WorkspaceId,
 } from "../../contract/index.ts";
 
 const cfg = loadConfig();
@@ -86,6 +88,7 @@ if (cfg.dreamMs > 0) {
   (first as { unref?: () => void }).unref?.();
 }
 const skills = new SkillStore(cfg.skillsRoot, cfg.skillsCache);
+const configRepo = new ConfigRepo(ledger, cfg);
 const engagement = new EngagementService(ledger, cfg);
 const streamHub = new ChatStreamHub();
 const attachmentsDir = attachmentDir(cfg.dbPath);
@@ -1286,6 +1289,11 @@ async function serve(
 
   // ───────── memory: notes, recall, consolidation ─────────
 
+  if (path === "/v1/proposals" && method === "GET") {
+    const workspace = url.searchParams.get("workspace") as WorkspaceId | undefined;
+    if (!workspace) return apiError("bad_request", "workspace is required", 400);
+    return json({ data: ledger.listEntries({ workspace, kinds: ["memory_proposal"] }) });
+  }
   if (path === "/v1/notes" && method === "GET") {
     const workspace = url.searchParams.get("workspace") as WorkspaceId | null;
     if (!workspace) return apiError("bad_request", "workspace is required", 400);
@@ -1611,6 +1619,257 @@ async function serve(
       return json(role);
     }
   }
+
+  // ───────── saved views ─────────
+
+  const viewsMatch = /^\/v1\/workspaces\/([^/]+)\/views(?:\/([^/]+)(\/items)?)?$/.exec(path);
+  if (viewsMatch) {
+    const workspaceId = decodeURIComponent(viewsMatch[1]!) as WorkspaceId;
+    const workspace = ledger.getWorkspace(workspaceId);
+    if (!workspace) return apiError("not_found", "Workspace not found", 404);
+    const viewId = viewsMatch[2] ? decodeURIComponent(viewsMatch[2]) : undefined;
+    if (method === "GET" && !viewId) return json(ledger.listViews(workspaceId));
+    if (method === "PUT" && viewId) {
+      if (!/^view_[A-Za-z0-9]+$/.test(viewId)) return apiError("bad_request", "view id must be view_…", 400);
+      const body = await readBody(req);
+      if (!body || typeof body.title !== "string" || !body.title.trim() || typeof body.filter !== "string") {
+        return apiError("bad_request", "title and filter are required", 400);
+      }
+      if (body.layout !== "feed" && body.layout !== "board" && body.layout !== "table") {
+        return apiError("bad_request", "layout must be feed, board or table", 400);
+      }
+      const errors = validateCel(body.filter);
+      if (errors.length) return apiError("bad_request", errors.join("; "), 400);
+      const view = ledger.putView({
+        id: viewId as ViewId,
+        workspace: workspaceId,
+        title: body.title,
+        filter: body.filter,
+        layout: body.layout,
+        pinnedCards: Array.isArray(body.pinnedCards) ? body.pinnedCards as View["pinnedCards"] : undefined,
+      });
+      flush();
+      return json(view);
+    }
+    if (method === "GET" && viewId && viewsMatch[3]) {
+      const view = ledger.getView(viewId as ViewId);
+      if (!view || view.workspace !== workspaceId) return apiError("not_found", "View not found", 404);
+      let items: FeedItem[];
+      try {
+        items = ledger.feed(workspaceId).data.filter((item) => evalCel(view.filter, { f: item }));
+      } catch (error) {
+        return apiError("bad_request", `view filter failed: ${String(error).slice(0, 200)}`, 400);
+      }
+      return json({ data: items });
+    }
+    return apiError("bad_request", "Unsupported view operation", 400);
+  }
+
+  // ───────── knowledge attachments ─────────
+
+  if (path === "/v1/knowledge") {
+    if (method === "GET") return json(ledger.listKnowledge());
+    if (method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body.name !== "string" || !body.name.trim() || typeof body.ref !== "string" || !body.ref.trim()) {
+        return apiError("bad_request", "name and ref are required", 400);
+      }
+      if (body.kind !== "repo" && body.kind !== "url" && body.kind !== "file" && body.kind !== "notes-scope") {
+        return apiError("bad_request", "kind must be repo, url, file or notes-scope", 400);
+      }
+      const knowledge = ledger.createKnowledge({
+        name: body.name,
+        kind: body.kind as Knowledge["kind"],
+        ref: body.ref,
+        scope: (body.scope as Knowledge["scope"]) ?? { kind: "workspace" },
+      });
+      flush();
+      return json(knowledge, 201);
+    }
+  }
+  const knowledgeMatch = /^\/v1\/knowledge\/([^/]+)$/.exec(path);
+  if (knowledgeMatch && method === "DELETE") {
+    const removed = ledger.removeKnowledge(decodeURIComponent(knowledgeMatch[1]!) as Knowledge["id"]);
+    if (!removed) return apiError("not_found", "Knowledge not found", 404);
+    flush();
+    return json({ removed: true });
+  }
+
+  // ───────── task templates ─────────
+
+  if (path === "/v1/templates" && method === "GET") return json(ledger.listTemplates());
+  const templateMatch = /^\/v1\/templates\/([^/:]+)(?::instantiate)?$/.exec(path);
+  if (templateMatch) {
+    const id = decodeURIComponent(templateMatch[1]!) as Template["id"];
+    if (!/^tpl_[A-Za-z0-9]+$/.test(id)) return apiError("bad_request", "template id must be tpl_…", 400);
+    if (method === "PUT" && !path.endsWith(":instantiate")) {
+      const body = await readBody(req);
+      if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+      const errors = validateTemplate(body);
+      if (errors.length) return apiError("bad_request", errors.join("; "), 400);
+      const template = ledger.putTemplate({
+        id,
+        name: body.name as string,
+        steps: body.steps as Template["steps"],
+      });
+      flush();
+      return json(template);
+    }
+    if (method === "POST" && path.endsWith(":instantiate")) {
+      const body = await readBody(req);
+      if (!body || typeof body.workspace !== "string") return apiError("bad_request", "workspace is required", 400);
+      const template = ledger.getTemplate(id);
+      if (!template) return apiError("not_found", "Template not found", 404);
+      const workspaceId = body.workspace as WorkspaceId;
+      const workspace = ledger.getWorkspace(workspaceId);
+      if (!workspace) return apiError("not_found", "Workspace not found", 404);
+      const vars = (body.vars ?? {}) as Record<string, string>;
+      const fill = (text: string): string => text.replace(
+        /\$\{\s*([A-Za-z0-9_.-]+)\s*\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g,
+        (_m, a: string | undefined, b: string | undefined) => vars[a ?? b ?? ""] ?? "",
+      );
+      const parent = ledger.createTask({
+        workspace: workspaceId,
+        agent: workspace.coordinator,
+        role: "role_coordinator",
+        goal: fill(`Run template: ${template.name}`),
+        priority: "normal",
+        visibility: "normal",
+        createdBy: { trust: "owner" },
+      });
+      const children = new Map<string, Task>();
+      for (const step of template.steps) {
+        if (step.kind === "approval") {
+          ledger.createAttention({
+            workspace: workspaceId,
+            task: parent.id,
+            kind: "approval",
+            question: fill(step.question),
+            options: step.options,
+            urgency: "action",
+          });
+          continue;
+        }
+        const agent = ledger.getAgent(step.agent);
+        if (!agent || agent.workspace !== workspaceId) {
+          return apiError("bad_request", `step ${step.id} names an agent outside the workspace`, 400);
+        }
+        if (!ledger.getRole(step.role)) return apiError("bad_request", `step ${step.id} names an unknown role`, 400);
+        const child = ledger.createTask({
+          workspace: workspaceId,
+          agent: step.agent,
+          role: step.role,
+          goal: fill(step.goal),
+          parent: parent.id,
+          priority: "normal",
+          visibility: "normal",
+          contracts: step.contract ?? [],
+          createdBy: { trust: "owner" },
+        });
+        if (step.after?.length) ledger.updateTask(child.id, { state: "waiting" });
+        children.set(step.id, child);
+      }
+      ledger.appendLedgerEntry({
+        workspace: workspaceId,
+        kind: "template.instantiated",
+        actor: "owner",
+        text: `${template.id} → ${children.size} task(s)`,
+        scope: { kind: "task", task: parent.id },
+      });
+      flush();
+      return json(parent, 201);
+    }
+    return apiError("bad_request", "Unsupported template operation", 400);
+  }
+
+  // ───────── prose policies ─────────
+
+  if (path === "/v1/policies" && method === "GET") {
+    return json(ledger.listPolicies({ workspace: url.searchParams.get("workspace") as WorkspaceId | undefined }));
+  }
+  const policyLabelMatch = /^\/v1\/policies\/([^/]+)\/observations\/([^/:]+):label$/.exec(path);
+  if (policyLabelMatch && method === "POST") {
+    const body = await readBody(req);
+    if (!body || (body.label !== "agree" && body.label !== "disagree")) {
+      return apiError("bad_request", "label must be agree or disagree", 400);
+    }
+    const policy = ledger.labelPolicyObservation(
+      decodeURIComponent(policyLabelMatch[1]!) as Policy["id"],
+      decodeURIComponent(policyLabelMatch[2]!) as EntryId,
+      body.label,
+      typeof body.note === "string" ? body.note : undefined,
+    );
+    if (!policy) return apiError("not_found", "Policy observation not found", 404);
+    flush();
+    return json(policy);
+  }
+  const policyObservationsMatch = /^\/v1\/policies\/([^/]+)\/observations$/.exec(path);
+  if (policyObservationsMatch && method === "GET") {
+    return json(ledger.listPolicyObservations(decodeURIComponent(policyObservationsMatch[1]!) as Policy["id"]));
+  }
+  const policyModeMatch = /^\/v1\/policies\/([^/:]+):setMode$/.exec(path);
+  if (policyModeMatch && method === "POST") {
+    const body = await readBody(req);
+    if (!body || (body.mode !== "off" && body.mode !== "observe" && body.mode !== "auto")) {
+      return apiError("bad_request", "mode must be off, observe or auto", 400);
+    }
+    const policy = ledger.setPolicyMode(decodeURIComponent(policyModeMatch[1]!) as Policy["id"], body.mode);
+    if (!policy) return apiError("not_found", "Policy not found", 404);
+    flush();
+    return json(policy);
+  }
+  const policyMatch = /^\/v1\/policies\/([^/:]+)$/.exec(path);
+  if (policyMatch) {
+    const id = decodeURIComponent(policyMatch[1]!) as Policy["id"];
+    if (!/^pol_[A-Za-z0-9]+$/.test(id)) return apiError("bad_request", "policy id must be pol_…", 400);
+    if (method === "PUT") {
+      const body = await readBody(req);
+      if (!body || typeof body.workspace !== "string" || typeof body.text !== "string" || !body.text.trim()) {
+        return apiError("bad_request", "workspace, text and action are required", 400);
+      }
+      const workspaceId = body.workspace as WorkspaceId;
+      if (!ledger.getWorkspace(workspaceId)) return apiError("not_found", "Workspace not found", 404);
+      const action = body.action as Policy["action"] | undefined;
+      if (!action || typeof action !== "object" || !action.agent || !action.role) {
+        return apiError("bad_request", "action.agent and action.role are required", 400);
+      }
+      if (body.mode !== undefined && body.mode !== "off" && body.mode !== "observe" && body.mode !== "auto") {
+        return apiError("bad_request", "mode must be off, observe or auto", 400);
+      }
+      const policy = ledger.putPolicy({
+        id,
+        workspace: workspaceId,
+        text: body.text,
+        action: { ...action, visibility: action.visibility === "silent" ? "silent" : "normal" },
+        mode: body.mode as Policy["mode"] | undefined,
+      });
+      flush();
+      return json(policy);
+    }
+    if (method === "GET") {
+      const policy = ledger.getPolicy(id);
+      return policy ? json(policy) : apiError("not_found", "Policy not found", 404);
+    }
+  }
+
+  // ───────── git-backed configuration ─────────
+
+  if (path === "/v1/config" && method === "GET") {
+    const revisions = ledger.listConfigRevisions().data;
+    const active = ledger.activeConfigRevision();
+    const pending = revisions.find((revision) => revision.state !== "active" && revision.state !== "superseded");
+    return json({ ...(active ? { active } : {}), ...(pending ? { pending } : {}), repo: configRepo.repo });
+  }
+  if (path === "/v1/config:sync" && method === "POST") {
+    const body = (await readBody(req)) ?? {};
+    const revision = configRepo.sync({
+      ref: typeof body.ref === "string" ? body.ref : undefined,
+      dryRun: body.dryRun === true,
+    });
+    flush();
+    return json(revision, revision.state === "active" && body.dryRun !== true ? 201 : 200);
+  }
+  if (path === "/v1/config/revisions" && method === "GET") return json(ledger.listConfigRevisions());
 
   // ───────── skills (disk-backed bundles) ─────────
 

@@ -890,6 +890,139 @@ async function main(): Promise<void> {
   }
 
   const roles = await get("/v1/roles");
+
+  // 3d. saved views, knowledge, templates, policies and config as code.
+  const viewId = `view_e2e${nonce.toLowerCase()}`;
+  const viewPut = await fetch(`${api}/v1/workspaces/${ws.id}/views/${viewId}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Releases", filter: "f.kind == 'said'", layout: "board" }),
+  });
+  check("a saved view can be created", viewPut.status === 200 && (await viewPut.json() as { id: string }).id === viewId,
+    String(viewPut.status));
+  const viewList = await get(`/v1/workspaces/${ws.id}/views`);
+  check("saved views are listed per workspace", viewList.data.some((view: { id: string }) => view.id === viewId));
+  const viewItems = await get(`/v1/workspaces/${ws.id}/views/${viewId}/items`);
+  check("a view renders its filtered cards", Array.isArray(viewItems.data), JSON.stringify(viewItems.data).slice(0, 80));
+  const badView = await fetch(`${api}/v1/workspaces/${ws.id}/views/view_bad${nonce.toLowerCase()}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Bad", filter: "f.kind ==", layout: "feed" }),
+  });
+  check("an invalid view filter is refused", badView.status === 400, String(badView.status));
+
+  const knowledge = await post("/v1/knowledge", {
+    name: "Store design", kind: "file", ref: "docs/store.md", scope: { kind: "workspace" },
+  });
+  check("knowledge is attached by reference", knowledge.status === 201 && /^kn_/.test(knowledge.data.id), String(knowledge.status));
+  const knowledgeList = await get("/v1/knowledge");
+  check("knowledge attachments are listed", knowledgeList.data.some((item: { id: string }) => item.id === knowledge.data.id));
+  const detached = await fetch(`${api}/v1/knowledge/${knowledge.data.id}`, { method: "DELETE" });
+  check("knowledge can be detached", detached.status === 200 && (await detached.json() as { removed: boolean }).removed === true);
+
+  const templateId = `tpl_e2e${nonce.toLowerCase()}`;
+  const templatePut = await fetch(`${api}/v1/templates/${templateId}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Release ${version}",
+      steps: [
+        { id: "build", kind: "task", agent: ws.coordinator, role: roles.data[0].id, goal: "Build ${version}" },
+        { id: "gate", kind: "approval", question: "Ship ${version}?", after: ["build"] },
+        { id: "ship", kind: "task", agent: ws.coordinator, role: roles.data[0].id, goal: "Ship ${version}", after: ["gate"] },
+      ],
+    }),
+  });
+  check("a template validates its steps", templatePut.status === 200, String(templatePut.status));
+  const badTemplate = await fetch(`${api}/v1/templates/tpl_bad${nonce.toLowerCase()}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Bad", steps: [{ id: "a", kind: "task", after: ["missing"] }] }),
+  });
+  check("a template with a dangling step is refused", badTemplate.status === 400, String(badTemplate.status));
+  const instantiated = await post(`/v1/templates/${templateId}:instantiate`, { workspace: ws.id, vars: { version: "1.2.3" } });
+  check("a template instantiates a parent task", instantiated.status === 201 && /^task_/.test(instantiated.data.id),
+    String(instantiated.status));
+  const templateTasks = await get(`/v1/tasks?workspace=${ws.id}&parent=${instantiated.data.id}`);
+  check("template steps become gated child tasks",
+    templateTasks.data.length === 2
+      && templateTasks.data.some((task: any) => task.goal === "Build 1.2.3" && task.state === "queued")
+      && templateTasks.data.some((task: any) => task.goal === "Ship 1.2.3" && task.state === "waiting"),
+    templateTasks.data.map((task: any) => `${task.goal}:${task.state}`).join(" | "));
+  const templateAttention = await get(`/v1/attention?workspace=${ws.id}`);
+  check("a template approval step opens an attention",
+    templateAttention.data.some((item: any) => item.task === instantiated.data.id && item.question === "Ship 1.2.3?"));
+  await fetch(`${api}/v1/tasks/${instantiated.data.id}:pause`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
+
+  const policyId = `pol_e2e${nonce.toLowerCase()}`;
+  const policyPut = await fetch(`${api}/v1/policies/${policyId}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      workspace: ws.id, text: "Wake the coordinator when a deploy fails.",
+      action: { agent: ws.coordinator, role: roles.data[0].id, visibility: "normal" },
+    }),
+  });
+  const policy = await policyPut.json() as { id: string; mode: string; version: number };
+  check("a prose policy starts in observe", policyPut.status === 200 && policy.id === policyId && policy.mode === "observe" && policy.version === 1,
+    JSON.stringify(policy));
+  const policyMode = await post(`/v1/policies/${policyId}:setMode`, { mode: "auto" });
+  check("a policy mode can be promoted explicitly", policyMode.data.mode === "auto");
+  const policyList = await get(`/v1/policies?workspace=${ws.id}`);
+  check("policies are listed per workspace", policyList.data.some((item: { id: string }) => item.id === policyId));
+  const observationDb = new Database(db);
+  observationDb.query(
+    "INSERT INTO policy_observations (policy,entry,decision,label,note,at) VALUES (?,?,?,?,?,?)",
+  ).run(policyId, "ent_1", JSON.stringify({ envelope: "env_e2e", entry: "ent_1", outcome: { kind: "dropped", reason: "self" } }), null, null, new Date().toISOString());
+  observationDb.close();
+  const observations = await get(`/v1/policies/${policyId}/observations`);
+  check("policy observations are a page", Array.isArray(observations.data) && observations.data.length === 1);
+  const labeled = await post(`/v1/policies/${policyId}/observations/ent_1:label`, { label: "agree", note: "correct call" });
+  check("a would-act decision can be labeled",
+    labeled.data.stats?.labeled === 1 && labeled.data.stats?.agreed === 1, JSON.stringify(labeled.data.stats));
+
+  const proposalDb = new Database(db);
+  const proposalAt = new Date().toISOString();
+  proposalDb.query(
+    "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,scope,threads,refs,at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+  ).run(`ent_e2e_prop_${nonce.toLowerCase()}`, ws.id, "memory_proposal", ws.coordinator,
+    "PROPOSE decisions/e2e\nA durable decision from e2e.\nWHY the client asked", "[]", "api",
+    JSON.stringify({ kind: "workspace" }), "[]", "[]", proposalAt);
+  proposalDb.close();
+  const proposals = await get(`/v1/proposals?workspace=${ws.id}`);
+  check("memory proposals are listed for consolidation",
+    Array.isArray(proposals.data) && proposals.data.some((entry: any) => String(entry.body?.text).includes("decisions/e2e")),
+    JSON.stringify(proposals).slice(0, 120));
+
+  const configRoot = join(TMP, "config");
+  rmSync(configRoot, { recursive: true, force: true });
+  const writeConfig = (file: string, value: unknown): void => {
+    mkdirSync(join(configRoot, file, ".."), { recursive: true });
+    writeFileSync(join(configRoot, file), JSON.stringify(value, null, 2));
+  };
+  writeConfig("roles/e2e-reviewer.json", { name: "E2E Reviewer", instructions: "Review the diff." });
+  writeConfig("policies/e2e-deploy.json", {
+    workspace: ws.id, text: "Wake on a failed deploy.",
+    action: { agent: ws.coordinator, role: roles.data[0].id, visibility: "normal" },
+  });
+  const sync = await post("/v1/config:sync", {});
+  check("config sync activates a valid revision", sync.status === 201 && sync.data.state === "active" && sync.data.commit.length === 40,
+    JSON.stringify(sync.data));
+  const activeConfig = await get("/v1/config");
+  check("the active config revision is reported", activeConfig.active?.id === sync.data.id && typeof activeConfig.repo === "string");
+  const configRole = await get("/v1/roles/role_e2e-reviewer");
+  check("config activates the role file", configRole?.name === "E2E Reviewer", JSON.stringify(configRole).slice(0, 160));
+  check("config activates the policy file", (await get("/v1/policies")).data.some((item: any) => item.id === "pol_e2e-deploy"));
+  const revisions = await get("/v1/config/revisions");
+  check("config revisions are listed", revisions.data[0]?.id === sync.data.id);
+
+  writeConfig("policies/e2e-broken.json", { workspace: ws.id, action: { agent: ws.coordinator, role: roles.data[0].id } });
+  const failedSync = await post("/v1/config:sync", {});
+  check("a bad config revision fails without activating",
+    failedSync.status === 200 && failedSync.data.state === "failed" && failedSync.data.errors[0]?.path === "/text",
+    JSON.stringify(failedSync.data));
+  const stillActive = await get("/v1/config");
+  check("the previous config revision stays active", stillActive.active?.id === sync.data.id
+    && stillActive.pending?.id === failedSync.data.id);
+  rmSync(configRoot, { recursive: true, force: true });
+
   const directTask = await post("/v1/tasks", {
     workspace: ws.id, agent: ws.coordinator, role: roles.data[0].id,
     goal: `Reply with exactly OBOT-E2E-${nonce}.`, input: "start",

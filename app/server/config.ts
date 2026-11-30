@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CLI_PRESETS, type CliPreset, type CliPresetName } from "./cli.ts";
 
 export type ProviderId = "litellm" | "acp" | "cli" | "local";
@@ -64,6 +64,8 @@ export interface UserConfigFile {
   skillsCache?: string;
   /** Directory of source plugins. Drop a `.ts`/`.js` module here to extend obot. */
   pluginsDir?: string;
+  /** Directory or git clone of declarative roles, templates and policies. */
+  configRoot?: string;
   dreamMs?: number;
   pollCommand?: string[];
   pollIntervalMs?: number;
@@ -120,6 +122,8 @@ export interface Config {
   skillsCache: string;
   /** Directory scanned for source plugins. The core ships no integration kinds. */
   pluginsDir: string;
+  /** Directory or git clone of declarative roles, templates and policies. */
+  configRoot?: string;
   cliAllow: string[];
   envAllow: string[];
   actionCommand?: string[];
@@ -352,6 +356,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   }
 
   const workspaceRoot = env.OBOT_WORKSPACE_ROOT ?? (user.workspaceRoot ? expand(user.workspaceRoot) : process.cwd());
+  const dbPath = env.OBOT_DB ?? (user.dbPath ? expand(user.dbPath) : join(home, ".local/share/obot/obot.db"));
+  const configRoot = env.OBOT_CONFIG_ROOT ?? (user.configRoot ? expand(user.configRoot) : join(dirname(dbPath), "config"));
 
   const actionCommand = env.OBOT_ACTION_COMMAND;
   const acpCommand = parseCommand(env.OBOT_ACP_COMMAND, user.acpCommand?.length ? user.acpCommand : DEFAULT_ACP_COMMAND);
@@ -364,7 +370,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   return {
     port: Number(env.OBOT_PORT ?? user.port ?? 8787),
     host: env.OBOT_HOST ?? user.host ?? "127.0.0.1",
-    dbPath: env.OBOT_DB ?? (user.dbPath ? expand(user.dbPath) : join(home, ".local/share/obot/obot.db")),
+    dbPath,
     provider,
     smallProvider,
     smallModel: env.OBOT_SMALL_MODEL || user.smallModel || undefined,
@@ -388,6 +394,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     skillsRoot: env.OBOT_SKILLS_ROOT ?? (user.skillsRoot ? expand(user.skillsRoot) : join(workspaceRoot, ".obot/skills")),
     skillsCache: env.OBOT_SKILLS_CACHE ?? (user.skillsCache ? expand(user.skillsCache) : join(workspaceRoot, ".obot/skills-cache")),
     pluginsDir: env.OBOT_PLUGINS_DIR ?? (user.pluginsDir ? expand(user.pluginsDir) : join(import.meta.dir, "../..", "plugins")),
+    configRoot,
     cliAllow: list(env.OBOT_CLI_ALLOW, user.cliAllow ?? ["opencode", "codex", "claude", "bun", "node"]),
     envAllow: list(env.OBOT_ENV_ALLOW, user.envAllow ?? ["PATH", "HOME", "LANG", "TERM", "USER"]),
     actionCommand: actionCommand ? actionCommand.split("\u0000") : undefined,

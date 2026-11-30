@@ -348,6 +348,38 @@ export function evalCel(src: string, env: Record<string, unknown>): boolean {
   return Boolean(evalNode(node, env));
 }
 
+/** Validate a task template at save time. Returns human-readable errors. */
+export function validateTemplate(template: { name?: unknown; steps?: unknown }): string[] {
+  const errors: string[] = [];
+  if (typeof template.name !== "string" || !template.name.trim()) errors.push("name is required");
+  if (!Array.isArray(template.steps) || template.steps.length === 0) {
+    errors.push("at least one step is required");
+    return errors;
+  }
+  const ids = new Set<string>();
+  const steps = template.steps as Array<{ id?: unknown; kind?: unknown; after?: unknown; question?: unknown }>;
+  for (const [index, step] of steps.entries()) {
+    if (!step || typeof step.id !== "string" || !step.id.trim()) {
+      errors.push(`steps[${index}].id is required`);
+      continue;
+    }
+    if (ids.has(step.id)) errors.push(`steps[${index}].id is duplicated`);
+    ids.add(step.id);
+    if (step.kind !== "task" && step.kind !== "approval") errors.push(`steps[${index}].kind must be task or approval`);
+    if (step.kind === "approval" && typeof step.question !== "string") {
+      errors.push(`steps[${index}].question is required for an approval`);
+    }
+  }
+  for (const [index, step] of steps.entries()) {
+    if (!Array.isArray(step.after)) continue;
+    for (const after of step.after as unknown[]) {
+      if (typeof after !== "string" || !ids.has(after)) errors.push(`steps[${index}].after names an unknown step`);
+      if (after === step.id) errors.push(`steps[${index}].after cannot name itself`);
+    }
+  }
+  return errors;
+}
+
 /** Validate a trigger at save time. Returns human-readable errors. */
 export function validateTrigger(trigger: Trigger): string[] {
   const errors: string[] = [];

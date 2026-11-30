@@ -1,6 +1,6 @@
-ts=2026-11-30T05:09:59.790Z
+ts=2026-11-30T06:08:27.487Z
 verdict=VERIFIED
-checks=154
+checks=179
 PASS a remote host keeps health open
 PASS a remote host rejects an unauthenticated request — 401
 PASS a remote host accepts the owner token — 200
@@ -39,11 +39,11 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_e9a34a4a0d5141de9831
-PASS coordinator agent assigned — agt_coord_e9a34a4a0d5141de9831
+PASS workspace created — ws_6afab1a0559847b0ac53
+PASS coordinator agent assigned — agt_coord_6afab1a0559847b0ac53
 PASS health reports the release version — 0.10.0
 PASS the root document reports the same version — 0.10.0
-PASS read-only query returns the owner's row — [["ws_e9a34a4a0d5141de9831","E2E"]]
+PASS read-only query returns the owner's row — [["ws_6afab1a0559847b0ac53","E2E"]]
 PASS read-only query rejects a write — 400
 PASS the owner can append an audited decision — 201
 PASS the audit list returns ledger entries in sequence order — entries=1
@@ -74,11 +74,11 @@ PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_e9a34a4a0d5141de9831
-PASS reply contains the real model's answer — OBOT-E2E-C3VG43QM
+PASS reply is from the coordinator, not an echo — agt_coord_6afab1a0559847b0ac53
+PASS reply contains the real model's answer — OBOT-E2E-Z6S4FYM6
 PASS reply is not the prompt
 PASS reply carries a markdown card
-PASS presence reports the speaking member mid-turn — ["agt_coord_234f37b906ec4eb889b1"]
+PASS presence reports the speaking member mid-turn — ["agt_coord_d5079f4916b64be38036"]
 PASS presence is scoped to the room and workspace
 PASS the slow turn still answers — 200
 PASS presence is empty after the turn ends — []
@@ -93,25 +93,25 @@ PASS Last-Event-ID resume starts at the requested seq — ids=10,11,12,13 after=
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-RKN7PU
-PASS event source created — src_a2d8f6c2b2bc42da8b6f
+PASS CLI client works against the same API — rc=0 out=CLI-WEDJX6
+PASS event source created — src_02c993a3b0af4ccbb1e3
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_47480c2e21094a6f9710
+PASS subscribed event bot created — agt_a35a6cc3d0554a7a89ba
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_c3vg43qm","entry":"ent_11","outcome":{"kind":"delivered","tasks":["task_11647c4908c845b59ada"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_z6s4fym6","entry":"ent_11","outcome":{"kind":"delivered","tasks":["task_bfe2112396024b838ae5"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — signature does not match
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_dc3a64a7962c4e1e81c5"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_97f86017241c4e92b562"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_30ef627d4af74b66b4c2"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_c65e28b7e4ec48fcb9a8"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS a negative budget is refused
 PASS a workspace budget is stored — {"monthly":{"amount":0.000001,"currency":"USD"},"warnAt":10,"onExhausted":"pause"}
 PASS the first turn fits under a tiny budget — 200
-PASS usage reports the budget state — {"scope":"workspace","id":"ws_6eed673aa7eb44159192","used":2088,"state":"exhausted"}
+PASS usage reports the budget state — {"scope":"workspace","id":"ws_34ff4ee5cb9f47f8941e","used":2088,"state":"exhausted"}
 PASS an exhausted budget refuses a new turn — 402
 PASS notify mode keeps answering — 200
 PASS notify mode writes one budget notice
@@ -119,7 +119,7 @@ PASS a budget can be cleared
 PASS a webhook is registered with a one-time secret — 201
 PASS the webhook list hides the secret
 PASS a subscribed event reaches the webhook — 1
-PASS the delivery carries a valid signature — v1,RhB/StRvKQoN/SHvPPZ3VqLcGZnLeGqRAnFPbqkUwH4=
+PASS the delivery carries a valid signature — v1,EJsbk1V0ol1/j/jVvj4dNhJlblP9hRc667nu5BF+FKo=
 PASS the delivery body is the server event
 PASS the delivery is recorded as delivered
 PASS notification preferences are stored
@@ -137,6 +137,31 @@ PASS runs list is scoped to the workspace
 PASS task timeline and brief are readable
 PASS task subscription is added
 PASS task subscription is removed
+PASS a saved view can be created — 200
+PASS saved views are listed per workspace
+PASS a view renders its filtered cards — [{"seq":3,"workspace":"ws_6afab1a0559847b0ac53","agent":"agt_coord_6afab1a055984
+PASS an invalid view filter is refused — 400
+PASS knowledge is attached by reference — 201
+PASS knowledge attachments are listed
+PASS knowledge can be detached
+PASS a template validates its steps — 200
+PASS a template with a dangling step is refused — 400
+PASS a template instantiates a parent task — 201
+PASS template steps become gated child tasks — Ship 1.2.3:waiting | Build 1.2.3:queued
+PASS a template approval step opens an attention
+PASS a prose policy starts in observe — {"id":"pol_e2ez6s4fym6","workspace":"ws_6afab1a0559847b0ac53","text":"Wake the coordinator when a deploy fails.","mode":"observe","action":{"agent":"agt_coord_6afab1a0559847b0ac53","role":"role_coordinator","visibility":"normal"},"stats":{"wouldAct":0,"labeled":0,"agreed":0},"version":1}
+PASS a policy mode can be promoted explicitly
+PASS policies are listed per workspace
+PASS policy observations are a page
+PASS a would-act decision can be labeled — {"wouldAct":0,"labeled":1,"agreed":1}
+PASS memory proposals are listed for consolidation — {"data":[{"id":"ent_26","seq":26,"workspace":"ws_6afab1a0559847b0ac53","kind":"memory_proposal","trust":"observed","scop
+PASS config sync activates a valid revision — {"id":"rev_32870934619a4ea3a82e","repo":"/var/folders/hw/r55fbf1d0hbdh6t2rrv__6500000gn/T/obot-e2e/config","commit":"c74a6043f640931c3f48b1e7e431cc245fd69d4a","state":"active","errors":[],"activatedAt":"2026-11-30T06:08:25.255Z"}
+PASS the active config revision is reported
+PASS config activates the role file — {"id":"role_e2e-reviewer","name":"E2E Reviewer","instructions":{"text":"Review the diff.","version":1,"sha256":"cd952634e4090147e67501128bd1b92e8a54b749568ada27
+PASS config activates the policy file
+PASS config revisions are listed
+PASS a bad config revision fails without activating — {"id":"rev_f52ad54f1b2444eeb7aa","repo":"/var/folders/hw/r55fbf1d0hbdh6t2rrv__6500000gn/T/obot-e2e/config","commit":"f8850fc564d42acddec86353f205d1df7acfa4f9","state":"failed","errors":[{"file":"policies/e2e-broken.json","path":"/text","message":"text is required"}]}
+PASS the previous config revision stays active
 PASS a task can be created and started directly
 PASS a run can be cancelled by id — status=200 state=ended
 PASS a task can declare a completion contract — 201
@@ -153,5 +178,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-C3VG43QM
+PASS ACP provider answers end to end — OBOT-ACP-Z6S4FYM6
 PASS ACP path sends no greeting — count=2

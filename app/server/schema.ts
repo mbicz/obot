@@ -722,6 +722,75 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS replies_pending ON replies (state, created_at);
     `,
   },
+  {
+    version: 25,
+    name: "views-knowledge-templates-policies-config",
+    sql: `
+      -- Saved home-screen views; the filter is a CEL expression over a feed item.
+      CREATE TABLE IF NOT EXISTS views (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        title TEXT NOT NULL,
+        filter TEXT NOT NULL,
+        layout TEXT NOT NULL,
+        pinned_cards TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS views_workspace ON views (workspace, updated_at);
+      -- Read-only attachments by reference. obot stores the pointer, not the bytes.
+      CREATE TABLE IF NOT EXISTS knowledge (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ref TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      -- A reusable task tree with approval gates.
+      CREATE TABLE IF NOT EXISTS templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        steps TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      -- A prose policy the router may consult. Promotion to auto is explicit.
+      CREATE TABLE IF NOT EXISTS policies (
+        id TEXT PRIMARY KEY,
+        workspace TEXT NOT NULL,
+        text TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        action TEXT NOT NULL,
+        stats TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      -- A would-act decision recorded while a policy is in observe mode.
+      CREATE TABLE IF NOT EXISTS policy_observations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        policy TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        label TEXT,
+        note TEXT,
+        at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS policy_observation ON policy_observations (policy, entry);
+      -- Git- or directory-backed configuration activations. The previous active
+      -- revision stays active when a new one fails validation.
+      CREATE TABLE IF NOT EXISTS config_revisions (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        revision_commit TEXT NOT NULL,
+        state TEXT NOT NULL,
+        errors TEXT NOT NULL,
+        activated_at TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

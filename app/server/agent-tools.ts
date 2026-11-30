@@ -199,7 +199,7 @@ async function callTool(name: string, args: Record<string, unknown>, call: Agent
       const cites = strings(args.cites, "cites") ?? [];
       const entry = ledger.appendLedgerEntry({
         workspace: call.task.workspace,
-        kind: "memory.proposal",
+        kind: "memory_proposal",
         actor: call.agent.id,
         text: `PROPOSE ${path}\n${proposed}\nWHY ${why}`,
         scope,

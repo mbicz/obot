@@ -7,6 +7,15 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ### Added
 
+- Saved views (`GET`/`PUT /v1/workspaces/{ws}/views`, filtered `…/items`),
+  knowledge attachments, task templates with DAG validation and gated
+  instantiation, prose policies (observations, labels, mode), and
+  `GET /v1/proposals`.
+- Config as code: `OBOT_CONFIG_ROOT` holds declarative roles, templates and
+  policies; `POST /v1/config:sync` validates a directory or git ref and keeps
+  the last active revision on failure; `GET /v1/config` and
+  `/v1/config/revisions` report it.
+
 - Run-scoped agent credentials: a `runner` token is bound to one `(run, fence)`,
   minted by the supervisor, passed to the agent as `OBOT_MCP_TOKEN`, and refused
   with `fence_stale` once the run ends or the fence moves.
