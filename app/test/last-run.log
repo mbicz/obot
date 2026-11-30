@@ -1,6 +1,6 @@
-ts=2026-11-30T03:42:34.270Z
+ts=2026-11-30T05:09:59.790Z
 verdict=VERIFIED
-checks=143
+checks=154
 PASS a remote host keeps health open
 PASS a remote host rejects an unauthenticated request — 401
 PASS a remote host accepts the owner token — 200
@@ -12,6 +12,17 @@ PASS health reports the identity key store — file
 PASS the identity key is a 0600 file beside the database — /var/folders/hw/r55fbf1d0hbdh6t2rrv__6500000gn/T/obot-e2e/identity.key
 PASS the keychain holds the server identity
 PASS the ledger file stores only the public half
+PASS a runner token must name a live run — 400
+PASS a token cannot be minted for a fence the run does not hold — 400
+PASS a token can be minted for a live run and fence — 201
+PASS a run token cannot use the owner API — 403
+PASS a run token lists exactly the 17 agent tools — 17 tools
+PASS the owner token keeps the event tools
+PASS the owner token sees no agent tool
+PASS a run token can report its disposition — {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"accepted\":true}"}],"structuredContent":{"accepted":true},"isError":false}}
+PASS the report is durable and bound to the run's fence — {"fence":1,"summary":"done in e2e"}
+PASS an ended run's token is fence_stale — {"jsonrpc":"2.0","id":3,"error":{"code":-32001,"message":"fence_stale"}}
+PASS a stale token cannot call a tool — {"jsonrpc":"2.0","id":4,"error":{"code":-32001,"message":"fence_stale"}}
 PASS the discovery record is public and minimal — v,name,endpoint,publicKey,fingerprint,pairing,transports
 PASS a sealed frame reveals no plaintext on the wire
 PASS the sealed reply opens with the paired key
@@ -28,11 +39,11 @@ PASS web client speaks the /v1 API
 PASS web client is dependency-free
 PASS web client only posts from the composer
 PASS web stylesheet served
-PASS workspace created — ws_6771425dd4d7404fa46d
-PASS coordinator agent assigned — agt_coord_6771425dd4d7404fa46d
+PASS workspace created — ws_e9a34a4a0d5141de9831
+PASS coordinator agent assigned — agt_coord_e9a34a4a0d5141de9831
 PASS health reports the release version — 0.10.0
 PASS the root document reports the same version — 0.10.0
-PASS read-only query returns the owner's row — [["ws_6771425dd4d7404fa46d","E2E"]]
+PASS read-only query returns the owner's row — [["ws_e9a34a4a0d5141de9831","E2E"]]
 PASS read-only query rejects a write — 400
 PASS the owner can append an audited decision — 201
 PASS the audit list returns ledger entries in sequence order — entries=1
@@ -63,11 +74,11 @@ PASS no spammy 'hi' on connect — messages=0
 PASS SSE stream opens as text/event-stream
 PASS SSE connected
 PASS chat POST succeeded — status=200 
-PASS reply is from the coordinator, not an echo — agt_coord_6771425dd4d7404fa46d
-PASS reply contains the real model's answer — OBOT-E2E-WC74ZE9I
+PASS reply is from the coordinator, not an echo — agt_coord_e9a34a4a0d5141de9831
+PASS reply contains the real model's answer — OBOT-E2E-C3VG43QM
 PASS reply is not the prompt
 PASS reply carries a markdown card
-PASS presence reports the speaking member mid-turn — ["agt_coord_75ad713a64b846c89919"]
+PASS presence reports the speaking member mid-turn — ["agt_coord_234f37b906ec4eb889b1"]
 PASS presence is scoped to the room and workspace
 PASS the slow turn still answers — 200
 PASS presence is empty after the turn ends — []
@@ -82,25 +93,25 @@ PASS Last-Event-ID resume starts at the requested seq — ids=10,11,12,13 after=
 PASS idempotent replay returns the same reply
 PASS idempotent replay adds no messages — count=2
 PASS same id with different text is rejected
-PASS CLI client works against the same API — rc=0 out=CLI-VHLJQM
-PASS event source created — src_44c8fed4b05d415dacf2
+PASS CLI client works against the same API — rc=0 out=CLI-RKN7PU
+PASS event source created — src_a2d8f6c2b2bc42da8b6f
 PASS source config is editable
 PASS source test returns a sample envelope
-PASS subscribed event bot created — agt_8e548edb92a845e3b711
+PASS subscribed event bot created — agt_47480c2e21094a6f9710
 PASS MCP initialize advertises tools
 PASS MCP exposes the event tools
-PASS MCP emit_event enters intake — {"envelope":"evt_mcp_wc74ze9i","entry":"ent_11","outcome":{"kind":"delivered","tasks":["task_1cbdb42c29354a0d8cda"],"via":[]}}
+PASS MCP emit_event enters intake — {"envelope":"evt_mcp_c3vg43qm","entry":"ent_11","outcome":{"kind":"delivered","tasks":["task_11647c4908c845b59ada"],"via":[]}}
 PASS MCP event woke the subscribed bot — Handle mcp push
 PASS unsigned source event is rejected — missing webhook signature headers
 PASS bad webhook signature is rejected — signature does not match
-PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_7a57e22925394e5f8e7f"],"via":[]}
-PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_f8c78510c56745ff88ad"],"via":[]}
+PASS signed CloudEvent is accepted — {"kind":"delivered","tasks":["task_dc3a64a7962c4e1e81c5"],"via":[]}
+PASS binary CloudEvent is accepted — {"kind":"delivered","tasks":["task_97f86017241c4e92b562"],"via":[]}
 PASS CloudEvents woke the subscribed bot
 PASS usage endpoint reports the workspace window and shape
 PASS a negative budget is refused
 PASS a workspace budget is stored — {"monthly":{"amount":0.000001,"currency":"USD"},"warnAt":10,"onExhausted":"pause"}
 PASS the first turn fits under a tiny budget — 200
-PASS usage reports the budget state — {"scope":"workspace","id":"ws_339285c6c4c747bb967d","used":2088,"state":"exhausted"}
+PASS usage reports the budget state — {"scope":"workspace","id":"ws_6eed673aa7eb44159192","used":2088,"state":"exhausted"}
 PASS an exhausted budget refuses a new turn — 402
 PASS notify mode keeps answering — 200
 PASS notify mode writes one budget notice
@@ -108,7 +119,7 @@ PASS a budget can be cleared
 PASS a webhook is registered with a one-time secret — 201
 PASS the webhook list hides the secret
 PASS a subscribed event reaches the webhook — 1
-PASS the delivery carries a valid signature — v1,v9id1Drpaxzs6xmBguG8mM3eEat0zMa9AFESM2xtbt4=
+PASS the delivery carries a valid signature — v1,RhB/StRvKQoN/SHvPPZ3VqLcGZnLeGqRAnFPbqkUwH4=
 PASS the delivery body is the server event
 PASS the delivery is recorded as delivered
 PASS notification preferences are stored
@@ -142,5 +153,5 @@ PASS agent import creates a new agent
 PASS web UI sends no greeting on load — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI posts exactly one message on submit — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
 PASS web UI renders the real model reply — postsOnLoad=0 postsAfterSubmit=1 replyRendered=true
-PASS ACP provider answers end to end — OBOT-ACP-WC74ZE9I
+PASS ACP provider answers end to end — OBOT-ACP-C3VG43QM
 PASS ACP path sends no greeting — count=2

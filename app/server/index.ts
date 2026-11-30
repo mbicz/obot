@@ -30,6 +30,7 @@ import { BudgetExhausted, BudgetService } from "./budget.ts";
 import { Outbox, verifyStandardWebhook } from "./outbox.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
+import { agentToolSchemas, callAgentTool, resolveAgentCall } from "./agent-tools.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
@@ -670,6 +671,9 @@ async function workspaceGuard(
 ): Promise<Response | undefined> {
   if (!token || token.workspaces === "*") return undefined;
   if (isGlobalPath(path)) return undefined;
+  // A run-bound token has no workspace of its own. Its one surface is /mcp,
+  // where the dispatcher resolves the workspace from the run and fence.
+  if (path === "/mcp" && ledger.agentBinding(token.id)) return undefined;
   const named = /^\/v1\/workspaces\/([^/:]+)/.exec(path)?.[1]
     ?? url.searchParams.get("workspace")
     ?? url.searchParams.get("ws")
@@ -763,6 +767,12 @@ async function serve(
   const path = url.pathname;
   const method = req.method;
 
+  // A run token is an agent credential, not a bearer key for the whole owner
+  // API. Its one surface is the tool dispatcher on /mcp.
+  if (auth?.token?.kind === "runner" && path !== "/mcp") {
+    return apiError("forbidden", "A run token may only use /mcp", 403);
+  }
+
   const denial = await workspaceGuard(req, url, path, auth?.token);
   if (denial) return denial;
 
@@ -834,14 +844,36 @@ async function serve(
     const kind = body.kind === "runner" ? "runner" : "owner";
     const scopes = Array.isArray(body.scopes)
       ? body.scopes.filter((scope): scope is Token["scopes"][number] => typeof scope === "string")
-      : (["read", "write", "admin"] as Token["scopes"]);
+      : kind === "runner"
+        ? (["runner"] as Token["scopes"])
+        : (["read", "write", "admin"] as Token["scopes"]);
     const workspaces = body.workspaces === "*" || body.workspaces === undefined ? "*" : Array.isArray(body.workspaces) ? body.workspaces.filter((value): value is WorkspaceId => typeof value === "string") : "*";
+    // A runner token is inert unless it names a live run and the fence that run
+    // currently holds. Minting one for an ended or superseded run is refused.
+    let run: Run["id"] | undefined;
+    let fence: number | undefined;
+    if (kind === "runner" && body.run === undefined) {
+      return apiError("bad_request", "a runner token must name a live run and fence", 400);
+    }
+    if (body.run !== undefined) {
+      if (typeof body.run !== "string" || !Number.isInteger(body.fence)) {
+        return apiError("bad_request", "run and an integer fence are required together", 400);
+      }
+      const live = ledger.getRun(body.run as Run["id"]);
+      if (!live || live.state === "ended" || live.lease.fence !== body.fence) {
+        return apiError("bad_request", "run must be live and the fence must match", 400);
+      }
+      run = live.id;
+      fence = live.lease.fence;
+    }
     const result = ledger.createToken({
       name: body.name.trim(),
       kind,
       scopes,
       workspaces,
       expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : undefined,
+      run,
+      fence,
     });
     flush();
     return json(result, 201);
@@ -1952,13 +1984,33 @@ async function serve(
     if (methodName === "notifications/initialized" || methodName === "notifications/cancelled") {
       return new Response(null, { status: 202, headers: CORS });
     }
-    if (methodName === "tools/list") return json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } });
+    // A runner token is bound to one live run; its tool list is the 17 agent
+    // tools. An owner token keeps the event tools. A runner token with no
+    // binding, or a stale one, is refused before any dispatch.
+    if (auth?.token?.kind === "runner" && !ledger.agentBinding(auth.token.id)) {
+      return json({ jsonrpc: "2.0", id, error: { code: -32001, message: "fence_stale" } });
+    }
+    const bound = auth?.token ? ledger.agentBinding(auth.token.id) : undefined;
+    const resolved = bound ? resolveAgentCall(ledger, auth!.token!.id) : undefined;
+    const agentCall = resolved && "call" in resolved ? resolved.call : undefined;
+    if (bound && !agentCall) {
+      return json({ jsonrpc: "2.0", id, error: { code: -32001, message: "fence_stale" } });
+    }
+    const tools = agentCall ? agentToolSchemas() : MCP_TOOLS;
+    if (methodName === "tools/list") return json({ jsonrpc: "2.0", id, result: { tools } });
     if (methodName === "tools/call") {
       const name = typeof params.name === "string" ? params.name : "";
       const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
         ? params.arguments as Record<string, unknown>
         : {};
-      const result = await callMcpTool(name, args);
+      const result = agentCall
+        ? await callAgentTool(name, args, agentCall, {
+          ledger,
+          memory,
+          act: (input) => broker.act(input),
+          start: (task) => supervisor.startTask(task, "start"),
+        })
+        : await callMcpTool(name, args);
       if (result.error) {
         return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: result.error }], isError: true } });
       }

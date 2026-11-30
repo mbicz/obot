@@ -214,6 +214,95 @@ async function main(): Promise<void> {
   identityDb.close();
   check("the ledger file stores only the public half", identityRow.private_key === "" && identityRow.public_key.length > 20);
 
+  // A run-bound credential reaches exactly the 17 agent tools on /mcp. The
+  // binding is (run, fence); ending the run makes the same secret inert.
+  const toolWsRes = await fetch(`${authApi}/v1/workspaces`, {
+    method: "POST", headers: authHeaders,
+    body: JSON.stringify({ name: `Tools ${nonce}`, kind: "app" }),
+  });
+  const toolWs = await toolWsRes.json() as { id: string; coordinator: string };
+  const toolDb = new Database(authDb);
+  const toolRole = toolDb.query("SELECT id FROM roles ORDER BY id LIMIT 1").get() as { id: string };
+  const toolNow = new Date().toISOString();
+  const toolTaskId = `task_e2e_tools_${nonce.toLowerCase()}`;
+  const toolRunId = `run_e2e_tools_${nonce.toLowerCase()}`;
+  toolDb.query(
+    `INSERT INTO tasks (id,workspace,agent,role,goal,parent,state,priority,visibility,mandate,subscriptions,worktree,env,contracts,checkpoint,followed,tainted,usage,created_by,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(toolTaskId, toolWs.id, toolWs.coordinator, toolRole.id, "Exercise the run token", null, "running",
+    "normal", "normal", JSON.stringify({ strength: "explicit", scope: "run token", grantedBy: "ent_owner", policyVersion: "v1" }),
+    "[]", null, "{}", "[]", null, 0, 0, JSON.stringify({ cost: { amount: 0, currency: "USD" }, runs: 0 }),
+    JSON.stringify({ trust: "owner" }), toolNow, toolNow);
+  toolDb.query(
+    `INSERT INTO runs (id,task,session_ref,reason,lease_holder,fence,lease_expires_at,state,brief,disposition,attempt,usage,last_activity_at,inputs,started_at,ended_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(toolRunId, toolTaskId, "ses_e2e_tools", "start", "e2e", 1, "2099-01-01T00:00:00.000Z", "working",
+    null, null, 0, null, toolNow, "[]", toolNow, null);
+  toolDb.close();
+
+  const unboundMint = await fetch(`${authApi}/v1/tokens`, {
+    method: "POST", headers: authHeaders,
+    body: JSON.stringify({ name: "unbound", kind: "runner", workspaces: [toolWs.id] }),
+  });
+  check("a runner token must name a live run", unboundMint.status === 400, String(unboundMint.status));
+
+  const staleMint = await fetch(`${authApi}/v1/tokens`, {
+    method: "POST", headers: authHeaders,
+    body: JSON.stringify({ name: "stale", kind: "runner", workspaces: [toolWs.id], run: toolRunId, fence: 9 }),
+  });
+  check("a token cannot be minted for a fence the run does not hold", staleMint.status === 400, String(staleMint.status));
+
+  const runnerRes = await fetch(`${authApi}/v1/tokens`, {
+    method: "POST", headers: authHeaders,
+    body: JSON.stringify({ name: "run token", kind: "runner", workspaces: [toolWs.id], run: toolRunId, fence: 1 }),
+  });
+  const runnerToken = await runnerRes.json() as { secret: string; token: { id: string } };
+  check("a token can be minted for a live run and fence", runnerRes.status === 201 && runnerToken.secret.startsWith("obot_"), String(runnerRes.status));
+  const runnerHeaders = { authorization: `Bearer ${runnerToken.secret}`, "content-type": "application/json" };
+  const mcp = async (body: unknown): Promise<{ status: number; data: any }> => {
+    const response = await fetch(`${authApi}/mcp`, { method: "POST", headers: runnerHeaders, body: JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+
+  const runnerRead = await fetch(`${authApi}/v1/tasks?workspace=${toolWs.id}`, { headers: runnerHeaders });
+  check("a run token cannot use the owner API", runnerRead.status === 403, String(runnerRead.status));
+  const runnerTools = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const runnerNames: string[] = (runnerTools.data.result?.tools ?? []).map((tool: { name: string }) => tool.name);
+  check("a run token lists exactly the 17 agent tools",
+    runnerNames.length === 17 && runnerNames.includes("report") && runnerNames.includes("act")
+      && !runnerNames.includes("emit_event"), `${runnerNames.length} tools`);
+  const ownerTools = await fetch(`${authApi}/mcp`, {
+    method: "POST", headers: authHeaders, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }).then((response) => response.json() as Promise<any>);
+  check("the owner token keeps the event tools", ownerTools.result?.tools?.some((tool: { name: string }) => tool.name === "emit_event"));
+  check("the owner token sees no agent tool", !ownerTools.result?.tools?.some((tool: { name: string }) => tool.name === "report"));
+
+  const reported = await mcp({
+    jsonrpc: "2.0", id: 2, method: "tools/call",
+    params: { name: "report", arguments: { summary: "done in e2e", disposition: { kind: "done", summary: "done in e2e" } } },
+  });
+  check("a run token can report its disposition",
+    reported.data.result?.structuredContent?.accepted === true, JSON.stringify(reported.data));
+  const reportDb = new Database(authDb, { readonly: true });
+  const reportRow = reportDb.query("SELECT fence, summary FROM run_reports WHERE run = ?").get(toolRunId) as
+    | { fence: number; summary: string }
+    | null;
+  reportDb.close();
+  check("the report is durable and bound to the run's fence",
+    reportRow?.fence === 1 && reportRow?.summary === "done in e2e", JSON.stringify(reportRow));
+
+  const endDb = new Database(authDb);
+  endDb.query("UPDATE runs SET state = 'ended', ended_at = ? WHERE id = ?").run(new Date().toISOString(), toolRunId);
+  endDb.close();
+  const staleCall = await mcp({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+  check("an ended run's token is fence_stale",
+    staleCall.data.error?.message === "fence_stale", JSON.stringify(staleCall.data));
+  const staleService = await mcp({
+    jsonrpc: "2.0", id: 4, method: "tools/call",
+    params: { name: "say", arguments: { text: "should not land" } },
+  });
+  check("a stale token cannot call a tool", staleService.data.error?.message === "fence_stale", JSON.stringify(staleService.data));
+
   // Discovery is public but carries no workspace data.
   const discoveryRes = await fetch(`${authApi}/.well-known/obot.json`);
   const discovery = await discoveryRes.json() as Record<string, unknown>;

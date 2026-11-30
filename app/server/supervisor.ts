@@ -37,6 +37,8 @@ interface Live {
  */
 export class Supervisor {
   readonly #live = new Map<RunId, Live>();
+  /** Run-scoped MCP credentials; only the live run can use one. */
+  readonly #tokens = new Map<RunId, { secret: string; fence: number }>();
   readonly #lastPolled = new Map<RunId, number>();
   readonly #lastDetail = new Map<RunId, string>();
   readonly #opts: Required<Omit<SupervisorOptions, "onEvent">> & Pick<SupervisorOptions, "onEvent">;
@@ -136,6 +138,20 @@ export class Supervisor {
       throw error;
     }
 
+    // A runner gets its own credential, bound to this run and fence. It is not
+    // an owner token: the agent-tool dispatcher re-checks the binding on every
+    // call, and an ended run makes it inert.
+    const minted = this.ledger.createToken({
+      name: `run ${run.id}`,
+      kind: "runner",
+      scopes: ["runner"],
+      workspaces: [task.workspace],
+      run: run.id,
+      fence: run.lease.fence,
+      expiresAt: new Date(this.ledger.clock.ms() + 24 * 3_600_000).toISOString(),
+    });
+    this.#tokens.set(run.id, { secret: minted.secret, fence: run.lease.fence });
+
     if (this.runtimes.isDetached(choice)) {
       this.#event("run.started", task.id, run.id);
       await this.#executeDetached(run, task, role, session, choice, handle);
@@ -222,6 +238,11 @@ export class Supervisor {
         if (result.state === "completed") {
           const raw = result.text ?? result.detail ?? "";
           if (raw) this.ledger.appendTranscript(session.ref, "output", raw);
+          const reported = this.ledger.runReport(run.id);
+          if (reported) {
+            this.#applyDisposition(run, task, session, reportAgent(reported.disposition, reported.summary), reported.summary || raw);
+            continue;
+          }
           const parsed = parseDisposition(raw);
           const agent: AgentDisposition = parsed?.disposition ?? {
             kind: "done",
@@ -341,13 +362,30 @@ export class Supervisor {
   }
 
   #context(task: Task, run: RunId): OpenContext {
+    const credential = this.#tokens.get(run);
     return {
       cwd: task.worktree?.path ?? this.cfg.workspaceRoot,
-      env: task.env ?? {},
+      env: {
+        ...task.env,
+        ...(credential
+          ? {
+            OBOT_API: this.#apiBase(),
+            OBOT_MCP_TOKEN: credential.secret,
+            OBOT_RUN: run,
+            OBOT_FENCE: String(credential.fence),
+          }
+          : {}),
+      },
       task: task.id,
       run,
       goal: task.goal,
     };
+  }
+
+  /** The URL a runner on this machine uses. A bind address is not dialable. */
+  #apiBase(): string {
+    const host = this.cfg.host === "0.0.0.0" || this.cfg.host === "::" ? "127.0.0.1" : this.cfg.host;
+    return `http://${host}:${this.cfg.port}`;
   }
 
   async #sessionFor(task: Task, role: Role, ctx: OpenContext): Promise<{ session: Session; choice: AnyRuntimeChoice; handle: SessionHandle }> {
@@ -542,6 +580,13 @@ export class Supervisor {
       this.budget?.charge(task.workspace, prompt, { text: turn.text, ms: 0 });
       this.#transcribe(session.ref, turn.transcript);
       this.#persistLocator(session, handle);
+      // A report tool call is authoritative: the agent already said how the
+      // run ended, so the text does not need a JSON block.
+      const reported = this.ledger.runReport(run.id);
+      if (reported) {
+        this.#applyDisposition(run, task, session, reportAgent(reported.disposition, reported.summary), reported.summary || turn.text);
+        return;
+      }
       let parsed = parseDisposition(turn.text);
       if (!parsed) {
         turn = await this.runtimes.prompt(choice, handle, correctivePrompt(), ctx);
@@ -572,6 +617,7 @@ export class Supervisor {
 
   #finish(run: Run, task: Task, session: Session, disposition: Disposition, attention: Attention | undefined, text: string): void {
     const ended = this.ledger.endRun(run.id, run.lease.fence, disposition);
+    this.#tokens.delete(run.id);
     for (const input of this.ledger.listInputs(task.id).data) {
       if (input.state === "claimed") this.ledger.markInput(input.id, "consumed", run.id);
     }
@@ -683,6 +729,20 @@ export class Supervisor {
 
   #event(kind: string, task?: TaskId, run?: RunId, detail?: string): void {
     this.#opts.onEvent?.({ kind, task, run, detail });
+  }
+}
+
+/** Turn a reported disposition into the agent shape the host knows how to apply. */
+function reportAgent(disposition: Disposition, summary: string): AgentDisposition {
+  switch (disposition.kind) {
+    case "done": return { kind: "done", summary: disposition.summary || summary, result: disposition.result };
+    case "quiet": return { kind: "quiet", reason: disposition.reason };
+    case "waiting": return { kind: "waiting", on: disposition.on, until: disposition.until };
+    case "blocked": return { kind: "blocked", question: summary };
+    case "in_review": return { kind: "in_review", reviewer: disposition.reviewer, artifact: disposition.artifact };
+    case "delegated": return { kind: "delegated", children: disposition.children, resumeWhen: disposition.resumeWhen };
+    case "handoff": return { kind: "handoff", checkpoint: disposition.checkpoint, reason: disposition.reason };
+    case "failed": return { kind: "failed", error: disposition.error, retryable: disposition.retryable };
   }
 }
 

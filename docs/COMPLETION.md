@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 91.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 92.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -138,16 +138,16 @@ engineering and a few contract operations.
 | 79 | Credentials store, encrypted at rest | ✅ | AES-256-GCM vault (`vault.ts`), migration 20, `/v1/credentials`; plaintext never in SQLite; unit and e2e |
 | 80 | Server identity key in the OS keychain | ✅ | `app/server/keychain.ts`: macOS `security`, Linux `secret-tool`, 0600 file fallback, one entry per database digest; the ledger keeps only the public half and a legacy plaintext key is migrated on boot; a missing key stops boot instead of silently rotating; `OBOT_KEYCHAIN=file` for tests; unit and app e2e |
 
-## I. Contract and verification (8.5 / 10)
+## I. Contract and verification (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 81 | All 145 operations wired or deprecated | ◐ | 134 route-matched; config repo, templates, policies and proposals remain |
-| 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
+| 82 | All 17 agent tools wired | ✅ | `app/server/agent-tools.ts` serves the generated schemas at `/mcp` for a runner token; the supervisor mints a token bound to `(run, fence)` and exposes it as `OBOT_MCP_TOKEN` on the runner context; a superseded or ended run answers `fence_stale`; `report` decides the run even without a JSON disposition; 16 unit tests and 9 app e2e checks (17-tool list, owner tools unchanged, durable report, stale list and call) |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 154 tests / 7,505 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
+| 85 | Deterministic unit test per service | ✅ | 170 tests / 7,616 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 154 checks |
 | 87 | Studio e2e covers every page | ✅ | 181 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ✅ | `app/bench.ts` boots the real server on the inference stub and fails CI over budget: append p50/p95/max, append throughput, feed p95, recall p95, chat burst wall and a chat-turn success count; `bench` CI job |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–113 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–118 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |

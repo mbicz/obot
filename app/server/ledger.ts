@@ -315,6 +315,37 @@ interface TokenRow {
   expires_at: string | null;
   revoked_at: string | null;
   last_used_at: string | null;
+  run: string | null;
+  fence: number | null;
+}
+
+/** A run-scoped credential. Absent for an owner token. */
+export interface AgentBinding {
+  run: Run["id"];
+  fence: number;
+}
+
+export interface RunReport {
+  run: Run["id"];
+  fence: number;
+  disposition: Disposition;
+  summary: string;
+  at: Instant;
+}
+
+export interface ChannelReply {
+  id: DeliveryId;
+  task: TaskId;
+  plugin: string;
+  address: string;
+  thread?: ThreadKey;
+  purpose: Delivery["purpose"];
+  text: string;
+  state: Delivery["state"];
+  attempts: number;
+  ref?: string;
+  createdAt: Instant;
+  deliveredAt?: Instant;
 }
 
 interface ConsolidationRow {
@@ -2188,18 +2219,103 @@ export class Ledger {
     scopes: TokenScope[];
     workspaces: Token["workspaces"];
     expiresAt?: string;
+    /** A runner token is bound to one run and fence. */
+    run?: Run["id"];
+    fence?: number;
   }): { token: Token; secret: string } {
     const id = newId("tok") as TokenId;
     const secret = `obot_${crypto.randomUUID().replace(/-/g, "")}`;
     const at = this.clock.now();
     this.db.query(
-      `INSERT INTO tokens (id,name,kind,scopes,workspaces,secret_hash,created_at,expires_at,revoked_at,last_used_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO tokens (id,name,kind,scopes,workspaces,secret_hash,created_at,expires_at,revoked_at,last_used_at,run,fence)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       id, input.name, input.kind, JSON.stringify(input.scopes), JSON.stringify(input.workspaces),
-      hash(secret), at, input.expiresAt ?? null, null, null,
+      hash(secret), at, input.expiresAt ?? null, null, null, input.run ?? null, input.fence ?? null,
     );
     return { token: this.token(id)!, secret };
+  }
+
+  /** The run binding of a token, if it has one. */
+  agentBinding(tokenId: Token["id"]): AgentBinding | undefined {
+    const row = this.db.query("SELECT run, fence FROM tokens WHERE id = ? AND revoked_at IS NULL").get(tokenId) as
+      | { run: string | null; fence: number | null }
+      | null;
+    return row?.run && row.fence !== null ? { run: row.run as Run["id"], fence: row.fence } : undefined;
+  }
+
+  /** Record the disposition an agent reported for its run. One report per run. */
+  reportRun(run: Run["id"], fence: number, disposition: Disposition, summary: string): RunReport {
+    const live = this.getRun(run);
+    if (!live) throw new Error(`unknown run ${run}`);
+    if (live.lease.fence !== fence) throw new Error("fence_stale");
+    if (live.state === "ended") throw new Error("run_already_ended");
+    const report: RunReport = { run, fence, disposition, summary, at: this.clock.now() };
+    this.db.query(
+      `INSERT INTO run_reports (run,fence,disposition,summary,at) VALUES (?,?,?,?,?)
+       ON CONFLICT(run) DO UPDATE SET fence=excluded.fence, disposition=excluded.disposition,
+         summary=excluded.summary, at=excluded.at`,
+    ).run(run, fence, JSON.stringify(disposition), summary, report.at);
+    return report;
+  }
+
+  runReport(run: Run["id"]): RunReport | undefined {
+    const row = this.db.query("SELECT * FROM run_reports WHERE run = ?").get(run) as
+      | { run: string; fence: number; disposition: string; summary: string; at: string }
+      | null;
+    return row
+      ? {
+        run: row.run as Run["id"], fence: row.fence,
+        disposition: parse<Disposition>(row.disposition, undefined as never),
+        summary: row.summary, at: row.at,
+      }
+      : undefined;
+  }
+
+  /** Queue one channel reply. The core records intent and sends nothing. */
+  enqueueReply(input: {
+    task: TaskId;
+    plugin: string;
+    address: string;
+    thread?: string;
+    purpose: Delivery["purpose"];
+    text: string;
+    ref?: string;
+  }): ChannelReply {
+    const id = newId("dlv") as DeliveryId;
+    const at = this.clock.now();
+    this.db.query(
+      `INSERT INTO replies (id,task,plugin,address,thread,purpose,text,state,attempts,ref,created_at,delivered_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(id, input.task, input.plugin, input.address, input.thread ?? null, input.purpose, input.text,
+      "pending", 0, input.ref ?? null, at, null);
+    return this.getReply(id)!;
+  }
+
+  getReply(id: DeliveryId): ChannelReply | undefined {
+    const row = this.db.query("SELECT * FROM replies WHERE id = ?").get(id) as Record<string, unknown> | null;
+    if (!row) return undefined;
+    return {
+      id: row.id as DeliveryId,
+      task: row.task as TaskId,
+      plugin: String(row.plugin),
+      address: String(row.address),
+      ...(row.thread ? { thread: String(row.thread) } : {}),
+      purpose: row.purpose as Delivery["purpose"],
+      text: String(row.text),
+      state: row.state as Delivery["state"],
+      attempts: Number(row.attempts),
+      ...(row.ref ? { ref: String(row.ref) } : {}),
+      createdAt: String(row.created_at),
+      ...(row.delivered_at ? { deliveredAt: String(row.delivered_at) } : {}),
+    };
+  }
+
+  listReplies(filter: { task?: TaskId; state?: Delivery["state"] } = {}): ChannelReply[] {
+    const rows = this.db.query(
+      "SELECT id FROM replies WHERE (? IS NULL OR task = ?) AND (? IS NULL OR state = ?) ORDER BY created_at DESC LIMIT 200",
+    ).all(filter.task ?? null, filter.task ?? null, filter.state ?? null, filter.state ?? null) as Array<{ id: string }>;
+    return rows.map((row) => this.getReply(row.id as DeliveryId)).filter((row): row is ChannelReply => Boolean(row));
   }
 
   // ───────── outbound webhooks and their delivery queue ─────────

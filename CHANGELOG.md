@@ -5,6 +5,18 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ## [Unreleased]
 
+### Added
+
+- Run-scoped agent credentials: a `runner` token is bound to one `(run, fence)`,
+  minted by the supervisor, passed to the agent as `OBOT_MCP_TOKEN`, and refused
+  with `fence_stale` once the run ends or the fence moves.
+- `/mcp` serves the 17 generated agent-tool schemas to a run token: `report`,
+  `checkpoint`, `propose_memory`, `recall`, `open`, `spawn_task`, `get_tasks`,
+  `send_input`, `subscribe`, `unsubscribe`, `handback`, `schedule_check`,
+  `create_intent`, `ask`, `say`, `reply`, `act`.
+- `report` stores one durable disposition per run and the supervisor applies it
+  before parsing text. `reply` queues a durable channel delivery.
+
 ## [0.10.0] - 2026-11-29
 
 ### Added

@@ -686,6 +686,42 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idempotency_at ON idempotency (at);
     `,
   },
+  {
+    version: 24,
+    name: "run-bound-agent-tokens",
+    sql: `
+      -- An agent token is bound to one (run, fence). Every tool call re-checks
+      -- the binding, so a token from an ended or superseded run is inert.
+      ALTER TABLE tokens ADD COLUMN run TEXT;
+      ALTER TABLE tokens ADD COLUMN fence INTEGER;
+      -- The disposition an agent reported through the report tool. The
+      -- supervisor reads it when the turn completes instead of parsing text.
+      CREATE TABLE IF NOT EXISTS run_reports (
+        run TEXT PRIMARY KEY,
+        fence INTEGER NOT NULL,
+        disposition TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      -- A durable channel reply. The tool records the intent; a channel
+      -- adapter drains pending rows. Nothing here is sent by the core.
+      CREATE TABLE IF NOT EXISTS replies (
+        id TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        address TEXT NOT NULL,
+        thread TEXT,
+        purpose TEXT NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL,
+        attempts INTEGER NOT NULL,
+        ref TEXT,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS replies_pending ON replies (state, created_at);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {
