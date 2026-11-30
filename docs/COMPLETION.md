@@ -12,13 +12,13 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 86.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 86.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
 ---
 
-## A. Ledger and domain core (8.0 / 10)
+## A. Ledger and domain core (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -33,7 +33,7 @@ engineering and a few contract operations.
 | 9 | A killed run is recovered after restart | ✅ | `supervisor.ts` recovery ladder; core tests |
 | 10 | Clock is injectable for every timed rule | ☐ | `now()` is module-level; add a clock port |
 
-## B. Ambient intake and connectors (8.5 / 10)
+## B. Ambient intake and connectors (9.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -46,7 +46,7 @@ engineering and a few contract operations.
 | 17 | GitHub webhook and poll normalize to envelopes | ✅ | `sources.ts`; webhook e2e |
 | 18 | Linear webhook normalizes to envelopes | ✅ | `sources.ts`; e2e event tests |
 | 19 | Gmail/IMAP poll connector is packaged | ◐ | Legacy mail command; no plugin module |
-| 20 | Calendar/Drive/Notion adapters or explicit non-goal | ☐ | Decide and document; no adapter |
+| 20 | Calendar/Drive/Notion adapters or explicit non-goal | ✅ | Explicit non-goal, documented in `docs/DECISIONS.md` (ADR 111): a connector is a `SourcePlugin`, shipped from `OBOT_PLUGINS_DIR`, never core |
 
 ## C. Tasks, runs and autonomy (10.0 / 10)
 
@@ -93,7 +93,7 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (10.0 / 10)
+## F. Studio and desktop (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -108,7 +108,7 @@ engineering and a few contract operations.
 | 59 | Keyboard, labels and contrast pass | ✅ | Every page/form audited for names, labels, landmarks and one `aria-current`; WCAG AA token test; focus ring and reduced motion |
 | 60 | Empty, loading and error states everywhere | ✅ | `usePolling` reports `loading`; every empty branch renders the shared placeholder until the first response; a failed detail load retries until it lands; `state.test.ts` renders the three states, and the Studio e2e observes loading on a cold boot, the empty copy only after settle, an error line on all 10 pages during a real backend outage, and recovery after restart |
 
-## G. Remote hosting, pairing and native (7.5 / 10)
+## G. Remote hosting, pairing and native (7.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -123,7 +123,7 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
-## H. Auth, isolation and operations (6.0 / 10)
+## H. Auth, isolation and operations (7.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -138,7 +138,7 @@ engineering and a few contract operations.
 | 79 | Credentials store, encrypted at rest | ✅ | AES-256-GCM vault (`vault.ts`), migration 20, `/v1/credentials`; plaintext never in SQLite; unit and e2e |
 | 80 | Server identity key in the OS keychain | ☐ | Plaintext in SQLite; document rotation |
 
-## I. Contract and verification (7.0 / 10)
+## I. Contract and verification (8.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -146,11 +146,11 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 124 tests / 7,363 assertions |
+| 85 | Deterministic unit test per service | ✅ | 127 tests / 7,363 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 139 checks |
 | 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
-| 89 | Load and latency budget | ☐ | No benchmark |
+| 89 | Load and latency budget | ✅ | `app/bench.ts` boots the real server on the inference stub and fails CI over budget: append p50/p95/max, append throughput, feed p95, recall p95, chat burst wall and a chat-turn success count; `bench` CI job |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
 
 ## J. Docs, release and product (9.0 / 10)

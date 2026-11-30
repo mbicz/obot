@@ -8,6 +8,7 @@
     "web": "bun web/serve.ts",
     "cli": "bun clients/cli.ts",
     "e2e": "bun test/e2e.ts",
+    "bench": "bun bench.ts",
     "eval": "bun eval/run.ts",
     "test": "bun test ./test/",
     "typecheck": "../contract/node_modules/.bin/tsc -p tsconfig.json",

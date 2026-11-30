@@ -43,6 +43,11 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Load and latency budget: `bun run --cwd app bench` boots the real server on
+  the deterministic stub and fails over budget on append latency/throughput,
+  feed and recall reads, and a 20-turn chat burst. Runs as its own CI job.
+- The completion scoreboard is checked: `app/test/completion.test.ts` recomputes
+  the score and every section total from the rubric rows.
 - Workspace-scoped tokens: a token limited to workspaces must name one on every
   request and cannot reach another by path, query or body; unfiltered lists
   and the shared streams are refused.
