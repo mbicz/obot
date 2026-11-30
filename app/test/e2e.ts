@@ -940,14 +940,23 @@ async function main(): Promise<void> {
   check("a template instantiates a parent task", instantiated.status === 201 && /^task_/.test(instantiated.data.id),
     String(instantiated.status));
   const templateTasks = await get(`/v1/tasks?workspace=${ws.id}&parent=${instantiated.data.id}`);
+  const gateTask = templateTasks.data.find((task: any) => task.goal === "Ship 1.2.3?");
   check("template steps become gated child tasks",
-    templateTasks.data.length === 2
+    templateTasks.data.length === 3
       && templateTasks.data.some((task: any) => task.goal === "Build 1.2.3" && task.state === "queued")
-      && templateTasks.data.some((task: any) => task.goal === "Ship 1.2.3" && task.state === "waiting"),
+      && templateTasks.data.some((task: any) => task.goal === "Ship 1.2.3" && task.state === "waiting")
+      && gateTask?.state === "waiting",
     templateTasks.data.map((task: any) => `${task.goal}:${task.state}`).join(" | "));
   const templateAttention = await get(`/v1/attention?workspace=${ws.id}`);
   check("a template approval step opens an attention",
-    templateAttention.data.some((item: any) => item.task === instantiated.data.id && item.question === "Ship 1.2.3?"));
+    templateAttention.data.some((item: any) => item.task === gateTask?.id && item.question === "Ship 1.2.3?"));
+  const answeredGate = await post(`/v1/attention/${templateAttention.data.find((item: any) => item.task === gateTask?.id).id}:answer`, { text: "ship it" });
+  check("answering the gate marks the step done",
+    answeredGate.status === 200 && answeredGate.data.state === "answered", String(answeredGate.status));
+  const released = await get(`/v1/tasks?workspace=${ws.id}&parent=${instantiated.data.id}`);
+  check("a passed gate releases the dependent step",
+    released.data.some((task: any) => task.goal === "Ship 1.2.3" && task.state !== "waiting"),
+    released.data.map((task: any) => `${task.goal}:${task.state}`).join(" | "));
   await fetch(`${api}/v1/tasks/${instantiated.data.id}:pause`, {
     method: "POST", headers: { "content-type": "application/json" }, body: "{}",
   });

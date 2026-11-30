@@ -14,7 +14,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 | `app/server/` | 30 | ~11,500 | ledger, intake, supervisor, chat, memory, plugins, pairing, sealed, AHP, REST |
 | `app/studio/src/` | 19 | 4,688 | React console |
 | `app/test/` | 7 | 2,800 | unit and harness tests |
-| `app/eval/` | 1 | 456 | six model-behaviour scenarios |
+| `app/eval/` | 3 | 500 | 4-model × 7-scenario matrix, anchored to deterministic stories |
 | `app/clients/`, `app/web/` | 2 | 64 | CLI and legacy web client (assets separate) |
 | `app/desktop/` | 1 | 101 | Electron shell (CommonJS glue) |
 | `site/` | 2 | 281 | landing page and static server |
@@ -105,7 +105,7 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 | Memory | ledger, notes, version history, dream cycle, per-turn injection, recall, inferred owner language, background dreaming, optional mem0 index | proposals, SQL query, automatic CI/PR observations, model-assisted dream quality not measured |
 | Authority | grants, actions, tainted flag | separate authority service; credential store |
 | UI | seven wired pages, memory badges, command chips, desktop shell | Home/Feed dead code; no mobile client; bundle not split; Electron packaging not configured |
-| Eval | DeepSeek passes six scenarios | GLM/Qwen matrix; deterministic user-story eval |
+| Eval | DeepSeek passes six scenarios | Wider model matrix; five deterministic user stories in `stories.test.ts` |
 
 ### Absent
 
@@ -229,7 +229,8 @@ Ordered by user-story impact, not by novelty.
    bundle, add a mobile/PWA target, and finish Electron packaging (icons, signed
    builds, auto-update). Keep machine configuration under Advanced.
 8. **Eval matrix.** Run the six scenarios on DeepSeek, GLM and Qwen; add a
-   deterministic user-story eval that does not depend on a model.
+   deterministic user-story eval that does not depend on a model. **Done:**
+   `app/test/stories.test.ts` runs five journeys with no model or network.
 9. **Observability and budgets.** Usage, budget enforcement, outbox/notifications,
    cost-aware runtime fallback.
 10. **Remote runners.** Runner registration, outbound WebSocket runner, Paseo
@@ -241,11 +242,11 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 178 pass / 7,673 assertions |
-| App e2e | `bun run --cwd app e2e` | 179 checks |
+| App tests | `bun run --cwd app test` | 191 pass / 7,754 assertions |
+| App e2e | `bun run --cwd app e2e` | 181 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 181 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/147/17/10, 184 schemas |
-| Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
+| Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass (host capacity permitting; a blocked run keeps the last report) |
 
 The composer fix is covered by “clears the composer when a turn is sent”. The
 memory cut is covered by remember/inference/dream/injection checks in the Studio

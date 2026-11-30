@@ -1630,7 +1630,7 @@ async function serve(
     const viewId = viewsMatch[2] ? decodeURIComponent(viewsMatch[2]) : undefined;
     if (method === "GET" && !viewId) return json(ledger.listViews(workspaceId));
     if (method === "PUT" && viewId) {
-      if (!/^view_[A-Za-z0-9]+$/.test(viewId)) return apiError("bad_request", "view id must be view_…", 400);
+      if (!/^view_[A-Za-z0-9_-]+$/.test(viewId)) return apiError("bad_request", "view id must be view_…", 400);
       const body = await readBody(req);
       if (!body || typeof body.title !== "string" || !body.title.trim() || typeof body.filter !== "string") {
         return apiError("bad_request", "title and filter are required", 400);
@@ -1701,7 +1701,7 @@ async function serve(
   const templateMatch = /^\/v1\/templates\/([^/:]+)(?::instantiate)?$/.exec(path);
   if (templateMatch) {
     const id = decodeURIComponent(templateMatch[1]!) as Template["id"];
-    if (!/^tpl_[A-Za-z0-9]+$/.test(id)) return apiError("bad_request", "template id must be tpl_…", 400);
+    if (!/^tpl_[A-Za-z0-9_-]+$/.test(id)) return apiError("bad_request", "template id must be tpl_…", 400);
     if (method === "PUT" && !path.endsWith(":instantiate")) {
       const body = await readBody(req);
       if (!body) return apiError("bad_request", "Expected a JSON object", 400);
@@ -1739,15 +1739,31 @@ async function serve(
       });
       const children = new Map<string, Task>();
       for (const step of template.steps) {
+        // Every step is a task with the template and step recorded, so a gate
+        // and a finished step release the same way: the dependent becomes
+        // queued once every `after` step is done.
         if (step.kind === "approval") {
+          const gate = ledger.createTask({
+            workspace: workspaceId,
+            agent: workspace.coordinator,
+            role: "role_worker",
+            goal: fill(step.question),
+            parent: parent.id,
+            priority: "normal",
+            visibility: "silent",
+            template: { id: template.id, step: step.id },
+            createdBy: { trust: "owner" },
+          });
+          ledger.updateTask(gate.id, { state: "waiting" });
           ledger.createAttention({
             workspace: workspaceId,
-            task: parent.id,
+            task: gate.id,
             kind: "approval",
             question: fill(step.question),
             options: step.options,
             urgency: "action",
           });
+          children.set(step.id, gate);
           continue;
         }
         const agent = ledger.getAgent(step.agent);
@@ -1764,11 +1780,15 @@ async function serve(
           priority: "normal",
           visibility: "normal",
           contracts: step.contract ?? [],
+          template: { id: template.id, step: step.id },
           createdBy: { trust: "owner" },
         });
         if (step.after?.length) ledger.updateTask(child.id, { state: "waiting" });
         children.set(step.id, child);
       }
+      // The parent is a container, not work: it holds the tree together and
+      // becomes done when the last step does.
+      ledger.updateTask(parent.id, { state: "waiting" });
       ledger.appendLedgerEntry({
         workspace: workspaceId,
         kind: "template.instantiated",
@@ -1821,7 +1841,7 @@ async function serve(
   const policyMatch = /^\/v1\/policies\/([^/:]+)$/.exec(path);
   if (policyMatch) {
     const id = decodeURIComponent(policyMatch[1]!) as Policy["id"];
-    if (!/^pol_[A-Za-z0-9]+$/.test(id)) return apiError("bad_request", "policy id must be pol_…", 400);
+    if (!/^pol_[A-Za-z0-9_-]+$/.test(id)) return apiError("bad_request", "policy id must be pol_…", 400);
     if (method === "PUT") {
       const body = await readBody(req);
       if (!body || typeof body.workspace !== "string" || typeof body.text !== "string" || !body.text.trim()) {
@@ -2378,6 +2398,14 @@ async function serve(
     if (!answer) return apiError("bad_request", "text or option is required", 400);
     const inputId = newId("in") as Input["id"];
     const answered = ledger.answerAttention(id, answer, option, inputId);
+    if (attention.kind === "approval" && ledger.getTask(attention.task)?.template) {
+      // A template gate is a step, not a question to the task's agent: answer
+      // it, mark the step done and release whatever was waiting on it.
+      ledger.updateTask(attention.task, { state: "done" });
+      if (attention.action) await broker.approve(attention.action as Action["id"]);
+      flush();
+      return json(answered);
+    }
     ledger.addInput({
       id: inputId,
       task: attention.task,

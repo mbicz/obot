@@ -7,6 +7,12 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ### Added
 
+- Deterministic user stories: five journeys (room conversation, signed event →
+  task, scheduled fire → disposition, template gate, saved view + policy) run
+  against a real server with no model or network.
+- An eval matrix (`app/eval/matrix.ts`) with 4 models × 7 scenarios, each
+  anchored to a story or test; parity is enforced by `matrix.test.ts`.
+
 - Saved views (`GET`/`PUT /v1/workspaces/{ws}/views`, filtered `…/items`),
   knowledge attachments, task templates with DAG validation and gated
   instantiation, prose policies (observations, labels, mode), and
@@ -25,6 +31,14 @@ the project aims at semantic versioning once 1.0 is tagged.
   `create_intent`, `ask`, `say`, `reply`, `act`.
 - `report` stores one durable disposition per run and the supervisor applies it
   before parsing text. `reply` queues a durable channel delivery.
+
+### Fixed
+
+- Cron schedules accept weekday and month names (`MON-FRI`, `JAN`); they
+  previously parsed to no next fire time.
+- Template instantiations record every step as a task and release dependents
+  when a step or gate is done; a gate is a waiting step, not a question to the
+  coordinator.
 
 ## [0.10.0] - 2026-11-29
 

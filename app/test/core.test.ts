@@ -589,7 +589,7 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();

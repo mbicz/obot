@@ -210,6 +210,7 @@ interface TaskRow {
   followed: number;
   tainted: number;
   usage: string;
+  template: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -1041,6 +1042,7 @@ export class Ledger {
     env?: Record<string, string>;
     contracts?: CompletionContract[];
     subscriptions?: string[];
+    template?: Task["template"];
     createdBy?: Task["createdBy"];
   }): Task {
     const id = newId("task") as TaskId;
@@ -1052,14 +1054,15 @@ export class Ledger {
       policyVersion: input.mandate?.policyVersion ?? "v1",
     };
     this.db.query(
-      `INSERT INTO tasks (id,workspace,agent,role,goal,parent,state,priority,visibility,mandate,subscriptions,worktree,env,contracts,checkpoint,followed,tainted,usage,created_by,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO tasks (id,workspace,agent,role,goal,parent,state,priority,visibility,mandate,subscriptions,worktree,env,contracts,checkpoint,followed,tainted,usage,template,created_by,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       id, input.workspace, input.agent, input.role, input.goal, input.parent ?? null, "queued",
       input.priority ?? "normal", input.visibility ?? "normal", JSON.stringify(mandate),
       JSON.stringify(input.subscriptions ?? []), input.worktree ? JSON.stringify(input.worktree) : null,
       JSON.stringify(input.env ?? {}), JSON.stringify(input.contracts ?? []), null, 0, 0,
       JSON.stringify({ cost: { amount: 0, currency: "USD" }, runs: 0 }),
+      input.template ? JSON.stringify(input.template) : null,
       JSON.stringify(input.createdBy ?? { trust: "owner" }), at, at,
     );
     this.appendEvent("task.updated", input.workspace, { task: this.getTask(id) });
@@ -1087,6 +1090,7 @@ export class Ledger {
       worktree: parse<Task["worktree"]>(r.worktree, undefined),
       env: parse<Record<string, string>>(r.env, {}),
       contracts: parse<CompletionContract[]>(r.contracts, []),
+      ...(r.template ? { template: parse<Task["template"]>(r.template as string, undefined) } : {}),
       checkpoint: (r.checkpoint ?? undefined) as EntryId | undefined,
       followed: Boolean(r.followed),
       tainted: Boolean(r.tainted),
@@ -1125,7 +1129,38 @@ export class Ledger {
       JSON.stringify(next.env ?? {}), next.updatedAt, id,
     );
     this.appendEvent("task.updated", next.workspace, { task: next });
+    if (next.state === "done" && current.state !== "done" && next.template) this.releaseTemplateStep(id);
     return next;
+  }
+
+  /**
+   * Release waiting template steps whose dependencies are done. A gate that is
+   * answered and a task that finishes both end in `done`, so one rule covers
+   * both. A failed or cancelled step leaves its dependents waiting for a person.
+   */
+  releaseTemplateStep(stepTask: TaskId): Task[] {
+    const task = this.getTask(stepTask);
+    if (!task?.template || !task.parent) return [];
+    const template = this.getTemplate(task.template.id);
+    if (!template) return [];
+    const siblings = this.listTasks({ parent: task.parent }).data
+      .filter((candidate) => candidate.template?.id === template.id);
+    const byStep = new Map(siblings.map((candidate) => [candidate.template!.step, candidate]));
+    const released: Task[] = [];
+    for (const step of template.steps) {
+      // A gate waits for the owner, not for its dependencies: it keeps its
+      // attention and becomes done when that attention is answered.
+      if (step.kind === "approval" || !step.after?.length) continue;
+      const candidate = byStep.get(step.id);
+      if (!candidate || candidate.state !== "waiting") continue;
+      if (!step.after.every((dependency) => byStep.get(dependency)?.state === "done")) continue;
+      const updated = this.updateTask(candidate.id, { state: "queued" });
+      if (updated) released.push(updated);
+    }
+    if (template.steps.every((step) => byStep.get(step.id)?.state === "done")) {
+      this.updateTask(task.parent, { state: "done" });
+    }
+    return released;
   }
 
   taskDetail(id: TaskId): (Task & { runs: Run[]; children: Task[]; session?: Session }) | undefined {
@@ -3557,6 +3592,10 @@ export function cronNext(expr: string, from: Date, tz = "UTC"): Date | null {
     return null;
   }
   const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const dayNames: Record<string, number> = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
+  const monthNames: Record<string, number> = {
+    JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
+  };
   const partsAt = (date: Date): { minute: number; hour: number; dom: number; mon: number; dow: number } => {
     const values: Record<string, string> = {};
     for (const part of formatter.formatToParts(date)) {
@@ -3570,7 +3609,12 @@ export function cronNext(expr: string, from: Date, tz = "UTC"): Date | null {
       dow: weekdays[values.weekday ?? "Sun"] ?? 0,
     };
   };
-  const match = (spec: string, value: number, max: number): boolean => {
+  const numeric = (token: string, names?: Record<string, number>): number => {
+    const upper = token.trim().toUpperCase();
+    if (names && upper in names) return names[upper]!;
+    return Number(token);
+  };
+  const match = (spec: string, value: number, max: number, names?: Record<string, number>): boolean => {
     for (const piece of spec.split(",")) {
       const [range, stepRaw] = piece.split("/");
       const step = Number(stepRaw ?? 1);
@@ -3578,11 +3622,14 @@ export function cronNext(expr: string, from: Date, tz = "UTC"): Date | null {
       let lo: number, hi: number;
       if (range === "*") { lo = 0; hi = max; }
       else if (range.includes("-")) {
-        const [a, b] = range.split("-").map(Number);
-        lo = a; hi = b;
-      } else { lo = Number(range); hi = Number(range); }
+        const [a, b] = range.split("-");
+        lo = numeric(a, names); hi = numeric(b, names);
+      } else { lo = numeric(range, names); hi = lo; }
+      // Cron accepts 7 for Sunday.
+      if (names === dayNames && hi === 7) hi = 7;
       if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
-      if (value >= lo && value <= hi && (value - lo) % step === 0) return true;
+      const target = names === dayNames && value === 0 && lo <= 7 ? 0 : value;
+      if (target >= lo && target <= hi && (target - lo) % step === 0) return true;
     }
     return false;
   };
@@ -3594,9 +3641,9 @@ export function cronNext(expr: string, from: Date, tz = "UTC"): Date | null {
     const p = partsAt(candidate);
     // Standard cron treats restricted day-of-month and day-of-week as an OR.
     const dayMatches = domRestricted && dowRestricted
-      ? match(dom, p.dom, 31) || match(dow, p.dow, 6)
-      : match(dom, p.dom, 31) && match(dow, p.dow, 6);
-    if (match(min, p.minute, 59) && match(hour, p.hour, 23) && match(mon, p.mon, 12) && dayMatches) {
+      ? match(dom, p.dom, 31) || match(dow, p.dow, 7, dayNames)
+      : match(dom, p.dom, 31) && match(dow, p.dow, 7, dayNames);
+    if (match(min, p.minute, 59) && match(hour, p.hour, 23) && match(mon, p.mon, 12, monthNames) && dayMatches) {
       return candidate;
     }
     candidate.setTime(candidate.getTime() + 60_000);

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AhpClient } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
+import { EVAL_MODELS, reportIsWorthWriting } from "./matrix.ts";
 
 /**
  * Agent-behaviour eval.
@@ -18,7 +19,7 @@ import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
 const APP_DIR = join(import.meta.dir, "..");
 const BASE = process.env.OBOT_LITELLM_BASE ?? "https://gx10-5cc5.tail8f426.ts.net/v1";
 const KEY = process.env.OBOT_LITELLM_KEY ?? readSecret();
-const MODELS = (process.env.OBOT_EVAL_MODELS ?? "deepseek-v4.1-flash-1017,glm5.3-flash,qwen3.8-flash-next")
+const MODELS = (process.env.OBOT_EVAL_MODELS ?? EVAL_MODELS.join(","))
   .split(",").map((model) => model.trim()).filter(Boolean);
 const TURN_TIMEOUT = Number(process.env.OBOT_EVAL_TIMEOUT ?? 120_000);
 
@@ -47,6 +48,28 @@ function readSecret(): string {
   } catch {
     return "";
   }
+}
+
+async function scenarioRecall(api: string, model: string): Promise<ScenarioResult> {
+  const workspace = await createWorkspace(api, `Eval recall ${crypto.randomUUID().slice(0, 6)}`);
+  const started = Date.now();
+  const first = await runRoomTurn(api, workspace.id,
+    "Remember this for later: my deploy window is Thursday at 14:00. Reply with exactly OBOT-E2E-MEM1.");
+  if (!first.checks.every((check) => check.ok)) {
+    return { model, scenario: "memory-recall", ok: false, checks: first.checks, ms: Date.now() - started, parts: first.parts.length, speakers: [], reply: first.reply };
+  }
+  const second = await runRoomTurn(api, workspace.id,
+    "When is my deploy window? Answer in one short sentence.");
+  const checks: Check[] = [
+    ...second.checks,
+    { name: "first turn acknowledged", ok: first.reply.includes("OBOT-E2E-MEM1"), detail: first.reply.slice(0, 80) },
+    { name: "recalls the fact from the earlier turn", ok: /thursday/i.test(second.reply), detail: second.reply.slice(0, 200) },
+  ];
+  return {
+    model, scenario: "memory-recall", ok: checks.every((check) => check.ok), checks,
+    ms: Date.now() - started, parts: second.parts.length,
+    speakers: second.parts.map((event) => event.action.part?.id ?? ""), reply: second.reply,
+  };
 }
 
 function reservePort(): number {
@@ -382,7 +405,7 @@ async function runModel(model: string): Promise<ScenarioResult[]> {
         return false;
       }
     }, 20_000, `${model} health`);
-    for (const scenario of [scenarioSubscription, scenarioMention, scenarioCoordinator, scenarioSpawn, scenarioConfigure, scenarioChild]) {
+    for (const scenario of [scenarioSubscription, scenarioMention, scenarioCoordinator, scenarioSpawn, scenarioConfigure, scenarioChild, scenarioRecall]) {
       try {
         results.push(await scenario(api, model));
       } catch (error) {
@@ -450,7 +473,12 @@ const report = [
   ]),
 ].join("\n");
 
-writeFileSync(join(import.meta.dir, "report.md"), report.replace(/[ \t]+$/gm, ""));
-writeFileSync(join(import.meta.dir, "report.json"), JSON.stringify(results, null, 2));
-console.log(`\n${table(results)}\n`);
-console.log(`wrote ${join(import.meta.dir, "report.md")}`);
+if (reportIsWorthWriting(results)) {
+  writeFileSync(join(import.meta.dir, "report.md"), report.replace(/[ \t]+$/gm, ""));
+  writeFileSync(join(import.meta.dir, "report.json"), JSON.stringify(results, null, 2));
+  console.log(`\n${table(results)}\n`);
+  console.log(`wrote ${join(import.meta.dir, "report.md")}`);
+} else {
+  console.log(`\n${table(results)}\n`);
+  console.log("every model was unavailable; keeping the previous report");
+}

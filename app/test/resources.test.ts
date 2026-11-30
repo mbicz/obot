@@ -3,11 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Policy } from "../../contract/index.ts";
+import type { Policy, TaskId } from "../../contract/index.ts";
 import type { Config } from "../server/config.ts";
 import { manualClock } from "../server/clock.ts";
 import { ConfigRepo } from "../server/configrepo.ts";
-import { Ledger } from "../server/ledger.ts";
+import { cronNext, Ledger } from "../server/ledger.ts";
 import { evalCel, validateTemplate } from "../server/domain.ts";
 
 /**
@@ -175,6 +175,58 @@ describe("policies", () => {
       id: policy.id, workspace: workspace.id, text: "edited",
       action: policy.action,
     })?.version).toBe(2);
+  });
+});
+
+describe("schedules", () => {
+  test("weekday and month names resolve like the walkthroughs write them", () => {
+    const from = new Date("2026-11-30T09:00:00.000Z"); // a Monday
+    const next = cronNext("30 8 * * MON-FRI", from, "Europe/Warsaw");
+    expect(next).not.toBeNull();
+    // 08:30 Warsaw is 07:30 UTC in winter.
+    expect(next!.toISOString()).toBe("2026-12-01T07:30:00.000Z");
+    expect(cronNext("0 0 1 JAN *", from, "UTC")!.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(cronNext("30 8 * * MONDAY", from, "UTC")).toBeNull();
+    expect(cronNext("not a cron", from, "UTC")).toBeNull();
+  });
+});
+
+describe("template release", () => {
+  test("a done step releases only the steps whose dependencies are done", () => {
+    const { ledger, workspace } = fixture();
+    const agent = workspace.coordinator;
+    const parent = ledger.createTask({
+      workspace: workspace.id, agent, role: "role_worker", goal: "Release",
+    });
+    ledger.updateTask(parent.id, { state: "waiting" });
+    const template = ledger.putTemplate({
+      id: "tpl_release" as never,
+      name: "Release",
+      steps: [
+        { id: "build", kind: "task", agent, role: "role_worker" as never, goal: "build" },
+        { id: "test", kind: "task", agent, role: "role_worker" as never, goal: "test", after: ["build"] },
+        { id: "ship", kind: "task", agent, role: "role_worker" as never, goal: "ship", after: ["build", "test"] },
+      ],
+    });
+    const step = (id: string): TaskId => {
+      const task = ledger.createTask({
+        workspace: workspace.id, agent, role: "role_worker", goal: id, parent: parent.id,
+        template: { id: template.id, step: id },
+      });
+      ledger.updateTask(task.id, { state: "waiting" });
+      return task.id;
+    };
+    const build = step("build");
+    const testStep = step("test");
+    const ship = step("ship");
+
+    ledger.updateTask(build, { state: "done" });
+    expect(ledger.getTask(testStep)?.state).toBe("queued");
+    expect(ledger.getTask(ship)?.state).toBe("waiting");
+    ledger.updateTask(testStep, { state: "done" });
+    expect(ledger.getTask(ship)?.state).toBe("queued");
+    ledger.updateTask(ship, { state: "done" });
+    expect(ledger.getTask(parent.id)?.state).toBe("done");
   });
 });
 

@@ -791,6 +791,16 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 26,
+    name: "template-step-tasks",
+    sql: `
+      -- A task created from a template step remembers which step it is, so the
+      -- next step can be released when the gate is answered or the step is done.
+      ALTER TABLE tasks ADD COLUMN template TEXT;
+      CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {
