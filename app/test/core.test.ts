@@ -9,6 +9,7 @@ import type { InferenceProvider } from "../server/providers.ts";
 import { CliProvider, LocalProvider, makeProviders, contentForTurn, extractImages, type Turn } from "../server/providers.ts";
 import { readAttachment, resolveAttachmentUrls, saveAttachment } from "../server/attachments.ts";
 import { Ledger, cronNext, newId } from "../server/ledger.ts";
+import { manualClock } from "../server/clock.ts";
 import { Supervisor, defaultChoices } from "../server/supervisor.ts";
 import { CliRuntime, DirectAcpRuntime, FakeRuntime, RuntimeRegistry, discoverRunners } from "../server/runtime.ts";
 import { AuthorityBroker } from "../server/authority.ts";
@@ -26,7 +27,7 @@ import { QueryError, runReadOnly, validateReadOnly } from "../server/query.ts";
 import { SecretVault } from "../server/vault.ts";
 import { VERSION } from "../server/version.ts";
 import { BudgetService, budgetState, estimateTokens, periodOf, priceReply } from "../server/budget.ts";
-import { Outbox, fingerprintSecret, signDelivery, verifyDelivery } from "../server/outbox.ts";
+import { Outbox, fingerprintSecret, signDelivery, verifyDelivery, verifyStandardWebhook } from "../server/outbox.ts";
 import { FileKeychain, MacKeychain, SecretServiceKeychain, openKeychain, type Keychain } from "../server/keychain.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
@@ -811,6 +812,144 @@ describe("ledger contract", () => {
     const answered = ledger.answerAttention(attention.id, "a", "a");
     expect(answered?.state).toBe("answered");
     expect(answered?.answer?.option).toBe("a");
+  });
+});
+
+describe("timed rules follow the injected clock", () => {
+  /** A ledger on a manual clock, so a year passes in a millisecond. */
+  function clocked(): { ledger: Ledger; clock: ReturnType<typeof manualClock> } {
+    const dir = tmp();
+    const cfg = config(dir);
+    const clock = manualClock("2026-03-01T00:00:00.000Z");
+    const ledger = new Ledger(cfg, cfg.dbPath, clock);
+    cleanups.push(() => ledger.close());
+    return { ledger, clock };
+  }
+
+  test("a token expires on the injected clock, not the wall clock", () => {
+    const { ledger, clock } = clocked();
+    ledger.createWorkspace("Clock", "app");
+    const { token, secret } = ledger.createToken({
+      name: "short-lived", kind: "owner", scopes: ["read"], workspaces: "*",
+      expiresAt: "2026-03-01T00:05:00.000Z",
+    });
+    expect(ledger.tokenBySecret(secret)?.id).toBe(token.id);
+    // Still valid at the second before expiry, gone one millisecond after.
+    clock.advance(5 * 60_000 - 1);
+    expect(ledger.tokenBySecret(secret)?.id).toBe(token.id);
+    clock.advance(1);
+    expect(ledger.tokenBySecret(secret)).toBeUndefined();
+  });
+
+  test("a pairing code expires on the injected clock", () => {
+    const { ledger, clock } = clocked();
+    const service = new PairingService(ledger, { publicUrl: "http://localhost:8787", clock });
+    const fresh = service.offer({ ttlMs: 60_000 });
+    const client = generateKeyPairSync("x25519");
+    const clientPublic = (client.publicKey.export({ format: "jwk" }) as { x: string }).x;
+    // The QR the owner sees is still usable now.
+    expect(service.accept({ code: fresh.code, publicKey: clientPublic, name: "Phone" }).device.name).toBe("Phone");
+
+    const stale = service.offer({ ttlMs: 60_000 });
+    clock.advance(60_001);
+    expect(() => service.accept({ code: stale.code, publicKey: clientPublic, name: "Late" }))
+      .toThrow(PairingError);
+  });
+
+  test("idempotency keys are kept for the contract's 72 hours", () => {
+    const { ledger, clock } = clocked();
+    const remember = (key: string) => ledger.rememberIdempotent("tok_a", key, "fp", 200, "{}");
+    remember("k1");
+    expect(ledger.idempotentRecord("tok_a", "k1")).toBeDefined();
+
+    clock.advance(71 * 60 * 60 * 1000);
+    remember("k2");
+    expect(ledger.idempotentRecord("tok_a", "k1")).toBeDefined();
+
+    clock.advance(2 * 60 * 60 * 1000); // 73 hours after k1, 2 after k2
+    remember("k3");
+    expect(ledger.idempotentRecord("tok_a", "k1")).toBeUndefined();
+    expect(ledger.idempotentRecord("tok_a", "k2")).toBeDefined();
+  });
+
+  test("the budget period rolls over on the injected clock", () => {
+    const { ledger, clock } = clocked();
+    const ws = ledger.createWorkspace("Budget", "app");
+    ledger.setWorkspaceBudget(ws.id, {
+      monthly: { amount: 10, currency: "USD" }, onExhausted: "pause", warnAt: 80,
+    });
+    const budget = new BudgetService(ledger, { clock: () => new Date(clock.ms()) });
+    expect(budget.status(ws.id).state).toBe("ok");
+    ledger.addSpend(ws.id, periodOf(new Date(clock.ms())), 11);
+    expect(budget.status(ws.id).state).toBe("exhausted");
+    expect(budget.status(ws.id).allow).toBe(false);
+
+    clock.set("2026-04-01T00:00:00.000Z");
+    const april = budget.status(ws.id);
+    expect(april.spent).toBe(0);
+    expect(april.state).toBe("ok");
+    expect(april.allow).toBe(true);
+  });
+
+  test("a cron slot is scheduled and becomes due on the injected clock", () => {
+    const { ledger, clock } = clocked();
+    const ws = ledger.createWorkspace("Cron", "app");
+    const role = ledger.defaultRole();
+    ledger.putTrigger({
+      id: "trg_clock" as never, workspace: ws.id, kind: "schedule", enabled: true,
+      cron: "0 9 * * *", tz: "UTC", misfire: "runOnce", overlap: "skip",
+      action: { kind: "task", agent: ws.coordinator, role: role.id, goal: "g" },
+    });
+    expect(ledger.getTriggerNext("trg_clock" as never)).toBe("2026-03-01T09:00:00.000Z");
+    expect(ledger.dueTriggers()).toHaveLength(0);
+    clock.set("2026-03-01T09:00:00.000Z");
+    expect(ledger.dueTriggers().map((trigger) => trigger.id)).toEqual(["trg_clock"]);
+  });
+
+  test("a run lease and the watchdog use the injected clock", () => {
+    const { ledger, clock } = clocked();
+    const ws = ledger.createWorkspace("Lease", "app");
+    const role = ledger.defaultRole();
+    const task = ledger.createTask({ workspace: ws.id, agent: ws.coordinator, role: role.id, goal: "g" });
+    const run = ledger.createRun({
+      task: task.id, sessionRef: "ses_clock", reason: "start", holder: "test", leaseMs: 60_000,
+    });
+    expect(run.lease.expiresAt).toBe("2026-03-01T00:01:00.000Z");
+    expect(ledger.stuckRuns(30_000)).toHaveLength(0);
+    clock.advance(60_001);
+    expect(ledger.stuckRuns(30_000).map((stuck) => stuck.id)).toEqual([run.id]);
+    // A heartbeat on the same clock pushes the lease and the watchdog out again.
+    expect(ledger.touchRun(run.id, run.lease.fence, undefined, 60_000)).toBe(true);
+    expect(ledger.stuckRuns(30_000)).toHaveLength(0);
+  });
+
+  test("the webhook replay window follows the injected clock", () => {
+    const { clock } = clocked();
+    const key = "clock-secret";
+    const credential = `whsec_${Buffer.from(key).toString("base64")}`;
+    const body = JSON.stringify({ hello: "clock" });
+    const timestamp = String(Math.floor(clock.ms() / 1000));
+    const headers = new Headers({
+      "webhook-id": "msg_clock",
+      "webhook-timestamp": timestamp,
+      "webhook-signature": signDelivery(key, "msg_clock", timestamp, body),
+    });
+    expect(verifyStandardWebhook(credential, headers, body, clock.ms()).ok).toBe(true);
+    // Five minutes is the edge; a second past it is stale.
+    expect(verifyStandardWebhook(credential, headers, body, clock.ms() + 300_000).ok).toBe(true);
+    expect(verifyStandardWebhook(credential, headers, body, clock.ms() + 300_001))
+      .toMatchObject({ ok: false, reason: "stale webhook timestamp" });
+    // A different secret never verifies.
+    expect(verifyStandardWebhook(`whsec_${Buffer.from("other").toString("base64")}`, headers, body, clock.ms()).ok).toBe(false);
+  });
+
+  test("the rate limiter window follows the injected clock", () => {
+    const { clock } = clocked();
+    const limiter = new RateLimiter(1, 60_000);
+    expect(limiter.allow("1.2.3.4", clock.ms())).toBe(true);
+    expect(limiter.allow("1.2.3.4", clock.ms())).toBe(false);
+    clock.advance(60_000);
+    expect(limiter.allow("1.2.3.4", clock.ms())).toBe(true);
   });
 });
 

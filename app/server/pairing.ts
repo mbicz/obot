@@ -3,6 +3,7 @@ import {
   diffieHellman, generateKeyPairSync, hkdfSync, randomBytes,
 } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import { systemClock, type Clock } from "./clock.ts";
 import type { Keychain } from "./keychain.ts";
 import type { Ledger } from "./ledger.ts";
 
@@ -146,6 +147,7 @@ export class PairingService {
   readonly #db: Database;
   readonly #private: ReturnType<typeof createPrivateKey>;
   readonly #public: string;
+  readonly #clock: Clock;
 
   constructor(
     private readonly ledger: Ledger,
@@ -156,9 +158,12 @@ export class PairingService {
       keychain?: Keychain;
       /** Keychain account name; one server identity per service. */
       identityAccount?: string;
+      /** Injectable time: pairing codes expire against this clock. */
+      clock?: Clock;
     },
   ) {
     this.#db = ledger.db;
+    this.#clock = options.clock ?? ledger.clock ?? systemClock;
     const row = this.#db.query("SELECT public_key, private_key FROM server_identity WHERE id = 1").get() as
       | { public_key: string; private_key: string } | null;
     const account = options.identityAccount ?? "server-identity";
@@ -203,7 +208,7 @@ export class PairingService {
       // it pointing at the same key instead of letting the two drift apart.
       if (!row) {
         this.#db.query("INSERT INTO server_identity (id, public_key, private_key, created_at) VALUES (1, ?, '', ?)")
-          .run(secret.x, new Date().toISOString());
+          .run(secret.x, this.#clock.now());
       } else if (row.private_key !== "" || row.public_key !== secret.x) {
         this.#db.query("UPDATE server_identity SET public_key = ?, private_key = '' WHERE id = 1").run(secret.x);
       }
@@ -226,7 +231,7 @@ export class PairingService {
     this.#db.query(
       "INSERT INTO server_identity (id, public_key, private_key, created_at) VALUES (1, ?, ?, ?) " +
       "ON CONFLICT(id) DO UPDATE SET public_key = excluded.public_key, private_key = excluded.private_key",
-    ).run(pub.x, stored, new Date().toISOString());
+    ).run(pub.x, stored, this.#clock.now());
   }
 
   get publicKey(): string {
@@ -240,7 +245,7 @@ export class PairingService {
   offer(input: { name?: string; ttlMs?: number } = {}): PairingOffer {
     const id = `pair_${randomBytes(10).toString("hex")}`;
     const code = Array.from(randomBytes(8), (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join("");
-    const now = new Date();
+    const now = new Date(this.#clock.ms());
     const expiresAt = new Date(now.getTime() + (input.ttlMs ?? this.options.ttlMs ?? DEFAULT_TTL_MS)).toISOString();
     this.#db.query(
       "INSERT INTO pairing_codes (id, code_hash, name, created_at, expires_at, used_at) VALUES (?, ?, ?, ?, ?, NULL)",
@@ -279,11 +284,11 @@ export class PairingService {
       | { id: string; name: string; created_at: string; expires_at: string; used_at: string | null } | null;
     if (!row) throw new PairingError("bad_code", "pairing code is invalid");
     if (row.used_at) throw new PairingError("used", "pairing code was already used");
-    if (row.expires_at <= new Date().toISOString()) throw new PairingError("expired", "pairing code expired");
+    if (row.expires_at <= this.#clock.now()) throw new PairingError("expired", "pairing code expired");
 
     const used = this.#db.query(
       "UPDATE pairing_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?",
-    ).run(new Date().toISOString(), hash, new Date().toISOString());
+    ).run(this.#clock.now(), hash, this.#clock.now());
     if (used.changes !== 1) throw new PairingError("used", "pairing code was already used");
 
     const key = deriveKey(diffieHellman({ privateKey: this.#private, publicKey: clientKey }), codeHash(input.code));
@@ -296,7 +301,7 @@ export class PairingService {
       key_hash: createHash("sha256").update(key).digest("hex"),
       key_salt: codeHash(input.code).toString("hex"),
       token_hash: createHash("sha256").update(token).digest("hex"),
-      created_at: new Date().toISOString(),
+      created_at: this.#clock.now(),
       last_seen_at: null,
       revoked_at: null,
     };
@@ -355,9 +360,8 @@ export class PairingService {
 
   revoke(id: string): boolean {
     if (!DEVICE_ID.test(id)) return false;
-    const now = new Date().toISOString();
     return this.#db.query(
       "UPDATE paired_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
-    ).run(now, id).changes === 1;
+    ).run(this.#clock.now(), id).changes === 1;
   }
 }

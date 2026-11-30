@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- One injectable clock for every timed rule: token and pairing-code expiry,
+  idempotency retention, the monthly budget period, cron slots, run leases and
+  the watchdog, rate-limit windows and the webhook replay window. A manual
+  clock drives a year of rules in a unit test, with no sleeps.
 - Server identity key in the OS keychain (macOS `security`, Linux
   `secret-tool`) with a 0600 file fallback; the ledger keeps only the public
   half, a legacy plaintext key is migrated on boot, and a lost key stops boot

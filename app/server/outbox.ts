@@ -36,6 +36,35 @@ export function signDelivery(secret: string, id: string, timestamp: string, body
   return `v1,${digest}`;
 }
 
+/**
+ * Standard Webhooks receiver check, including the five-minute replay window.
+ * `nowMs` is a parameter so the window is testable without waiting.
+ */
+export function verifyStandardWebhook(
+  credential: string,
+  headers: Headers,
+  raw: string,
+  nowMs = Date.now(),
+): { ok: boolean; reason?: string } {
+  const id = headers.get("webhook-id");
+  const timestamp = headers.get("webhook-timestamp");
+  const signature = headers.get("webhook-signature");
+  if (!id || !timestamp || !signature) return { ok: false, reason: "missing webhook signature headers" };
+  const seconds = Number(timestamp);
+  if (!Number.isFinite(seconds) || Math.abs(nowMs / 1000 - seconds) > 300) {
+    return { ok: false, reason: "stale webhook timestamp" };
+  }
+  const key = Buffer.from(credential.replace(/^whsec_/, ""), "base64");
+  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${raw}`).digest();
+  for (const entry of signature.split(" ")) {
+    const [version, value] = entry.split(",");
+    if (version !== "v1" || !value) continue;
+    const candidate = Buffer.from(value, "base64");
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return { ok: true };
+  }
+  return { ok: false, reason: "signature does not match" };
+}
+
 export function verifyDelivery(secret: string, id: string, timestamp: string, body: string, signature: string): boolean {
   const expected = signDelivery(secret, id, timestamp, body);
   const a = Buffer.from(expected);

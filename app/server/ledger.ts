@@ -10,6 +10,7 @@ import type {
   SubscriptionId, Task, TaskId, TaskState, ThreadKey, Usage, WebhookId,
   Token, TokenId, TokenScope, Trigger, TriggerAction, TriggerId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
+import { systemClock, type Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { defaultChoices } from "./runtime.ts";
 import { migrate } from "./schema.ts";
@@ -49,7 +50,6 @@ function toChannelLink(row: ChannelLinkRow): ChannelLink {
     ...(row.claimed_at ? { claimedAt: row.claimed_at } : {}),
   };
 }
-const now = (): Instant => new Date().toISOString();
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
   if (!s) return fallback;
   try {
@@ -380,8 +380,11 @@ export class Ledger {
   readonly migrations: number[];
 
   readonly #vault: SecretVault;
+  /** Every timed rule reads this; a test injects a manual clock. */
+  readonly clock: Clock;
 
-  constructor(private readonly cfg: Config, path: string) {
+  constructor(private readonly cfg: Config, path: string, clock: Clock = systemClock) {
+    this.clock = clock;
     mkdirSync(dirname(path), { recursive: true });
     this.#vault = new SecretVault({ key: cfg.vaultKey, keyFile: join(dirname(path), "vault.key") });
     this.db = new Database(path);
@@ -457,7 +460,7 @@ export class Ledger {
     const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
     const id = `ws_${suffix}` as WorkspaceId;
     const coordinator = `agt_coord_${suffix}` as AgentId;
-    const at = now();
+    const at = this.clock.now();
     this.db.transaction(() => {
       this.db.query(
         "INSERT INTO workspaces (id,name,kind,coordinator,router,max_concurrent_runs,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -577,7 +580,7 @@ export class Ledger {
     chat?: Partial<AgentChatConfig>;
   }): Agent {
     const id = newId("agt") as AgentId;
-    const at = now();
+    const at = this.clock.now();
     const chat = normalizeChat(input.name, input.chat);
     this.db.query(
       `INSERT INTO agents
@@ -595,7 +598,7 @@ export class Ledger {
   }
 
   ensureAgent(id: AgentId, workspace: WorkspaceId, name: string, soul: string): Agent {
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO agents
        (id,workspace,name,soul,soul_version,state,parent,skills,plugins,subscriptions,chat,created_at,updated_at)
@@ -659,7 +662,7 @@ export class Ledger {
       JSON.stringify(normalizePlugins(patch.plugins ?? existing.plugins)),
       JSON.stringify(normalizeSubscriptions(patch.subscriptions ?? existing.subscriptions)),
       JSON.stringify(chat),
-      now(),
+      this.clock.now(),
       id,
     );
     return this.getAgent(id);
@@ -695,7 +698,7 @@ export class Ledger {
       JSON.stringify(input.skills ?? existing.skills),
       JSON.stringify(normalizePlugins(input.plugins ?? existing.plugins)),
       JSON.stringify(normalizeSubscriptions(input.subscriptions ?? existing.subscriptions)),
-      now(),
+      this.clock.now(),
       id,
     );
     return this.manifest(id);
@@ -775,7 +778,7 @@ export class Ledger {
       ? this.getAgent(members[0]!)?.name ?? "Direct message"
       : `Room ${this.rooms(input.workspace).length + 1}`);
     const id = newId("room") as RoomId;
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       "INSERT INTO rooms (id,workspace,name,kind,lead,members,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
     ).run(id, input.workspace, name, kind, lead, JSON.stringify(members), at, at);
@@ -789,7 +792,7 @@ export class Ledger {
     if (current.kind === "dm" && members.length !== 1) throw new Error("invalid_room: a DM has exactly one agent");
     if (members.length === 0) throw new Error("invalid_room: a room needs at least one agent");
     const lead = patch.lead && members.includes(patch.lead) ? patch.lead : members.includes(current.lead) ? current.lead : members[0]!;
-    const at = now();
+    const at = this.clock.now();
     this.db.query("UPDATE rooms SET name=?, lead=?, members=?, updated_at=? WHERE id=?").run(
       patch.name?.trim() || current.name, lead, JSON.stringify(members), at, id,
     );
@@ -844,7 +847,7 @@ export class Ledger {
     this.db.query(
       "INSERT INTO agent_surfaces (agent, workspace, messages, updated_at) VALUES (?,?,?,?) " +
       "ON CONFLICT(agent) DO UPDATE SET messages = excluded.messages, updated_at = excluded.updated_at",
-    ).run(agent.id, agent.workspace, JSON.stringify(messages), now());
+    ).run(agent.id, agent.workspace, JSON.stringify(messages), this.clock.now());
     return this.agentSurface(agent.id);
   }
 
@@ -914,7 +917,7 @@ export class Ledger {
   }
 
   setAgentState(id: AgentId, state: Agent["state"]): Agent | undefined {
-    this.db.query("UPDATE agents SET state = ?, updated_at = ? WHERE id = ?").run(state, now(), id);
+    this.db.query("UPDATE agents SET state = ?, updated_at = ? WHERE id = ?").run(state, this.clock.now(), id);
     return this.getAgent(id);
   }
 
@@ -939,7 +942,7 @@ export class Ledger {
       JSON.stringify(role.may),
       JSON.stringify(role.dispositions),
       JSON.stringify(role.tools),
-      now(),
+      this.clock.now(),
     );
     return this.getRole(role.id)!;
   }
@@ -1010,7 +1013,7 @@ export class Ledger {
     createdBy?: Task["createdBy"];
   }): Task {
     const id = newId("task") as TaskId;
-    const at = now();
+    const at = this.clock.now();
     const mandate: Mandate = {
       strength: input.mandate?.strength ?? "explicit",
       scope: input.mandate?.scope ?? "task only",
@@ -1079,7 +1082,7 @@ export class Ledger {
   updateTask(id: TaskId, patch: Partial<Pick<Task, "goal" | "priority" | "agent" | "role" | "contracts" | "visibility" | "state" | "followed" | "checkpoint" | "tainted" | "env">>): Task | undefined {
     const current = this.getTask(id);
     if (!current) return undefined;
-    const next: Task = { ...current, updatedAt: now() };
+    const next: Task = { ...current, updatedAt: this.clock.now() };
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) (next as unknown as Record<string, unknown>)[key] = value;
     }
@@ -1127,8 +1130,8 @@ export class Ledger {
       const live = this.liveRun(input.task);
       if (live) throw new Error(`task ${input.task} already has live run ${live.id}`);
       const id = newId("run") as RunId;
-      const started = now();
-      const expires = new Date(Date.now() + input.leaseMs).toISOString();
+      const started = this.clock.now();
+      const expires = new Date(this.clock.ms() + input.leaseMs).toISOString();
       const fence = this.nextFence(input.task);
       this.db.query(
         `INSERT INTO runs (id,task,session_ref,reason,lease_holder,fence,lease_expires_at,state,brief,disposition,attempt,usage,last_activity_at,inputs,started_at,ended_at)
@@ -1179,8 +1182,8 @@ export class Ledger {
 
   /** Cost and run usage by agent and task, plus router latency over a period. */
   usage(filter: { workspace?: WorkspaceId; from?: string; to?: string } = {}): Usage {
-    const to = filter.to ?? now();
-    const from = filter.from ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const to = filter.to ?? this.clock.now();
+    const from = filter.from ?? new Date(this.clock.ms() - 30 * 86_400_000).toISOString();
     const rows = (filter.workspace
       ? this.db.query(
         `SELECT r.id, r.task, r.usage, r.started_at, r.ended_at, t.agent, t.workspace
@@ -1240,10 +1243,11 @@ export class Ledger {
   }
 
   /** Session activity is the liveness signal; the watchdog reads this timestamp. */
-  touchRun(id: RunId, fence: number, at: Instant = now(), leaseMs = 60_000): boolean {
+  touchRun(id: RunId, fence: number, at?: Instant, leaseMs = 60_000): boolean {
+    at ??= this.clock.now();
     const result = this.db.query(
       "UPDATE runs SET last_activity_at = ?, lease_expires_at = ? WHERE id = ? AND fence = ? AND state != 'ended'",
-    ).run(at, new Date(Date.now() + leaseMs).toISOString(), id, fence);
+    ).run(at, new Date(this.clock.ms() + leaseMs).toISOString(), id, fence);
     return result.changes === 1;
   }
 
@@ -1262,7 +1266,7 @@ export class Ledger {
       if (!run) throw new Error(`unknown run ${id}`);
       if (run.lease.fence !== fence) throw new Error("fence_stale");
       if (run.state === "ended") throw new Error("run_already_ended");
-      const at = now();
+      const at = this.clock.now();
       this.db.query("UPDATE runs SET state='ended', disposition=?, ended_at=? WHERE id=? AND fence=?").run(JSON.stringify(disposition), at, id, fence);
       const task = this.getTask(run.task)!;
       const pending = this.db.query(
@@ -1283,7 +1287,8 @@ export class Ledger {
     })();
   }
 
-  recoverableRuns(at: Instant = now()): Run[] {
+  recoverableRuns(at?: Instant): Run[] {
+    at ??= this.clock.now();
     const rows = this.db.query(
       "SELECT * FROM runs WHERE state != 'ended' AND lease_expires_at < ? ORDER BY started_at",
     ).all(at) as RunRow[];
@@ -1312,18 +1317,19 @@ export class Ledger {
     return rows.map((row) => this.toTask(row));
   }
 
-  stuckRuns(stuckAfterMs: number, at = Date.now()): Run[] {
+  stuckRuns(stuckAfterMs: number, at?: number): Run[] {
+    const atMs = at ?? this.clock.ms();
     const rows = this.db.query("SELECT * FROM runs WHERE state IN ('starting','working','idle')").all() as RunRow[];
     return rows.map((r) => this.toRun(r)).filter((r) => {
       const last = Date.parse(r.lastActivityAt ?? r.startedAt);
-      return at - last > stuckAfterMs;
+      return atMs - last > stuckAfterMs;
     });
   }
 
   // ───────── sessions ─────────
 
   createSession(input: Omit<Session, "createdAt"> & { createdAt?: Instant }): Session {
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO sessions (ref,task,runner,acp_session_id,runtime,capabilities,cursor,origin,warm_until,closed_reason,created_at,updated_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1372,7 +1378,7 @@ export class Ledger {
       patch.cursor ?? current.cursor,
       patch.warmUntil ?? current.warmUntil ?? null,
       patch.closedReason ?? current.closedReason ?? null,
-      now(),
+      this.clock.now(),
       ref,
     );
     return this.getSession(ref);
@@ -1400,7 +1406,7 @@ export class Ledger {
       `INSERT INTO provider_sessions (key, provider, runner, external_id, endpoint, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET provider=excluded.provider, runner=excluded.runner, external_id=excluded.external_id, endpoint=excluded.endpoint, updated_at=excluded.updated_at`,
-    ).run(input.key, input.provider, input.runner, input.externalId, input.endpoint ?? null, now());
+    ).run(input.key, input.provider, input.runner, input.externalId, input.endpoint ?? null, this.clock.now());
   }
 
   deleteProviderSession(key: string): void {
@@ -1420,7 +1426,7 @@ export class Ledger {
       runner.maxConcurrentSessions,
       runner.state,
       JSON.stringify(runner.runtimes),
-      runner.lastSeenAt ?? now(),
+      runner.lastSeenAt ?? this.clock.now(),
     );
     return this.getRunner(runner.id)!;
   }
@@ -1464,7 +1470,7 @@ export class Ledger {
     const pos = (this.db.query("SELECT COALESCE(MAX(position),0) AS p FROM inputs WHERE task = ?").get(input.task) as { p: number }).p + 1;
     this.db.query(
       "INSERT INTO inputs (id,task,text,delivery,source,state,position,claimed_by,redelivered,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.task, input.text, input.delivery ?? "followup", JSON.stringify(input.source ?? { trust: "owner", kind: "ui" }), "queued", pos, null, 0, now());
+    ).run(id, input.task, input.text, input.delivery ?? "followup", JSON.stringify(input.source ?? { trust: "owner", kind: "ui" }), "queued", pos, null, 0, this.clock.now());
     const created = this.getInput(id)!;
     this.appendEvent("input.updated", task.workspace, { input: created });
     return created;
@@ -1558,12 +1564,12 @@ export class Ledger {
   // ───────── triggers & firings ─────────
 
   putTrigger(trigger: Trigger): Trigger {
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO triggers (id,workspace,kind,enabled,spec,next_fire_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET workspace=excluded.workspace,kind=excluded.kind,enabled=excluded.enabled,
          spec=excluded.spec,next_fire_at=excluded.next_fire_at,updated_at=excluded.updated_at`,
-    ).run(trigger.id, trigger.workspace, trigger.kind, trigger.enabled ? 1 : 0, JSON.stringify(trigger), nextFireAt(trigger), at, at);
+    ).run(trigger.id, trigger.workspace, trigger.kind, trigger.enabled ? 1 : 0, JSON.stringify(trigger), nextFireAt(trigger, new Date(this.clock.ms())), at, at);
     return this.getTrigger(trigger.id)!;
   }
 
@@ -1583,7 +1589,8 @@ export class Ledger {
     return this.db.query("DELETE FROM triggers WHERE id = ?").run(id).changes === 1;
   }
 
-  dueTriggers(at: Instant = now()): Trigger[] {
+  dueTriggers(at?: Instant): Trigger[] {
+    at ??= this.clock.now();
     const rows = this.db.query(
       "SELECT spec FROM triggers WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ? ORDER BY next_fire_at",
     ).all(at) as Array<{ spec: string }>;
@@ -1593,7 +1600,7 @@ export class Ledger {
   /** At most once per scheduled slot: the UNIQUE(trigger, scheduled_for) index enforces it. */
   recordFiring(input: { trigger: TriggerId; scheduledFor?: Instant; outcome: string; task?: TaskId; catchUp?: boolean; detail?: string }): { id: string; inserted: boolean } {
     const id = newId("fire");
-    const at = now();
+    const at = this.clock.now();
     const result = this.db.query(
       `INSERT INTO firings (id,trigger,scheduled_for,fired_at,catch_up,outcome,task,detail,created_at)
        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(trigger,scheduled_for) DO NOTHING`,
@@ -1614,7 +1621,7 @@ export class Ledger {
   }
 
   advanceTrigger(id: TriggerId, nextFireAtValue: string | null): void {
-    this.db.query("UPDATE triggers SET next_fire_at = ?, updated_at = ? WHERE id = ?").run(nextFireAtValue, now(), id);
+    this.db.query("UPDATE triggers SET next_fire_at = ?, updated_at = ? WHERE id = ?").run(nextFireAtValue, this.clock.now(), id);
   }
 
   getTriggerNext(id: TriggerId): Instant | undefined {
@@ -1625,7 +1632,7 @@ export class Ledger {
   // ───────── transcripts ─────────
 
   appendTranscript(sessionRef: SessionRef, kind: string, text: string): void {
-    this.db.query("INSERT INTO transcripts (session_ref,kind,text,at) VALUES (?,?,?,?)").run(sessionRef, kind, text, now());
+    this.db.query("INSERT INTO transcripts (session_ref,kind,text,at) VALUES (?,?,?,?)").run(sessionRef, kind, text, this.clock.now());
   }
 
   listTranscript(sessionRef: SessionRef): Page<{ seq: number; session: SessionRef; kind: string; text: string; at: Instant }> {
@@ -1648,7 +1655,7 @@ export class Ledger {
     action?: string;
   }): Attention {
     const id = newId("att") as AttentionId;
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO attention (id,workspace,task,kind,question,options,links,urgency,state,answer,action,created_at,updated_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1695,7 +1702,7 @@ export class Ledger {
     return this.db.transaction(() => {
       const current = this.getAttention(id);
       if (!current) return undefined;
-      const at = now();
+      const at = this.clock.now();
       const answer = { text, option, input: (inputId ?? newId("in")) as InputId, at };
       this.db.query("UPDATE attention SET state='answered', answer=?, updated_at=? WHERE id=?").run(JSON.stringify(answer), at, id);
       const updated = this.getAttention(id)!;
@@ -1707,7 +1714,7 @@ export class Ledger {
   withdrawAttention(id: AttentionId): Attention | undefined {
     const current = this.getAttention(id);
     if (!current) return undefined;
-    this.db.query("UPDATE attention SET state='withdrawn', updated_at=? WHERE id=?").run(now(), id);
+    this.db.query("UPDATE attention SET state='withdrawn', updated_at=? WHERE id=?").run(this.clock.now(), id);
     const updated = this.getAttention(id)!;
     this.appendEvent("attention.updated", current.workspace, { attention: updated });
     return updated;
@@ -1760,7 +1767,7 @@ export class Ledger {
     const existingRow = this.db.query("SELECT * FROM notes WHERE id = ?").get(id) as NoteRow | null;
     const existing = existingRow ? this.toNote(existingRow) : undefined;
     const version = input.version ?? (existing ? existing.version + 1 : 1);
-    const at = now();
+    const at = this.clock.now();
     const note: Note = {
       id: id as NoteId,
       workspace: input.workspace,
@@ -1838,7 +1845,7 @@ export class Ledger {
     trigger: Consolidation["trigger"];
   }): Consolidation {
     const id = newId("cons") as ConsolidationId;
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO consolidations (id,workspace,scope,base_digest,window_json,state,upserts,drops,violations,trigger,created_at,updated_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1887,7 +1894,7 @@ export class Ledger {
       JSON.stringify(patch.upserts ?? current.upserts),
       JSON.stringify(patch.drops ?? current.drops),
       JSON.stringify(patch.violations ?? current.violations),
-      now(),
+      this.clock.now(),
       id,
     );
     return this.getConsolidation(id);
@@ -1948,7 +1955,7 @@ export class Ledger {
     if (!ws) throw new Error("unknown_workspace");
     const snapshot = {
       format: "obot-export/1",
-      exportedAt: now(),
+      exportedAt: this.clock.now(),
       workspace: ws,
       agents: this.listAgents(workspace).data,
       rooms: this.rooms(workspace),
@@ -1964,7 +1971,7 @@ export class Ledger {
   createExport(workspace: WorkspaceId, include: ExportJob["what"] extends infer W ? W : never): ExportJob {
     const { snapshot, sha256 } = this.exportWorkspace(workspace);
     const id = newId("exp") as ExportId;
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       "INSERT INTO exports (id,workspace,include,state,payload,sha256,created_at) VALUES (?,?,?,?,?,?,?)",
     ).run(id, workspace, JSON.stringify(include), "ready", JSON.stringify(snapshot), sha256, at);
@@ -2184,7 +2191,7 @@ export class Ledger {
   }): { token: Token; secret: string } {
     const id = newId("tok") as TokenId;
     const secret = `obot_${crypto.randomUUID().replace(/-/g, "")}`;
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       `INSERT INTO tokens (id,name,kind,scopes,workspaces,secret_hash,created_at,expires_at,revoked_at,last_used_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -2201,7 +2208,7 @@ export class Ledger {
     const id = newId("whk") as WebhookId;
     this.db.query(
       "INSERT INTO webhooks (id,url,events,secret,fingerprint,state,created_at) VALUES (?,?,?,?,?,?,?)",
-    ).run(id, input.url, JSON.stringify(input.events), input.secret, input.fingerprint, "active", now());
+    ).run(id, input.url, JSON.stringify(input.events), input.secret, input.fingerprint, "active", this.clock.now());
     return { id, url: input.url, events: input.events, secretFingerprint: input.fingerprint, state: "active" };
   }
 
@@ -2245,13 +2252,14 @@ export class Ledger {
     const id = newId("dlv") as DeliveryId;
     this.db.query(
       "INSERT INTO deliveries (id,webhook,url,seq,type,body,state,attempts,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.webhook, input.url, input.seq, input.type, input.body, "pending", 0, now());
+    ).run(id, input.webhook, input.url, input.seq, input.type, input.body, "pending", 0, this.clock.now());
     return id;
   }
 
-  dueDeliveries(limit = 20, at: Instant = now()): Array<{
+  dueDeliveries(limit = 20, at?: Instant): Array<{
     id: DeliveryId; webhook: WebhookId; url: string; seq: number; type: string; body: string; attempts: number;
   }> {
+    at ??= this.clock.now();
     const rows = this.db.query(
       "SELECT id,webhook,url,seq,type,body,attempts FROM deliveries " +
       "WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at LIMIT ?",
@@ -2295,7 +2303,7 @@ export class Ledger {
   }
 
   markDelivered(id: DeliveryId): void {
-    this.db.query("UPDATE deliveries SET state = 'delivered', delivered_at = ?, last_error = NULL WHERE id = ?").run(now(), id);
+    this.db.query("UPDATE deliveries SET state = 'delivered', delivered_at = ?, last_error = NULL WHERE id = ?").run(this.clock.now(), id);
   }
 
   markFailed(id: DeliveryId, error: string, nextAttemptAt?: string, attempts = 1): void {
@@ -2325,8 +2333,9 @@ export class Ledger {
     fingerprint: string,
     status: number,
     body: string,
-    at: Instant = now(),
+    at?: Instant,
   ): void {
+    at ??= this.clock.now();
     // The contract keeps keys for 72 hours; older rows are dropped on write.
     const cutoff = new Date(Date.parse(at) - 72 * 60 * 60 * 1000).toISOString();
     this.db.query("DELETE FROM idempotency WHERE at < ?").run(cutoff);
@@ -2368,15 +2377,15 @@ export class Ledger {
   }
 
   revokeToken(id: TokenId): boolean {
-    const result = this.db.query("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
+    const result = this.db.query("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(this.clock.now(), id);
     return result.changes === 1;
   }
 
   tokenBySecret(secret: string): Token | undefined {
     const row = this.db.query("SELECT * FROM tokens WHERE secret_hash = ?").get(hash(secret)) as TokenRow | null;
     if (!row || row.revoked_at) return undefined;
-    if (row.expires_at && row.expires_at < now()) return undefined;
-    this.db.query("UPDATE tokens SET last_used_at = ? WHERE id = ?").run(now(), row.id);
+    if (row.expires_at && row.expires_at <= this.clock.now()) return undefined;
+    this.db.query("UPDATE tokens SET last_used_at = ? WHERE id = ?").run(this.clock.now(), row.id);
     return this.toToken(row);
   }
 
@@ -2386,7 +2395,7 @@ export class Ledger {
     const id = newId("grant") as Grant["id"];
     this.db.query(
       "INSERT INTO grants (id,agent,class,target,scope,allow_tainted,granted_by,revoked_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.agent, input.class, input.target, JSON.stringify(input.scope), input.allowTainted ? 1 : 0, input.grantedBy, null, now());
+    ).run(id, input.agent, input.class, input.target, JSON.stringify(input.scope), input.allowTainted ? 1 : 0, input.grantedBy, null, this.clock.now());
     return this.getGrant(id)!;
   }
 
@@ -2408,7 +2417,7 @@ export class Ledger {
   }
 
   revokeGrant(id: Grant["id"]): boolean {
-    return this.db.query("UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id).changes === 1;
+    return this.db.query("UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(this.clock.now(), id).changes === 1;
   }
 
   createAction(input: {
@@ -2425,7 +2434,7 @@ export class Ledger {
     attention?: AttentionId;
   }): Action {
     const id = newId("act") as Action["id"];
-    const at = now();
+    const at = this.clock.now();
     const result = this.db.query(
       `INSERT INTO actions (id,idempotency_key,run,task,agent,class,target,payload,authorization,state,result,attention,created_at,updated_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`,
@@ -2465,7 +2474,7 @@ export class Ledger {
     if (!current) return undefined;
     const next = { ...current, ...patch };
     this.db.query("UPDATE actions SET state=?, result=?, attention=?, updated_at=? WHERE id=?").run(
-      next.state, next.result ? JSON.stringify(next.result) : null, next.attention ?? null, now(), id,
+      next.state, next.result ? JSON.stringify(next.result) : null, next.attention ?? null, this.clock.now(), id,
     );
     this.appendEvent("action.updated", this.getTask(current.task)!.workspace, { action: next });
     return this.getAction(id);
@@ -2483,7 +2492,7 @@ export class Ledger {
   putEventDisposition(envelope: string, workspace: WorkspaceId, entry: string, outcome: unknown): void {
     this.db.query(
       "INSERT INTO event_dispositions (envelope,workspace,entry,outcome,at) VALUES (?,?,?,?,?) ON CONFLICT(envelope) DO NOTHING",
-    ).run(envelope, workspace, entry, JSON.stringify(outcome), now());
+    ).run(envelope, workspace, entry, JSON.stringify(outcome), this.clock.now());
   }
 
   listEventDispositions(workspace: WorkspaceId): Page<{ envelope: string; entry: string; outcome: unknown; at: string }> {
@@ -2497,7 +2506,7 @@ export class Ledger {
     const id = newId("src");
     this.db.query(
       "INSERT INTO sources (id,workspace,plugin,credential,config,allow_list,bots,state,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).run(id, input.workspace, input.plugin, input.credential, JSON.stringify(input.config ?? {}), JSON.stringify(input.allow ?? []), JSON.stringify(input.bots ?? []), "active", now());
+    ).run(id, input.workspace, input.plugin, input.credential, JSON.stringify(input.config ?? {}), JSON.stringify(input.allow ?? []), JSON.stringify(input.bots ?? []), "active", this.clock.now());
     return this.getSource(id)!;
   }
 
@@ -2535,7 +2544,7 @@ export class Ledger {
 
   /** Store or rotate a secret. Only the sealed value and a fingerprint are persisted. */
   putCredential(input: { id?: CredentialId; name: string; kind: string; agent?: AgentId; secret: string }): Credential {
-    const at = now();
+    const at = this.clock.now();
     const id = (input.id ?? newId("cred")) as CredentialId;
     const existing = this.credentialById(id);
     this.db.query(
@@ -2621,8 +2630,8 @@ export class Ledger {
 
   issueChannelLink(input: { workspace: WorkspaceId; plugin: string; agent?: AgentId; ttlMs?: number }): ChannelLink {
     const code = `obot-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-    const createdAt = now();
-    const expiresAt = new Date(Date.now() + (input.ttlMs ?? 15 * 60_000)).toISOString();
+    const createdAt = this.clock.now();
+    const expiresAt = new Date(this.clock.ms() + (input.ttlMs ?? 15 * 60_000)).toISOString();
     this.db.query(
       "INSERT INTO channel_links (code,workspace,plugin,agent,handle,created_at,expires_at,claimed_at) VALUES (?,?,?,?,?,?,?,?)",
     ).run(code, input.workspace, input.plugin, input.agent ?? null, null, createdAt, expiresAt, null);
@@ -2637,8 +2646,8 @@ export class Ledger {
   /** Claim an unexpired code for an external identity. The code is the secret. */
   claimChannelLink(code: string, handle: string): ChannelLink | undefined {
     const link = this.getChannelLink(code);
-    if (!link || link.claimedAt || link.expiresAt <= now()) return undefined;
-    this.db.query("UPDATE channel_links SET handle = ?, claimed_at = ? WHERE code = ?").run(handle, now(), code);
+    if (!link || link.claimedAt || link.expiresAt <= this.clock.now()) return undefined;
+    this.db.query("UPDATE channel_links SET handle = ?, claimed_at = ? WHERE code = ?").run(handle, this.clock.now(), code);
     return this.getChannelLink(code);
   }
 
@@ -2646,7 +2655,7 @@ export class Ledger {
   channelLinkFor(plugin: string, handle: string): ChannelLink | undefined {
     const row = this.db.query(
       "SELECT * FROM channel_links WHERE plugin = ? AND handle = ? AND claimed_at IS NOT NULL AND expires_at > ? ORDER BY claimed_at DESC LIMIT 1",
-    ).get(plugin, handle, now()) as ChannelLinkRow | null;
+    ).get(plugin, handle, this.clock.now()) as ChannelLinkRow | null;
     return row ? toChannelLink(row) : undefined;
   }
 
@@ -2672,12 +2681,12 @@ export class Ledger {
   }
 
   appendEvent(type: ServerEvent["type"], workspace: WorkspaceId | null, payload: Record<string, unknown>): Seq {
-    return this.insertEvent(type, workspace, payload, now());
+    return this.insertEvent(type, workspace, payload, this.clock.now());
   }
 
   /** One append produces exactly one entry and one stream event in the same transaction. */
   append(row: AppendRow): { seq: Seq; at: Instant; event: ServerEvent } {
-    return this.db.transaction(() => this.appendRow(row, now()))();
+    return this.db.transaction(() => this.appendRow(row, this.clock.now()))();
   }
 
   private appendRow(row: AppendRow, at: Instant): { seq: Seq; at: Instant; event: ServerEvent } {
@@ -2718,7 +2727,7 @@ export class Ledger {
     entry: EntryId;
     at?: Instant;
   }): FeedItem {
-    const at = input.at ?? now();
+    const at = input.at ?? this.clock.now();
     const result = this.db.query(
       "INSERT INTO feed_items (workspace,agent,task,kind,text,cards,urgency,entry,at) VALUES (?,?,?,?,?,?,?,?,?)",
     ).run(input.workspace, input.agent, input.task ?? null, input.kind, input.text, JSON.stringify(input.cards), input.urgency, input.entry, at);
@@ -2744,7 +2753,7 @@ export class Ledger {
     refs?: EntryId[];
   }): Entry {
     return this.db.transaction(() => {
-      const at = now();
+      const at = this.clock.now();
       const result = this.db.query(
         "INSERT INTO entries (id,workspace,kind,actor,text,cards,via,scope,threads,refs,at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
@@ -2825,7 +2834,7 @@ export class Ledger {
   putAhpTurn(inputId: string, workspace: WorkspaceId, turnId: string): void {
     this.db.query(
       "INSERT INTO ahp_turns (input_id,workspace,turn_id,created_at) VALUES (?,?,?,?) ON CONFLICT(input_id) DO NOTHING",
-    ).run(inputId, workspace, turnId, now());
+    ).run(inputId, workspace, turnId, this.clock.now());
   }
 
   ahpTurnId(inputId: string): string | undefined {
@@ -2851,7 +2860,7 @@ export class Ledger {
       input.channel,
       JSON.stringify(input.action),
       input.origin === undefined ? null : JSON.stringify(input.origin),
-      now(),
+      this.clock.now(),
     );
     if (result.changes === 0) {
       const row = this.db.query(
@@ -2989,7 +2998,7 @@ export class Ledger {
     const entry = this.entryById(id);
     if (!entry) return undefined;
     this.db.query("UPDATE entries SET text = ? WHERE seq = ?").run("[redacted]", entry.seq);
-    const redacted: Entry = { ...entry, digest: "[redacted]", body: { text: "[redacted]", reason }, redacted: { at: now(), reason } };
+    const redacted: Entry = { ...entry, digest: "[redacted]", body: { text: "[redacted]", reason }, redacted: { at: this.clock.now(), reason } };
     this.appendEvent("entry.appended", entry.workspace, { entry: redacted });
     return redacted;
   }
@@ -3004,7 +3013,7 @@ export class Ledger {
     const current = this.getTask(task);
     if (!current) return undefined;
     const subscriptions = current.subscriptions.includes(thread) ? current.subscriptions : [...current.subscriptions, thread];
-    this.db.query("UPDATE tasks SET subscriptions = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(subscriptions), now(), task);
+    this.db.query("UPDATE tasks SET subscriptions = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(subscriptions), this.clock.now(), task);
     return this.getTask(task);
   }
 
@@ -3012,7 +3021,7 @@ export class Ledger {
     const current = this.getTask(task);
     if (!current) return undefined;
     this.db.query("UPDATE tasks SET subscriptions = ?, updated_at = ? WHERE id = ?").run(
-      JSON.stringify(current.subscriptions.filter((entry) => entry !== thread)), now(), task,
+      JSON.stringify(current.subscriptions.filter((entry) => entry !== thread)), this.clock.now(), task,
     );
     return this.getTask(task);
   }
@@ -3115,7 +3124,7 @@ export class Ledger {
 
   /** Claim a command before any side effect. A mismatched key/body is a conflict, not a replay. */
   claimCommand(key: string, workspace: WorkspaceId, kind: string, requestHash: string): CommandRow {
-    const at = now();
+    const at = this.clock.now();
     this.db.query(
       "INSERT INTO commands (key,workspace,kind,request_hash,state,result_id,result_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING",
     ).run(key, workspace, kind, requestHash, "claimed", null, null, at, at);
@@ -3131,7 +3140,7 @@ export class Ledger {
   cancelCommand(key: string, requestHash: string): void {
     this.db.query(
       "UPDATE commands SET state='cancelled', updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
-    ).run(now(), key, requestHash);
+    ).run(this.clock.now(), key, requestHash);
   }
 
   /**
@@ -3144,7 +3153,7 @@ export class Ledger {
       if (existing) {
         this.db.query(
           "UPDATE commands SET state='completed', result_id=?, result_json=?, updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
-        ).run(row.id, JSON.stringify(this.toChat(existing)), now(), key, requestHash);
+        ).run(row.id, JSON.stringify(this.toChat(existing)), this.clock.now(), key, requestHash);
         const chat = this.toChat(existing);
         const item = {
           seq: existing.seq, workspace: existing.workspace as WorkspaceId, agent: chat.from as AgentId,
@@ -3153,10 +3162,10 @@ export class Ledger {
         };
         return { seq: existing.seq, at: existing.at, event: { type: "feed.item" as const, seq: existing.seq, item } };
       }
-      const appended = this.appendRow(row, now());
+      const appended = this.appendRow(row, this.clock.now());
       const updated = this.db.query(
         "UPDATE commands SET state='completed', result_id=?, result_json=?, updated_at=? WHERE key=? AND request_hash=? AND state='claimed'",
-      ).run(row.id, JSON.stringify(this.messageById(row.id)), now(), key, requestHash);
+      ).run(row.id, JSON.stringify(this.messageById(row.id)), this.clock.now(), key, requestHash);
       if (updated.changes !== 1) throw new Error("chat command claim lost");
       return appended;
     })();
@@ -3167,10 +3176,10 @@ export class Ledger {
   }
 }
 
-function nextFireAt(trigger: Trigger): string | null {
+function nextFireAt(trigger: Trigger, now: Date): string | null {
   if (!trigger.enabled) return null;
   if (trigger.kind === "schedule") {
-    const next = cronNext(trigger.cron, new Date(), trigger.tz);
+    const next = cronNext(trigger.cron, now, trigger.tz);
     return next?.toISOString() ?? null;
   }
   if (trigger.kind === "check") return trigger.at;

@@ -12,13 +12,13 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 87.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 88.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
 ---
 
-## A. Ledger and domain core (9.0 / 10)
+## A. Ledger and domain core (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -31,7 +31,7 @@ engineering and a few contract operations.
 | 7 | A workspace id cannot read another workspace | ✅ | Central guard after auth: a token scoped to workspaces must name one in the path, query or body (or reach it through the resource id); anything else is 403, including the shared streams. 10 adversarial app e2e checks: query, path, room, task id, unscoped list, write, rename, stream, untouched target, owner still reads all |
 | 8 | Export/import round-trips with a checksum | ✅ | e2e export/import; `workspace export and import` |
 | 9 | A killed run is recovered after restart | ✅ | `supervisor.ts` recovery ladder; core tests |
-| 10 | Clock is injectable for every timed rule | ☐ | `now()` is module-level; add a clock port |
+| 10 | Clock is injectable for every timed rule | ✅ | `app/server/clock.ts` (`Clock`, `systemClock`, `manualClock`); the ledger, pairing codes, idempotency retention, budget period, cron slots, run leases/watchdog, rate-limit windows and the webhook replay window all read it. 8 tests drive 2026 with a manual clock: token expiry, QR expiry, 72h keys, month rollover, a due cron slot, lease + watchdog, limiter window, replay window. The composition root wires the one ledger clock into the budget, ambient loop and limiter |
 
 ## B. Ambient intake and connectors (9.5 / 10)
 
@@ -146,7 +146,7 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 131 tests / 7,392 assertions |
+| 85 | Deterministic unit test per service | ✅ | 139 tests / 7,422 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
 | 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–112 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–113 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |

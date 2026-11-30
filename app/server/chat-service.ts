@@ -162,7 +162,7 @@ export class ChatService {
       workspace: row.workspace,
       speaking,
       working: [...new Set(working)],
-      at: new Date().toISOString(),
+      at: this.ledger.clock.now(),
     };
   }
 
@@ -254,7 +254,7 @@ export class ChatService {
 
     const coordinator = this.ledger.coordinatorFor(workspace);
     const turnId = this.ledger.ahpTurnId(id) ?? `turn_${id}`;
-    const ownerAt = this.ledger.messageById(id)?.at ?? new Date().toISOString();
+    const ownerAt = this.ledger.messageById(id)?.at ?? this.ledger.clock.now();
 
     // Owner commands are deterministic and durable: remember, forget, recall,
     // dream, wake and watch. They close the command without a model call.

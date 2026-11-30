@@ -9,7 +9,6 @@ import type { Supervisor } from "./supervisor.ts";
 import { cronNext } from "./ledger.ts";
 import { causeCard, causeEnv, type WakeCause } from "./cause.ts";
 
-const at = (): string => new Date().toISOString();
 
 /**
  * Ambient loop: schedules with slot dedupe, verified CEL event triggers, agent checks,
@@ -22,7 +21,7 @@ export class AmbientLoop {
     private readonly provider: InferenceProvider,
   ) {}
 
-  async tick(now = Date.now()): Promise<void> {
+  async tick(now = this.ledger.clock.ms()): Promise<void> {
     await this.#fireSchedules(now);
     await this.#fireChecks(now);
   }
@@ -393,7 +392,7 @@ export class AmbientLoop {
       { kind: "webhook", trigger: trigger.id },
     );
     const firing: Firing = {
-      id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: at(), catchUp: false,
+      id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: this.ledger.clock.now(), catchUp: false,
       outcome: "started", task: task?.id,
     };
     return firing;
@@ -410,7 +409,7 @@ export class AmbientLoop {
       { kind: "schedule", trigger: trigger.id, detail: trigger.kind === "schedule" ? trigger.cron : trigger.kind },
     );
     return {
-      id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: at(), catchUp: false,
+      id: recorded.id as Firing["id"], trigger: trigger.id, firedAt: this.ledger.clock.now(), catchUp: false,
       outcome: "started", task: task?.id,
     };
   }

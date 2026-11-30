@@ -27,7 +27,7 @@ import { attachmentDir, readAttachment, resolveAttachmentUrls, saveAttachment } 
 import { seedDemo } from "./demo.ts";
 import { VERSION } from "./version.ts";
 import { BudgetExhausted, BudgetService } from "./budget.ts";
-import { Outbox } from "./outbox.ts";
+import { Outbox, verifyStandardWebhook } from "./outbox.ts";
 import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { validateCel, validateTrigger } from "./domain.ts";
@@ -92,7 +92,11 @@ const budgetPrice = {
   inputPerMTok: Number(process.env.OBOT_PRICE_INPUT ?? 3),
   outputPerMTok: Number(process.env.OBOT_PRICE_OUTPUT ?? 15),
 };
-const budget = new BudgetService(ledger, { price: budgetPrice });
+const budget = new BudgetService(ledger, {
+  price: budgetPrice,
+  // The budget period rolls on the same clock as everything else.
+  clock: () => new Date(ledger.clock.ms()),
+});
 const outbox = new Outbox(ledger);
 const chatService = new ChatService(ledger, provider, memory, skills, engagement,
   (urls) => resolveAttachmentUrls(attachmentsDir, urls), budget, smallProvider);
@@ -315,27 +319,6 @@ function envelopeFromCloudEvent(event: CloudEventShape, workspace: WorkspaceId, 
     url: typeof data.url === "string" ? data.url : undefined,
     ...(contextObservation(data.observation) ? { observation: contextObservation(data.observation) } : {}),
   };
-}
-
-/** Standard Webhooks: HMAC-SHA256 over `id.timestamp.body`, base64, `v1,` prefixed. */
-function verifyStandardWebhook(credential: string, headers: Headers, raw: string): { ok: boolean; reason?: string } {
-  const id = headers.get("webhook-id");
-  const timestamp = headers.get("webhook-timestamp");
-  const signature = headers.get("webhook-signature");
-  if (!id || !timestamp || !signature) return { ok: false, reason: "missing webhook signature headers" };
-  const seconds = Number(timestamp);
-  if (!Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) {
-    return { ok: false, reason: "stale webhook timestamp" };
-  }
-  const key = Buffer.from(credential.replace(/^whsec_/, ""), "base64");
-  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${raw}`).digest();
-  for (const entry of signature.split(" ")) {
-    const [version, value] = entry.split(",");
-    if (version !== "v1" || !value) continue;
-    const candidate = Buffer.from(value, "base64");
-    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return { ok: true };
-  }
-  return { ok: false, reason: "webhook signature mismatch" };
 }
 
 // ───────── MCP event tools ─────────
@@ -2010,7 +1993,7 @@ async function serve(
       const requiresSignature = Boolean(source?.config?.requireSignature) || req.headers.has("webhook-signature");
       if (requiresSignature) {
         if (!source) return apiError("unauthorized", "Unknown source for signature verification", 401);
-        const check = verifyStandardWebhook(ledger.resolveCredential(source.credential) ?? "", req.headers, raw);
+        const check = verifyStandardWebhook(ledger.resolveCredential(source.credential) ?? "", req.headers, raw, ledger.clock.ms());
         if (!check.ok) return apiError("unauthorized", check.reason ?? "Invalid webhook signature", 401);
       }
       const disposition = await ambient.intake(envelopeFromCloudEvent(cloud, workspace.id), workspace.id);
@@ -2222,11 +2205,11 @@ async function serve(
   }
   if (path === "/v1/pairings/accept" && method === "POST") {
     const address = server.requestIP(req)?.address ?? "unknown";
-    if (!pairingLimiter.allow(address)) {
+    if (!pairingLimiter.allow(address, ledger.clock.ms())) {
       return json(
         { code: "rate_limited", userMessage: "Too many pairing attempts; try again shortly" },
         429,
-        { "retry-after": String(pairingLimiter.retryAfter(address)) },
+        { "retry-after": String(pairingLimiter.retryAfter(address, ledger.clock.ms())) },
       );
     }
     const body = await readBody(req);

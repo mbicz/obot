@@ -102,7 +102,7 @@ export class Supervisor {
     // it without any repair, and a live run still finishes its turn.
     const gate = this.budget?.status(task.workspace);
     if (gate && !gate.allow) {
-      this.ledger.noticeBudget(task.workspace, new Date().toISOString().slice(0, 7), gate.spent, gate.limit, "pause");
+      this.ledger.noticeBudget(task.workspace, this.ledger.clock.now().slice(0, 7), gate.spent, gate.limit, "pause");
       return undefined;
     }
 
