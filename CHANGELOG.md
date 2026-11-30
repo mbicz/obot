@@ -7,6 +7,9 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ### Added
 
+- `POST /v1/skills:record` records a finished run into a skill bundle: the
+  transcript becomes the steps and the disposition the result, written through
+  the normal skills root with commit history and archival.
 - Deterministic user stories: five journeys (room conversation, signed event →
   task, scheduled fire → disposition, template gate, saved view + policy) run
   against a real server with no model or network.

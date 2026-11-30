@@ -20,7 +20,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 | `site/` | 2 | 281 | landing page and static server |
 | **Total** | | **19,572** | TS/TSX only, plus the desktop shell and landing page |
 
-Contract surface: **80 requirements · 147 operations · 17 agent tools · 15
+Contract surface: **80 requirements · 148 operations · 17 agent tools · 15
 server events · 184 schemas · 10 walkthroughs · 275 tagged elements**.
 
 Server: 30 modules, SQLite migrations **v1–v19**, one process.
@@ -242,10 +242,10 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 191 pass / 7,754 assertions |
-| App e2e | `bun run --cwd app e2e` | 181 checks |
+| App tests | `bun run --cwd app test` | 196 pass / 7,777 assertions |
+| App e2e | `bun run --cwd app e2e` | 186 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 181 checks |
-| Contract | `bun run gen -- --check && bun run check` | up to date; 80/147/17/10, 184 schemas |
+| Contract | `bun run gen -- --check && bun run check` | up to date; 80/148/17/10, 184 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass (host capacity permitting; a blocked run keeps the last report) |
 
 The composer fix is covered by “clears the composer when a turn is sent”. The

@@ -3865,6 +3865,97 @@
         "x-obot-rate-class": "write"
       }
     },
+    "/v1/skills:record": {
+      "post": {
+        "operationId": "post_skills_record",
+        "summary": "Record a finished run's demonstration into a versioned skill bundle",
+        "description": "Record a finished run's demonstration into a versioned skill bundle.",
+        "tags": [
+          "skills"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "$ref": "#/components/schemas/RunId"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "run",
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Skill"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "CTX-10"
+        ],
+        "x-obot-scope": "write",
+        "x-obot-rate-class": "write"
+      }
+    },
     "/v1/skills/{id}/commits": {
       "get": {
         "operationId": "get_skills_by_id_commits",
@@ -4766,7 +4857,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-11851-11927-api.ts-11845-11928-api.ts-11840-11928-api.ts-11796-11930-api.ts-11656-11931-api.ts-1203-32700-api.ts-0-32747"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-12082-12158-api.ts-12076-12159-api.ts-12071-12159-api.ts-12027-12161-api.ts-11887-12162-api.ts-1203-32931-api.ts-0-32978"
                 }
               }
             }
@@ -9227,7 +9318,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-21116-21159-api.ts-21110-21160-api.ts-21105-21160-api.ts-21043-21162-api.ts-20895-21163-api.ts-1203-32700-api.ts-0-32747"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-21347-21390-api.ts-21341-21391-api.ts-21336-21391-api.ts-21274-21393-api.ts-21126-21394-api.ts-1203-32931-api.ts-0-32978"
                 }
               }
             }
@@ -17326,7 +17417,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-11851-11927-api.ts-11845-11928-api.ts-11840-11928-api.ts-11796-11930-api.ts-11656-11931-api.ts-1203-32700-api.ts-0-32747": {
+      "Page_structure-api.ts-12082-12158-api.ts-12076-12159-api.ts-12071-12159-api.ts-12027-12161-api.ts-11887-12162-api.ts-1203-32931-api.ts-0-32978": {
         "type": "object",
         "properties": {
           "data": {
@@ -19287,7 +19378,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-21116-21159-api.ts-21110-21160-api.ts-21105-21160-api.ts-21043-21162-api.ts-20895-21163-api.ts-1203-32700-api.ts-0-32747": {
+      "Page_structure-api.ts-21347-21390-api.ts-21341-21391-api.ts-21336-21391-api.ts-21274-21393-api.ts-21126-21394-api.ts-1203-32931-api.ts-0-32978": {
         "type": "object",
         "properties": {
           "data": {

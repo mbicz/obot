@@ -112,6 +112,8 @@ export interface ControlApi {
   "POST /v1/skills/{id}:archive": { path: { id: SkillId }; res: Skill };
   /** Restore an archived skill. @req CTX-10 @scope write @limit write */
   "POST /v1/skills/{id}:restore": { path: { id: SkillId }; res: Skill };
+  /** Record a finished run's demonstration into a versioned skill bundle. @req CTX-10 @scope write @limit write */
+  "POST /v1/skills:record": { body: { run: RunId; name: string; description?: string; id?: string }; res: Skill };
   /** Commits that touched one skill bundle, newest first. @req CTX-10 @scope read @limit read */
   "GET /v1/skills/{id}/commits": { path: { id: SkillId }; query: ListQuery; res: Page<SkillCommit> };
   /** Inspect a commit: author, changed files and a capped unified diff. @req CTX-10 @scope read @limit read */

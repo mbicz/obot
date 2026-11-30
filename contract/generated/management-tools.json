@@ -3976,6 +3976,48 @@
       }
     },
     {
+      "name": "post_skills_record",
+      "description": "POST /v1/skills:record: Record a finished run's demonstration into a versioned skill bundle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "run": {
+                "$ref": "#/$defs/RunId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run",
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {
+          "Id_run": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "RunId": {
+            "$ref": "#/$defs/Id_run"
+          }
+        }
+      }
+    },
+    {
       "name": "get_skills_by_id_commits",
       "description": "GET /v1/skills/{id}/commits: Commits that touched one skill bundle, newest first.",
       "inputSchema": {

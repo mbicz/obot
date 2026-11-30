@@ -32,6 +32,7 @@ import { AuthorityBroker, LocalCommandExecutor } from "./authority.ts";
 import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { agentToolSchemas, callAgentTool, resolveAgentCall } from "./agent-tools.ts";
 import { ConfigRepo } from "./configrepo.ts";
+import { recordRunSkill } from "./record.ts";
 import { evalCel, validateCel, validateTemplate, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
@@ -1914,6 +1915,23 @@ async function serve(
     } catch (cause) {
       return apiError("bad_request", cause instanceof Error ? cause.message : String(cause), 400);
     }
+  }
+  if (path === "/v1/skills:record" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.run !== "string" || typeof body.name !== "string") {
+      return apiError("bad_request", "run and name are required", 400);
+    }
+    const recorded = recordRunSkill(ledger, skills, {
+      run: body.run,
+      name: body.name,
+      description: typeof body.description === "string" ? body.description : undefined,
+      id: typeof body.id === "string" ? body.id : undefined,
+    });
+    if (!recorded.ok) {
+      return apiError(recorded.code, recorded.message, recorded.code === "not_found" ? 404 : 400);
+    }
+    flush();
+    return json({ ...recorded.value, source: skills.source }, 201);
   }
   if (path === "/v1/skills/history" && method === "GET") {
     return json({ data: skills.history(Number(url.searchParams.get("limit") ?? 10) || 10) });

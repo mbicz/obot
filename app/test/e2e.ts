@@ -151,6 +151,7 @@ async function main(): Promise<void> {
 
   start(["bun", "server/index.ts"], {
     OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
+    OBOT_SKILLS_ROOT: join(TMP, "skills"), OBOT_SKILLS_CACHE: join(TMP, "skills-cache"),
     ...modelEnv,
   });
   start(["bun", "web/serve.ts"], { OBOT_WEB_PORT: String(WEB_PORT) });
@@ -1031,6 +1032,33 @@ async function main(): Promise<void> {
   check("the previous config revision stays active", stillActive.active?.id === sync.data.id
     && stillActive.pending?.id === failedSync.data.id);
   rmSync(configRoot, { recursive: true, force: true });
+
+  const recordNonce = `OBOT-E2E-REC-${nonce}`;
+  const recordTask = await post("/v1/tasks", {
+    workspace: ws.id, agent: ws.coordinator, role: roles.data[0].id,
+    goal: `Reply with exactly ${recordNonce}.`, input: "start",
+  });
+  let recordRuns: { data: Array<{ id: string; state: string }> } = { data: [] };
+  const recordDeadline = Date.now() + 20_000;
+  while (Date.now() < recordDeadline && !recordRuns.data.some((run) => run.state === "ended")) {
+    await Bun.sleep(200);
+    recordRuns = await get(`/v1/tasks/${recordTask.data.id}/runs`);
+  }
+  const recordRun = recordRuns.data.find((run) => run.state === "ended");
+  check("a task run finishes for recording", Boolean(recordRun), recordRuns.data.map((run) => run.state).join(","));
+  const recorded = await post("/v1/skills:record", {
+    run: recordRun?.id, name: `E2E demo ${nonce}`,
+  });
+  check("a finished run records into a skill bundle",
+    recorded.status === 201 && /^skill_e2e-demo-/.test(recorded.data.bundle.id),
+    JSON.stringify(recorded.data).slice(0, 160));
+  check("the recorded demonstration keeps its steps",
+    String(recorded.data.bundle.instructions).includes(recordNonce), String(recorded.data.bundle.instructions).slice(0, 200));
+  const recordedSkills = await get("/v1/skills");
+  check("the recorded skill is listed with the others",
+    recordedSkills.data.some((skill: any) => skill.id === recorded.data.bundle.id));
+  const missingRun = await post("/v1/skills:record", { run: "run_missing", name: "Missing" });
+  check("recording an unknown run is a 404", missingRun.status === 404, String(missingRun.status));
 
   const directTask = await post("/v1/tasks", {
     workspace: ws.id, agent: ws.coordinator, role: roles.data[0].id,
