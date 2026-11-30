@@ -31,7 +31,11 @@ function auditA11y(page: string): void {
       problems.push(`unlabelled <${el.tagName.toLowerCase()}> ${el.getAttribute("data-testid") ?? el.getAttribute("name") ?? ""}`.trim());
     }
   }
-  if (document.querySelectorAll('[aria-current="page"]').length !== 1) problems.push("expected exactly one aria-current");
+  // The welcome screen has no navigation; the shell must mark exactly one page.
+  if (document.querySelector('[data-testid="nav-primary"]')
+    && document.querySelectorAll('[aria-current="page"]').length !== 1) {
+    problems.push("expected exactly one aria-current");
+  }
   if (!document.querySelector("main")) problems.push("no main landmark");
   check(`accessible names and labels on ${page}`, problems.length === 0, problems.slice(0, 6).join("; "));
 }
@@ -787,9 +791,24 @@ try {
     return task.state === "in_review" ? task : undefined;
   }, 25_000, "loop budget");
   check("autonomous loop runs until the round budget and asks the owner", loopState?.state === "in_review", loopState?.state);
-  const loopAttention = await json<{ data: Array<{ question: string; task: string }> }>(`${api}/v1/attention?workspace=${workspace.id}`);
+  const loopAttention = await json<{ data: Array<{ id: string; question: string; task: string }> }>(`${api}/v1/attention?workspace=${workspace.id}`);
   check("loop exhaustion creates one owner question",
     loopAttention.data.some((item) => item.task === loopTask.id && item.question.includes("Loop budget exhausted")));
+
+  // Needs you: the open loop question is listed and opens its task.
+  document.querySelector<HTMLElement>('[data-testid="nav-more"] > summary')?.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-attention"]')?.click();
+  await waitFor(() => document.querySelectorAll('[data-testid="attention-item"]').length > 0, 10_000, "attention list");
+  check("studio renders an open owner question",
+    (document.querySelector('[data-testid="attention-list"]')?.textContent ?? "").includes("Loop budget exhausted"));
+  const loopCard = Array.from(document.querySelectorAll('[data-testid="attention-item"]'))
+    .find((element) => element.textContent?.includes("Loop budget exhausted"));
+  const openTaskButton = Array.from(loopCard?.querySelectorAll("button") ?? [])
+    .find((button) => button.textContent?.includes("Open task"));
+  check("an attention item offers its task", Boolean(openTaskButton));
+  openTaskButton?.click();
+  await waitFor(() => document.querySelector('[data-testid="page-tasks"]')?.textContent?.includes("Loop until green"), 10_000, "task from attention");
+  check("Needs you opens the task that asked", true);
 
   document.querySelector<HTMLButtonElement>('[data-testid="nav-activity"]')?.click();
   await waitFor(() => document.querySelector('[data-testid="feed-list"]'), 10_000, "activity feed");
@@ -1178,6 +1197,43 @@ console.log(JSON.stringify([{
     throw cause;
   }
   check("the page recovers when the server returns", document.querySelector(".error-line") === null);
+
+  // Welcome: a server with no workspace must open on the only screen that can
+  // create one, and the button must really create it.
+  const welcomePort = reservePort();
+  const welcomeApi = `http://127.0.0.1:${welcomePort}`;
+  processes.push(Bun.spawn(["bun", "server/index.ts"], {
+    cwd: APP_DIR,
+    env: { ...backendEnv, OBOT_PORT: String(welcomePort), OBOT_DB: join(tmp, "welcome.db") },
+    stdout: "pipe",
+    stderr: "pipe",
+  }));
+  await waitFor(async () => {
+    try {
+      return (await fetch(`${welcomeApi}/v1/health`)).ok;
+    } catch {
+      return false;
+    }
+  }, 15_000, "welcome backend");
+  const { ApiClient } = await import("./src/api.ts");
+  const { WelcomePage } = await import("./src/pages/Welcome.tsx");
+  let welcomed: { id: string; name: string } | undefined;
+  root?.unmount();
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById("root")!);
+  root.render(React.createElement(WelcomePage, {
+    api: new ApiClient(welcomeApi),
+    onReady: (created) => { welcomed = created as { id: string; name: string }; },
+  }));
+  await waitFor(() => document.querySelector('[data-testid="welcome"]'), 10_000, "welcome page");
+  check("an empty server opens on the welcome page", true);
+  nativeSet(document.querySelector<HTMLInputElement>('[data-testid="welcome-name"]'), "First Run");
+  document.querySelector<HTMLButtonElement>('[data-testid="welcome-empty"]')?.click();
+  await waitFor(() => welcomed, 15_000, "workspace created");
+  check("welcome creates the first workspace", welcomed?.name === "First Run", welcomed?.name);
+  const welcomedList = await json<{ data: Array<{ id: string }> }>(`${welcomeApi}/v1/workspaces`);
+  check("the created workspace is on the server", welcomedList.data.some((entry) => entry.id === welcomed?.id));
+  auditA11y("welcome");
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {

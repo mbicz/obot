@@ -85,6 +85,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
               <div className="attention-free">
                 <input
                   aria-label="Answer"
+                  data-testid="attention-input"
                   value={drafts[item.id] ?? ""}
                   placeholder="Or type an answer…"
                   onChange={(event) =>
@@ -100,6 +101,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
                 <button
                   type="button"
                   className="btn"
+                  data-testid="attention-answer"
                   disabled={busy === item.id || !(drafts[item.id] ?? "").trim()}
                   onClick={() => void answer(item, drafts[item.id] ?? "")}
                 >

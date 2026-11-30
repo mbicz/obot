@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 88.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 89.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,11 +93,11 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (9.0 / 10)
+## F. Studio and desktop (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 163 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 170 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -148,7 +148,7 @@ engineering and a few contract operations.
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
 | 85 | Deterministic unit test per service | ✅ | 139 tests / 7,422 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
-| 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
+| 87 | Studio e2e covers every page | ✅ | 170 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ✅ | `app/bench.ts` boots the real server on the inference stub and fails CI over budget: append p50/p95/max, append throughput, feed p95, recall p95, chat burst wall and a chat-turn success count; `bench` CI job |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |

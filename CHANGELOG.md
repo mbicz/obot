@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Studio e2e now exercises every page, including the welcome screen on a
+  server with no workspace (creating the first one through the UI) and the
+  Needs you page opening the task that asked; the welcome screen is a `main`
+  landmark and part of the accessibility audit. 170 checks.
 - One injectable clock for every timed rule: token and pairing-code expiry,
   idempotency retention, the monthly budget period, cron slots, run leases and
   the watchdog, rate-limit windows and the webhook replay window. A manual

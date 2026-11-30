@@ -242,7 +242,7 @@ Ordered by user-story impact, not by novelty.
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
 | App tests | `bun run --cwd app test` | 139 pass / 7,422 assertions |
 | App e2e | `bun run --cwd app e2e` | 143 checks |
-| Studio e2e | `bun run --cwd app/studio e2e` | 163 checks |
+| Studio e2e | `bun run --cwd app/studio e2e` | 170 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass |
 

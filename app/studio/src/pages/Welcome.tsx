@@ -37,7 +37,7 @@ export function WelcomePage({ api, onReady }: {
   };
 
   return (
-    <div className="welcome" data-testid="welcome">
+    <main className="welcome" data-testid="welcome">
       <div className="welcome-mark">⬡</div>
       <h1>obot</h1>
       <p className="welcome-lede">
@@ -85,6 +85,6 @@ export function WelcomePage({ api, onReady }: {
       <div className="welcome-foot">
         <span>Rooms</span><span>Memory</span><span>Ambient wakes</span><span>Durable tasks</span>
       </div>
-    </div>
+    </main>
   );
 }
