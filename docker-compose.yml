@@ -16,5 +16,16 @@ services:
       - obot-data:/data
     restart: unless-stopped
 
+  # A ciphertext-only relay for a host behind NAT and its paired devices.
+  relay:
+    build: .
+    command: ["bun", "app/relay.ts"]
+    ports:
+      - "8788:8788"
+    environment:
+      OBOT_RELAY_PORT: 8788
+      OBOT_RELAY_HOST: 0.0.0.0
+    restart: unless-stopped
+
 volumes:
   obot-data:

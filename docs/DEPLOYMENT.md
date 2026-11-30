@@ -11,8 +11,31 @@ record so the exposure is explicit.
 | LAN | `0.0.0.0:8787` + `OBOT_TOKEN` | another machine on the LAN | LAN only; firewall the port |
 | Remote host | `127.0.0.1:8787` behind a reverse proxy | `https://obot.example.com` | public DNS + TLS |
 | Zero-trust overlay | overlay address (Tailscale, WireGuard) | any member device | overlay only |
-| Relay | outbound connection to a relay | native app | ciphertext only |
+| Relay | `bun app/relay.ts` (or the `relay` Compose service) | native app | ciphertext only |
 | Desktop → remote | server elsewhere | `OBOT_REMOTE_API` + token | as above |
+
+## Relay
+
+A host behind NAT can keep an outbound WebSocket to a relay, and a paired device
+connects to the same room. The relay is in `app/relay.ts` and forwards opaque
+frames; it never parses, stores or logs a payload.
+
+```sh
+OBOT_RELAY_HOST=0.0.0.0 OBOT_RELAY_PORT=8788 bun run --cwd app relay
+```
+
+- The room id is the capability: `r_<48 hex>`, created by the host. A second
+  connection in the same role is refused (409); a frame that arrives before both
+  peers exist is dropped, not buffered.
+- Frames are capped at 1 MiB (`maxFrameBytes` for an embedder). An oversized
+  frame closes the sender with 1009.
+- `GET /health` returns only `{"status":"ok","service":"obot-relay"}`. There is
+  no room listing, no metrics endpoint and no database.
+- Transport security is the sealed frame: AES-256-GCM with the sequence number
+  as associated data. The relay can move or drop a frame, and cannot read,
+  reorder, replay or edit one.
+- Put the relay behind TLS (`wss://`) when it is reachable from the internet.
+  The relay does not terminate TLS for you.
 
 ## Server
 

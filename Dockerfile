@@ -18,5 +18,5 @@ ENV OBOT_HOST=0.0.0.0 \
     OBOT_DB=/data/obot.db \
     OBOT_RUNTIME=completion
 VOLUME /data
-EXPOSE 8787 5174 5175
+EXPOSE 8787 5174 5175 8788
 CMD ["sh", "app/start.sh"]

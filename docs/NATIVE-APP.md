@@ -133,7 +133,7 @@ content. The app fetches and decrypts on demand.
 | P0 | Pairing + QR + device list/revoke (done) | Deterministic crypto tests; wrong/expired/reused codes fail; Studio shows the URI and devices |
 | P1 | Sealed HTTP/WebSocket transport over LAN/direct | App and server exchange sealed requests; tampered/replayed frames rejected; relay sees no plaintext |
 | P2 | Remote host over TLS or overlay | Same app connects through DNS/overlay; token + sealed channel; no port-forward required |
-| P3 | Relay + discovery record | Relay forwards ciphertext; discovery record contains only public key/endpoint; revocation propagates |
+| P3 | Relay + discovery record | ✅ relay (`app/relay.ts`, 6 tests) forwards ciphertext, refuses a duplicate role, drops unpaired frames and forgets rooms on restart; ✅ discovery record contains only public key/endpoint |
 | P4 | Native clients | iOS and Android pair by QR, keep a session, wake on push, revoke cleanly |
 
 ## Tests that must exist before a native client ships

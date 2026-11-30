@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 89.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 90.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -108,7 +108,7 @@ engineering and a few contract operations.
 | 59 | Keyboard, labels and contrast pass | ✅ | Every page/form audited for names, labels, landmarks and one `aria-current`; WCAG AA token test; focus ring and reduced motion |
 | 60 | Empty, loading and error states everywhere | ✅ | `usePolling` reports `loading`; every empty branch renders the shared placeholder until the first response; a failed detail load retries until it lands; `state.test.ts` renders the three states, and the Studio e2e observes loading on a cold boot, the empty copy only after settle, an error line on all 10 pages during a real backend outage, and recovery after restart |
 
-## G. Remote hosting, pairing and native (7.0 / 10)
+## G. Remote hosting, pairing and native (8.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -118,7 +118,7 @@ engineering and a few contract operations.
 | 64 | X25519/HKDF/AES-GCM pairing handshake | ✅ | `pairing.ts`; crypto tests |
 | 65 | One-time code, expiry, fingerprint, revocation | ✅ | pairing tests; e2e revoke |
 | 66 | Sealed WebSocket transport with seq/replay | ✅ | `sealed.ts`; `/sealed`; tests reject replay, gaps, tamper, wrong direction |
-| 67 | Relay mode forwards ciphertext only | ☐ | Design only |
+| 67 | Relay mode forwards ciphertext only | ✅ | `app/relay.ts` (Bun WebSocket relay, `bun run --cwd app relay`), Compose `relay` service. One peer per role, unguessable `r_<48 hex>` room id, 1 MiB frame cap, drop-not-buffer, no payload parsing/storage/logging. 6 tests push real sealed frames through a real relay and prove forwarding, byte equality, refusal, drop, 1009 and restart amnesia |
 | 68 | Discovery record exposes no workspace data | ✅ | `discovery.ts`; `/.well-known/obot.json`; key-set test |
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
@@ -146,7 +146,7 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 139 tests / 7,422 assertions |
+| 85 | Deterministic unit test per service | ✅ | 145 tests / 7,445 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
 | 87 | Studio e2e covers every page | ✅ | 170 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |

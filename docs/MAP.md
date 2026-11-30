@@ -13,7 +13,7 @@ counts come from the commands in §7. The comparison uses the product notes in
 | `contract/` | 17 | 2,229 | typed source of truth and generators |
 | `app/server/` | 30 | ~11,500 | ledger, intake, supervisor, chat, memory, plugins, pairing, sealed, AHP, REST |
 | `app/studio/src/` | 19 | 4,688 | React console |
-| `app/test/` | 6 | 2,489 | unit and harness tests |
+| `app/test/` | 7 | 2,800 | unit and harness tests |
 | `app/eval/` | 1 | 456 | six model-behaviour scenarios |
 | `app/clients/`, `app/web/` | 2 | 64 | CLI and legacy web client (assets separate) |
 | `app/desktop/` | 1 | 101 | Electron shell (CommonJS glue) |
@@ -32,6 +32,7 @@ Server: 30 modules, SQLite migrations **v1–v19**, one process.
 - `chat-service.ts`: room routing, per-room queues, partial-aware steer.
 - `ahp.ts`: AHP 1.1 projection over WebSocket.
 - `index.ts`: Management REST `/v1`, MCP `/mcp`, CloudEvents, webhooks.
+- `relay.ts`: ciphertext-only WebSocket relay for a host behind NAT.
 - `runtime.ts`: ACP, CLI, completion and fake adapters.
 - `memory.ts`: notes, dream cycle, per-turn injection and inferred owner memory.
 - `mem0.ts`: optional mem0-compatible semantic index; the ledger stays truth.
@@ -240,7 +241,7 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 139 pass / 7,422 assertions |
+| App tests | `bun run --cwd app test` | 145 pass / 7,445 assertions |
 | App e2e | `bun run --cwd app e2e` | 143 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 170 checks |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 80/144/17/10, 180 schemas |

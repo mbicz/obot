@@ -34,6 +34,11 @@ minor tag.
 - A paired device token is still a full owner bearer token on the normal API;
   the sealed WebSocket is an additional transport, not yet the only one. Revoke
   devices you no longer use.
+- Relay mode (`app/relay.ts`) forwards sealed frames between a host and one
+  paired device. It parses no payload, stores no frame and writes no log body;
+  its snapshot exposes room ids, roles and counters only. A room accepts one peer
+  per role, drops frames that arrive before both peers exist instead of buffering
+  them, and closes an oversized frame. Run it with TLS (`wss://`) when exposed.
 - Tokens can be scoped to workspaces (`workspaces: ["ws_…"]`). A scoped token
   must name its workspace on every request — in the path, the query or the
   body, or through a resource id — and is refused (403) otherwise, including on

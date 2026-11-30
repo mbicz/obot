@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Relay mode: `bun run --cwd app relay` (or the Compose `relay` service)
+  forwards sealed WebSocket frames between a host and one paired device. It
+  parses and stores nothing, refuses a duplicate role, drops unpaired frames
+  and forgets rooms on restart.
 - Studio e2e now exercises every page, including the welcome screen on a
   server with no workspace (creating the first one through the UI) and the
   Needs you page opening the task that asked; the welcome screen is a `main`
