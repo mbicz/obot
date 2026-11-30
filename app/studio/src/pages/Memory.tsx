@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Consolidation, Note, RecallHit, Workspace } from "../../../../contract/index.ts";
 import { type ApiClient, type MemoryGraph } from "../api.ts";
-import { ErrorLine, formatTime, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, formatTime, usePolling } from "../ui.tsx";
 
 export function MemoryPage({ api, workspace, epoch, onChanged }: {
   api: ApiClient;
@@ -151,9 +151,9 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
           ))}
         </div>
         {visible.length === 0 && (
-          <p className="profile-muted">
+          <Empty loading={polling.loading}>
             {filter === "pinned" ? "Say “remember …” in the room to pin a fact." : "The dream cycle adds facts here with citations."}
-          </p>
+          </Empty>
         )}
         {visible.map((note) => (
           <NoteCard key={note.id} note={note} busy={busy} onPin={() => void togglePin(note)} onForget={() => void forget(note)} />

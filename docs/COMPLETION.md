@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 83.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 84.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,11 +93,11 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (9.0 / 10)
+## F. Studio and desktop (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 155 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 163 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -106,7 +106,7 @@ engineering and a few contract operations.
 | 57 | Desktop bundle builds and launches | ✅ | `bundle.sh`; packaged plugin load verified |
 | 58 | Signed builds and auto-update | ☐ | No signing or updater |
 | 59 | Keyboard, labels and contrast pass | ✅ | Every page/form audited for names, labels, landmarks and one `aria-current`; WCAG AA token test; focus ring and reduced motion |
-| 60 | Empty, loading and error states everywhere | ◐ | Most panels; not systematic |
+| 60 | Empty, loading and error states everywhere | ✅ | `usePolling` reports `loading`; every empty branch renders the shared placeholder until the first response; a failed detail load retries until it lands; `state.test.ts` renders the three states, and the Studio e2e observes loading on a cold boot, the empty copy only after settle, an error line on all 10 pages during a real backend outage, and recovery after restart |
 
 ## G. Remote hosting, pairing and native (7.5 / 10)
 
@@ -148,7 +148,7 @@ engineering and a few contract operations.
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
 | 85 | Deterministic unit test per service | ✅ | 122 tests / 7,355 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 124 checks |
-| 87 | Studio e2e covers every page | ◐ | 155 checks; not every panel |
+| 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–107 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–108 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
@@ -177,7 +177,7 @@ Close in this order; each step unlocks the next.
 1. **66 → 70** — done: sealed transport (66), discovery record test (68),
    input/run cancel. Next: AHP deltas (43).
 2. **70 → 75** — done: bundle split + PWA (56, 55); memory query and
-   proposals (35, 36, 37). Next: empty/loading states (60), contract ops (81, 82), identity key in the keychain (80).
+   proposals (35, 36, 37). Next: contract ops (81, 82), identity key in the keychain (80), then the gates blocked on signing accounts and devices (58, 69, 70, 100).
 3. **75 → 82** — auth depth (72, 73, 74, 79, 80), rate limits everywhere (75
    done for pairing), budget enforcement (77), outbox/notifications (78).
 4. **82 → 90** — native clients (69, 70), relay (67), signed desktop (58),

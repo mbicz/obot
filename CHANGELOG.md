@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Page states: every list and panel shows a loading placeholder until its
+  first response, never the empty copy while a request is in flight, and an
+  error line it retries away once the server returns. The task inspector now
+  retries a failed detail load.
 - Room presence: `GET /v1/rooms/{id}/presence` reports the members speaking or
   working right now, derived from live turns and runs; joins and leaves stay a
   membership patch, mentions only reach members, and the Studio roster shows a

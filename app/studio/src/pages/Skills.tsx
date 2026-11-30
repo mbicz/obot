@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type ApiClient, type SkillBundle, type SkillCommit, type SkillSource } from "../api.ts";
-import { ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
 
 /**
  * Skills are disk bundles with a git source. The page shows where the root comes
@@ -87,7 +87,7 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
       )}
 
       <section className="skills-list" data-testid="skills-list">
-        {bundles.length === 0 && <p className="profile-muted">No bundles in this root yet.</p>}
+        {bundles.length === 0 && <Empty loading={polling.loading}>No bundles in this root yet.</Empty>}
         {bundles.map((bundle) => (
           <details className="skill-bundle" data-testid="skill-bundle" key={bundle.id}>
             <summary>

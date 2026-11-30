@@ -153,32 +153,37 @@ try {
   // A writable copy keeps skill authoring out of the repository working tree.
   const skillsRoot = join(tmp, "skills");
   cpSync(join(APP_DIR, "..", "skills"), skillsRoot, { recursive: true });
-  const backend = Bun.spawn(["bun", "server/index.ts"], {
-    cwd: APP_DIR,
-    env: {
-      ...process.env,
-      OBOT_PORT: String(apiPort),
-      OBOT_DB: join(tmp, "studio.db"),
-      OBOT_CONFIG: "none",
-      OBOT_RUNTIME: "fake",
-      OBOT_SKILLS_ROOT: skillsRoot,
-      OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
-      OBOT_LITELLM_KEY: "test-key",
-      OBOT_MODEL: "studio-test-model",
-      OBOT_SUPERVISOR_MS: "100",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  processes.push(backend);
+  // The backend is restartable so the error and recovery states can be tested
+  // against a real outage instead of a mocked failure.
+  const backendEnv = {
+    ...process.env,
+    OBOT_PORT: String(apiPort),
+    OBOT_DB: join(tmp, "studio.db"),
+    OBOT_CONFIG: "none",
+    OBOT_RUNTIME: "fake",
+    OBOT_SKILLS_ROOT: skillsRoot,
+    OBOT_LITELLM_BASE: `http://127.0.0.1:${inference.port}/v1`,
+    OBOT_LITELLM_KEY: "test-key",
+    OBOT_MODEL: "studio-test-model",
+    OBOT_SUPERVISOR_MS: "100",
+  };
+  let backendProcess: ReturnType<typeof Bun.spawn> | undefined;
+  const startBackend = async (): Promise<void> => {
+    const spawned = Bun.spawn(["bun", "server/index.ts"], {
+      cwd: APP_DIR, env: backendEnv, stdout: "pipe", stderr: "pipe",
+    });
+    processes.push(spawned);
+    backendProcess = spawned;
+    await waitFor(async () => {
+      try {
+        return (await fetch(`${api}/v1/health`)).ok;
+      } catch {
+        return false;
+      }
+    }, 15_000, "backend health");
+  };
   const api = `http://127.0.0.1:${apiPort}`;
-  await waitFor(async () => {
-    try {
-      return (await fetch(`${api}/v1/health`)).ok;
-    } catch {
-      return false;
-    }
-  }, 15_000, "backend health");
+  await startBackend();
 
   const studioPort = reservePort();
   const studioBase = `http://127.0.0.1:${studioPort}`;
@@ -854,6 +859,31 @@ try {
   check("studio retries a delivery", true);
   auditA11y("outbox");
 
+  // Loading, error and empty are one contract: a page shows the placeholder
+  // until its first response, never "nothing here" while a request is in
+  // flight, and an error line above the content when a load fails.
+  const realFetch = globalThis.fetch;
+  const slowFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (target.includes("/v1/agents")) await Bun.sleep(1_200);
+    return realFetch(input, init);
+  }) as unknown as typeof fetch;
+  globalThis.fetch = slowFetch;
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-agents"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="loading"]'), 3_000, "agents loading placeholder");
+    check("a page shows a loading placeholder before its first response",
+      (document.querySelector('[data-testid="loading"]')?.textContent ?? "").includes("Loading"));
+    await waitFor(() => document.querySelector('[data-testid="agent-row"], [data-testid="agents-list"] .empty-line'), 20_000, "agents settled");
+    check("the loading placeholder clears once the page has data",
+      document.querySelector('[data-testid="loading"]') === null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Back to Settings for the remaining panels.
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
+  await waitFor(() => document.querySelector('[data-testid="notify-plugin"]'), 10_000, "settings after loading check");
+
   // Notification channels are owner preferences stored on the server.
   nativeSet(document.querySelector<HTMLInputElement>('[data-testid="notify-plugin"]'), "slack");
   nativeSet(document.querySelector<HTMLInputElement>('[data-testid="notify-target"]'), "D1");
@@ -1047,6 +1077,96 @@ console.log(JSON.stringify([{
   await waitFor(() => Array.from(document.querySelectorAll('[data-testid="feed-item"] .card-table'))
     .some((table) => table.textContent?.includes("source")), 10_000, "wake cause");
   check("activity shows the wake cause", true);
+
+  // Empty and loading are different states. A cold boot into a brand-new
+  // workspace starts with no schedules; while that first request is in flight
+  // the page must say "loading", and only after it settles may it say "none".
+  const emptyStateWs = await json<{ id: string; name: string }>(`${api}/v1/workspaces`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Empty states", kind: "app" }),
+  });
+  const remount = async (workspaceId: string): Promise<void> => {
+    root?.unmount();
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    root.render(React.createElement(App, { initialWorkspaceId: workspaceId }));
+    await waitFor(() => document.querySelector('[data-testid="nav-schedules"]'), 10_000, "shell after remount");
+  };
+
+  const scheduleFetch = globalThis.fetch;
+  const heldFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (target.includes("/v1/triggers")) await Bun.sleep(1_500);
+    return scheduleFetch(input, init);
+  }) as unknown as typeof fetch;
+  globalThis.fetch = heldFetch;
+  try {
+    await remount(emptyStateWs.id);
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-schedules"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="loading"]'), 4_000, "empty list loading placeholder");
+    const duringLoad = document.querySelector('[data-testid="schedules-list"]')?.textContent ?? "";
+    check("an empty list shows the placeholder, not the empty copy, while loading",
+      duringLoad.includes("Loading") && !duringLoad.includes("No schedules"), duringLoad.trim());
+    await waitFor(() => (document.querySelector('[data-testid="schedules-list"]')?.textContent ?? "").includes("No schedules"), 20_000, "empty list settled");
+    check("the empty copy appears once the load settles",
+      document.querySelector('[data-testid="loading"]') === null);
+  } finally {
+    globalThis.fetch = scheduleFetch;
+  }
+  root?.unmount();
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById("root")!);
+  root.render(React.createElement(App, { initialWorkspaceId: workspace.id }));
+  await waitFor(() => document.querySelector('[data-testid="nav-tasks"]'), 10_000, "main workspace shell");
+  check("studio reboots into the main workspace", true);
+
+  // A real outage: kill the backend only, so the studio keeps serving the
+  // shell while its API calls fail. Every page must say so, keep its
+  // navigation, and recover on its own when the backend returns.
+  backendProcess?.kill("SIGTERM");
+  await waitFor(async () => {
+    try {
+      return !(await fetch(`${api}/v1/health`)).ok;
+    } catch {
+      return true;
+    }
+  }, 10_000, "backend down");
+
+  const softly = async (read: () => boolean, timeoutMs: number): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (read()) return true;
+      await Bun.sleep(50);
+    }
+    return false;
+  };
+  const navIds = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="nav-"]'))
+    .map((el) => el.getAttribute("data-testid")!)
+    .filter((id) => id !== "nav-primary" && id !== "nav-more");
+  const silent: string[] = [];
+  for (const id of navIds) {
+    document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)?.click();
+    await Bun.sleep(120);
+    if (!(await softly(() => Boolean(document.querySelector(".error-line")), 6_000))) silent.push(id);
+  }
+  check("every page surfaces an outage as an error line", silent.length === 0,
+    `${navIds.length} pages, silent: ${silent.join(",") || "none"}`);
+  check("the error state keeps navigation and the shell",
+    Boolean(document.querySelector("main")) && Boolean(document.querySelector('[data-testid="nav-room"]')));
+
+  document.querySelector<HTMLButtonElement>('[data-testid="nav-tasks"]')?.click();
+  await softly(() => Boolean(document.querySelector(".error-line")), 5_000);
+  await startBackend();
+  try {
+    await waitFor(() => document.querySelector(".error-line") === null, 20_000, "error line cleared");
+  } catch (cause) {
+    console.log("DIAG error lines:", Array.from(document.querySelectorAll(".error-line")).map((el) => el.textContent).join(" | "));
+    console.log("DIAG page:", document.querySelector('[aria-current="page"]')?.textContent);
+    console.log("DIAG task rows:", document.querySelectorAll('[data-testid="task-row"]').length);
+    throw cause;
+  }
+  check("the page recovers when the server returns", document.querySelector(".error-line") === null);
 } catch (error) {
   check("studio e2e completed without exception", false, String(error));
 } finally {

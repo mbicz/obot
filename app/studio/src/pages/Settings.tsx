@@ -392,7 +392,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
         )}
         <div className="workspace-list">
-          {tokens.length === 0 ? <Empty>No tokens. Local open mode is active.</Empty> : tokens.map((token) => (
+          {tokens.length === 0 ? <Empty loading={polling.loading}>No tokens. Local open mode is active.</Empty> : tokens.map((token) => (
             <div key={token.id}>
               <strong>{token.name}</strong><span>{token.kind}</span><span>{token.scopes.join(", ")}</span>
               <button type="button" className="btn btn-small" onClick={() => void revoke(token)}>Revoke</button>
@@ -407,7 +407,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       </Panel>
       <Panel title="Workspaces">
         <form className="form-row" onSubmit={create}><input data-testid="workspace-name" aria-label="New workspace name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
-        <div className="workspace-list">{workspaces.length === 0 ? <Empty>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
+        <div className="workspace-list">{workspaces.length === 0 ? <Empty loading={polling.loading}>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
       </Panel>
       <Panel title="Connections">
         <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
@@ -442,7 +442,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </>
         )}
         <div className="workspace-list">
-          {sources.length === 0 ? <Empty>No connected sources.</Empty> : sources.map((source) => (
+          {sources.length === 0 ? <Empty loading={polling.loading}>No connected sources.</Empty> : sources.map((source) => (
             <div key={source.id}>
               <strong>{source.plugin}</strong><span>{Object.values(source.config).join(" · ")}</span>
               <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest${wsToken() ? `?token=${encodeURIComponent(wsToken()!)}` : ""}`}</code>
@@ -476,7 +476,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
         </form>
         <div className="workspace-list">
-          {links.length === 0 ? <Empty>No channel links.</Empty> : links.map((link) => (
+          {links.length === 0 ? <Empty loading={polling.loading}>No channel links.</Empty> : links.map((link) => (
             <div key={link.code} data-testid="channel-link-row">
               <strong>{link.plugin}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
               <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
@@ -529,7 +529,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
         )}
         <div className="workspace-list">
-          {devices.length === 0 ? <Empty>No paired devices.</Empty> : devices.map((device) => (
+          {devices.length === 0 ? <Empty loading={polling.loading}>No paired devices.</Empty> : devices.map((device) => (
             <div key={device.id} data-testid="pairing-device">
               <strong>{device.name}</strong><span>{device.fingerprint}</span>
               <span className="meta-faint">{device.revokedAt ? "revoked" : "paired"} · {formatTime(device.createdAt)}</span>
@@ -591,7 +591,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       <Panel title="Outbound webhooks">
         <p className="panel-note">Every published server event is queued before it is POSTed, signed as standard webhooks: <code>HMAC-SHA256(secret, id.timestamp.body)</code>. A failed delivery retries with backoff and can be retried by hand.</p>
         <div className="component-list" data-testid="webhook-list">
-          {webhooks.length === 0 ? <Empty>No webhooks. Events stay local.</Empty> : webhooks.map((hook) => (
+          {webhooks.length === 0 ? <Empty loading={polling.loading}>No webhooks. Events stay local.</Empty> : webhooks.map((hook) => (
             <div key={hook.id} data-testid="webhook-row">
               <StateBadge state={hook.state === "active" ? "ok" : hook.state === "failing" ? "degraded" : "unknown"} />
               <span>{hook.url}</span>
@@ -613,7 +613,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
         )}
         <div className="component-list" data-testid="outbox-list">
-          {deliveries.length === 0 ? <Empty>Nothing has been sent yet.</Empty> : deliveries.map((delivery) => (
+          {deliveries.length === 0 ? <Empty loading={polling.loading}>Nothing has been sent yet.</Empty> : deliveries.map((delivery) => (
             <div key={delivery.id} data-testid="outbox-row">
               <StateBadge state={delivery.state} />
               <span>{delivery.text}</span>
@@ -629,7 +629,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
       <Panel title="Notifications">
         <p className="panel-note">Where urgent work reaches the owner. Channels are plugins; quiet hours suppress everything except urgent items.</p>
         <div className="component-list" data-testid="channel-list">
-          {prefs.channels.length === 0 ? <Empty>No notification channels.</Empty> : prefs.channels.map((channel, index) => (
+          {prefs.channels.length === 0 ? <Empty loading={polling.loading}>No notification channels.</Empty> : prefs.channels.map((channel, index) => (
             <div key={`${channel.plugin}-${channel.target}`} data-testid="channel-row">
               <span>{channel.plugin}</span>
               <span>{channel.target}</span>

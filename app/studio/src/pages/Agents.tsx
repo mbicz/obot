@@ -4,7 +4,7 @@ import { scheduleTrigger, type ApiClient, type AgentSurface, type TriggerWithNex
 import { applyEnvelopes, type A2uiAction, type A2uiEnvelope, type A2uiSurface } from "../a2ui.ts";
 import { A2uiSurfaceView } from "../A2ui.tsx";
 import { randomId } from "../ids.ts";
-import { Avatar, ErrorLine, formatTime, presenceLabel, shortId, usePolling } from "../ui.tsx";
+import { Avatar, Empty, ErrorLine, formatTime, presenceLabel, shortId, usePolling } from "../ui.tsx";
 
 interface AgentsPageProps {
   api: ApiClient;
@@ -171,7 +171,7 @@ export function AgentsPage({ api, workspace, epoch, focusAgent, onChanged, onMes
           {orphans.map((entry) => (
             <RosterRow key={entry.id} agent={entry} role="Teammate" selected={entry.id === selected} onClick={() => setSelected(entry.id)} />
           ))}
-          {visible.length === 0 && <div className="empty-line">No teammates yet.</div>}
+          {visible.length === 0 && <Empty loading={polling.loading}>No teammates yet.</Empty>}
         </div>
 
         <div className="team-detail">

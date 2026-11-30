@@ -39,15 +39,27 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
       return;
     }
     let cancelled = false;
-    void Promise.all([api.task(selectedTask), api.taskBrief(selectedTask)]).then(async ([next, nextBrief]) => {
-      if (cancelled) return;
-      setDetail(next);
-      setBrief(nextBrief);
-      const latest = next.runs[0];
-      const entries = latest ? (await api.transcript(latest.id)).data : [];
-      if (!cancelled) setTranscript(entries);
-    }).catch((cause: unknown) => !cancelled && setError(String(cause)));
-    return () => { cancelled = true; };
+    // A failed detail load retries until it lands, so a brief outage does not
+    // leave the inspector stuck on an error the owner cannot clear.
+    let loaded = false;
+    const loadDetail = async (): Promise<void> => {
+      try {
+        const [next, nextBrief] = await Promise.all([api.task(selectedTask), api.taskBrief(selectedTask)]);
+        if (cancelled) return;
+        setDetail(next);
+        setBrief(nextBrief);
+        setError(undefined);
+        loaded = true;
+        const latest = next.runs[0];
+        const entries = latest ? (await api.transcript(latest.id)).data : [];
+        if (!cancelled) setTranscript(entries);
+      } catch (cause) {
+        if (!cancelled) setError(String(cause));
+      }
+    };
+    void loadDetail();
+    const retry = setInterval(() => { if (!loaded) void loadDetail(); }, 2_000);
+    return () => { cancelled = true; clearInterval(retry); };
   }, [api, selectedTask, epoch]);
 
   const create = async (event: FormEvent) => {
@@ -115,7 +127,7 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
         </form>
         <ErrorLine>{error ?? polling.error}</ErrorLine>
         <div className="item-list" data-testid="tasks-list">
-          {tasks.length === 0 ? <Empty>No tasks yet. Create one above.</Empty> : tasks.map((task) => (
+          {tasks.length === 0 ? <Empty loading={polling.loading}>No tasks yet. Create one above.</Empty> : tasks.map((task) => (
             <article key={task.id} className={`item-card ${selectedTask === task.id ? "selected" : ""}`} data-testid="task-row">
               <button type="button" className="item-main" onClick={() => onSelectTask(task.id)}>
                 <span className="item-top"><StateBadge state={task.state} /><span className="item-priority">{task.priority}</span><span className="item-time">{formatTime(task.updatedAt)}</span></span>

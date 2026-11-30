@@ -20,6 +20,7 @@ export function AuditPage({ api, workspace }: { api: ApiClient; workspace: Works
   const [trust, setTrust] = useState("");
   const [error, setError] = useState<string>();
   const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(true);
   const run = useRef(0);
 
   const load = async (after = 0, append = false) => {
@@ -37,6 +38,8 @@ export function AuditPage({ api, workspace }: { api: ApiClient; workspace: Works
       setError(undefined);
     } catch (cause) {
       if (ticket === run.current) setError(String(cause));
+    } finally {
+      if (ticket === run.current) setLoading(false);
     }
   };
 
@@ -77,7 +80,7 @@ export function AuditPage({ api, workspace }: { api: ApiClient; workspace: Works
 
       <ErrorLine>{error}</ErrorLine>
       {entries.length === 0 ? (
-        <Empty>No ledger entries match this filter yet.</Empty>
+        <Empty loading={loading}>No ledger entries match this filter yet.</Empty>
       ) : (
         <ul className="feed-list" data-testid="audit-list">
           {entries.map((entry) => (

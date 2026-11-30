@@ -35,7 +35,7 @@ export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: Feed
       </div>
       <ErrorLine>{failure}</ErrorLine>
       {items.length === 0 ? (
-        <Empty>No activity yet. Agents will appear here when a task runs.</Empty>
+        <Empty loading={polling.loading}>No activity yet. Agents will appear here when a task runs.</Empty>
       ) : (
         <ul className="feed-list" data-testid="feed-list">
           {items.map((item) => (

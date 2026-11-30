@@ -50,7 +50,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
       <ErrorLine>{error ?? polling.error}</ErrorLine>
       {items.length === 0 ? (
         <div data-testid="attention-list">
-          <Empty>Nothing needs you.</Empty>
+          <Empty loading={polling.loading}>Nothing needs you.</Empty>
         </div>
       ) : (
         <div className="attention-list" data-testid="attention-list">

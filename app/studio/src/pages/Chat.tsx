@@ -6,7 +6,7 @@ import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ah
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
 import { A2uiSurfaces } from "../A2ui.tsx";
 import { hasSubtleCrypto, randomId } from "../ids.ts";
-import { Avatar, ErrorLine, Markdown, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
+import { Avatar, ErrorLine, Loading, Markdown, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
@@ -310,6 +310,8 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   const submit = (event: FormEvent) => { event.preventDefault(); if (live) steer(); else send(); };
   const showRest = preferRest || !chat;
   const empty = showRest ? history.length === 0 && !sending : chat!.turns.length === 0 && !active && !pending;
+  // Before the first history response the room is still loading, not empty.
+  const firstLoad = polling.loading && history.length === 0 && !sending;
 
   const pinSurface = async (agent: string, messages: A2uiEnvelope[]) => {
     setError(undefined);
@@ -450,7 +452,8 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
         </div>
 
         <div className="chat-transcript" data-testid="chat-transcript" ref={transcriptRef}>
-          {empty && (
+          {firstLoad && <Loading>Loading the room</Loading>}
+          {empty && !firstLoad && (
             <div className="chat-empty">
               <div className="chat-empty-mark">⬡</div>
               <h2>{room.kind === "dm" ? `Direct message with ${coordinator}` : "Say something to the room"}</h2>

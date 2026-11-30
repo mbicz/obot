@@ -303,22 +303,29 @@ export function StateBadge({ state }: { state: string }): ReactNode {
   return <span className={`state-badge state-${state}`}>{state}</span>;
 }
 
+/**
+ * Poll a loader. `loading` is true only until the first attempt settles, so a
+ * page can show one placeholder instead of an empty state that flashes away.
+ */
 export function usePolling(
   load: () => Promise<void> | void,
   intervalMs: number,
   deps: unknown[],
-): { refresh: () => void; error: string | undefined } {
+): { refresh: () => void; error: string | undefined; loading: boolean } {
   const [error, setError] = useState<string>();
+  const [loading, setLoading] = useState(true);
   const mounted = useRef(true);
   const loadRef = useRef(load);
   loadRef.current = load;
 
   useEffect(() => {
     mounted.current = true;
+    setLoading(true);
     const run = () => {
       Promise.resolve(loadRef.current())
         .then(() => mounted.current && setError(undefined))
-        .catch((cause: unknown) => mounted.current && setError(String(cause)));
+        .catch((cause: unknown) => mounted.current && setError(String(cause)))
+        .finally(() => mounted.current && setLoading(false));
     };
     run();
     const timer = setInterval(run, intervalMs);
@@ -329,7 +336,7 @@ export function usePolling(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  return { refresh: () => void loadRef.current(), error };
+  return { refresh: () => void loadRef.current(), error, loading };
 }
 
 export function Panel({ title, children }: { title: string; children: ReactNode }): ReactNode {
@@ -341,7 +348,26 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-export function Empty({ children }: { children: ReactNode }): ReactNode {
+/**
+ * First paint of a page that has no data yet. Every page renders it until its
+ * first load settles, so "nothing here" is never shown while a request is in
+ * flight and a screen never appears blank.
+ */
+export function Loading({ children = "Loading" }: { children?: ReactNode }): ReactNode {
+  return (
+    <div className="loading-line" role="status" aria-live="polite" data-testid="loading">
+      <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
+      <span>{children}…</span>
+    </div>
+  );
+}
+
+/**
+ * The "nothing here yet" line. `loading` swaps it for the placeholder so the
+ * empty copy cannot appear before the first response arrives.
+ */
+export function Empty({ children, loading }: { children: ReactNode; loading?: boolean }): ReactNode {
+  if (loading) return <Loading />;
   return <div className="empty-line">{children}</div>;
 }
 

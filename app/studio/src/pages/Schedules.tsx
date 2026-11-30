@@ -88,7 +88,7 @@ export function SchedulesPage({ api, workspace, epoch, onChanged }: { api: ApiCl
       <ErrorLine>{error ?? polling.error}</ErrorLine>
       {notice && <div className="notice-line">Webhook URL: <code>{notice}</code></div>}
       <div className="item-list" data-testid="schedules-list">
-        {triggers.length === 0 ? <Empty>No schedules or triggers.</Empty> : triggers.map((trigger) => (
+        {triggers.length === 0 ? <Empty loading={polling.loading}>No schedules or triggers.</Empty> : triggers.map((trigger) => (
           <article className="item-card horizontal" key={trigger.id} data-testid="schedule-row">
             <div className="item-main"><span className="item-top"><StateBadge state={trigger.kind} /><span className={trigger.enabled ? "text-ok" : "text-muted"}>{trigger.enabled ? "enabled" : "disabled"}</span></span><span className="item-title">{describe(trigger)}</span><span className="item-meta">{shortId(trigger.id)} · next {trigger.nextFireAt ? formatTime(trigger.nextFireAt) : "manual"}</span></div>
             <div className="item-actions"><button className="btn btn-small" onClick={() => void runAction(trigger, "fire")}>Fire now</button>{trigger.kind === "webhook" && <button className="btn btn-small" onClick={() => void runAction(trigger, "rotateSecret")}>Rotate secret</button>}<button className="btn btn-small btn-danger" onClick={() => void runAction(trigger, "delete")}>Delete</button></div>
