@@ -1598,7 +1598,7 @@ describe("memory and dreaming", () => {
 
     // The built-in plugins are just modules in a directory.
     const builtins = await loadPlugins(join(APP_DIR, "..", "plugins"));
-    expect(builtins.list().map((entry) => entry.id).sort()).toEqual(["command", "github", "slack", "webhook"]);
+    expect(builtins.list().map((entry) => entry.id).sort()).toEqual(["command", "github", "gmail", "slack", "webhook"]);
     expect(builtins.list().find((entry) => entry.id === "slack")?.channel).toBe(true);
     expect(genericItems({ text: "plain body" })[0]?.text).toBe("plain body");
   });

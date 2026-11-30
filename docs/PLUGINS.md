@@ -52,7 +52,7 @@ A plugin is a `.ts` or `.js` module in `OBOT_PLUGINS_DIR` (default `plugins/`).
 It exports the object as default or as `plugin`. The server scans the directory
 at boot and registers every module. Duplicate or malformed ids fail loudly.
 
-The repository ships four examples, none of them imported by the core:
+The repository ships five connectors, none of them imported by the core:
 
 | Plugin | Mode | What it does |
 |---|---|---|
@@ -60,12 +60,31 @@ The repository ships four examples, none of them imported by the core:
 | `webhook` | push | Accepts `{ text, ... }` or `{ items: [...] }`, including `observation`. |
 | `github` | push | Turns a passed check into `ci-green`, an approval into `pr-approved`, and a merge into `pr-merged`; a failed run carries no evidence. |
 | `slack` | channel | Recognizes a Slack message and returns sender, text and message id. |
+| `gmail` | poll | Runs `clients/gmail.ts` against the Gmail REST API with `GMAIL_ACCESS_TOKEN` (`gmail.readonly`) and returns mail items. |
 
 An `observation` is the only way an adapter verifies a completion contract. The
 core matches it to every open task in the workspace whose `contracts` include
 the kind and whose `worktree.branch` (or `obot.branch` / `obot.pr` env) equals
 `ref`; with no `ref`, every matching open task gets the observation. A failed
 check is context, not evidence, and never satisfies a contract.
+
+## Gmail
+
+`plugins/gmail.ts` + `app/clients/gmail.ts` poll a mailbox without storing the
+provider token in the ledger:
+
+```sh
+export GMAIL_ACCESS_TOKEN=...        # scope gmail.readonly
+# then create a source with plugin "gmail" and config { query, pollMs, limit }
+```
+
+The CLI asks for `maxResults` and a `q` built from the source `query` plus
+`after:<epoch>` when a cursor exists, fetches metadata for each id, and prints
+the generic item array. Subject and snippet become `text`, `From` becomes
+`actor`, `internalDate` becomes `at` (the cursor), and the thread id becomes a
+thread key. A missing token or a rejected request exits non-zero with a clear
+message, which the poller records as `lastError` instead of reporting an empty
+poll. Set `GMAIL_API_BASE` only for a proxy or the loopback stub in tests.
 
 ## Poll
 

@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Gmail poll connector: `plugins/gmail.ts` + `app/clients/gmail.ts` read a
+  mailbox through the Gmail API with `GMAIL_ACCESS_TOKEN`, map messages to
+  generic items and advance the source cursor; a missing or rejected token is a
+  recorded poll error, not an empty inbox.
 - Relay mode: `bun run --cwd app relay` (or the Compose `relay` service)
   forwards sealed WebSocket frames between a host and one paired device. It
   parses and stores nothing, refuses a duplicate role, drops unpaired frames

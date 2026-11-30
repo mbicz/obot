@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 90.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 90.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -33,7 +33,7 @@ engineering and a few contract operations.
 | 9 | A killed run is recovered after restart | ✅ | `supervisor.ts` recovery ladder; core tests |
 | 10 | Clock is injectable for every timed rule | ✅ | `app/server/clock.ts` (`Clock`, `systemClock`, `manualClock`); the ledger, pairing codes, idempotency retention, budget period, cron slots, run leases/watchdog, rate-limit windows and the webhook replay window all read it. 8 tests drive 2026 with a manual clock: token expiry, QR expiry, 72h keys, month rollover, a due cron slot, lease + watchdog, limiter window, replay window. The composition root wires the one ledger clock into the budget, ambient loop and limiter |
 
-## B. Ambient intake and connectors (9.5 / 10)
+## B. Ambient intake and connectors (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -45,7 +45,7 @@ engineering and a few contract operations.
 | 16 | Slack link → DM → room turn works end to end | ✅ | `plugins/slack.ts`; `docs/SLACK.md`; core test |
 | 17 | GitHub webhook and poll normalize to envelopes | ✅ | `sources.ts`; webhook e2e |
 | 18 | Linear webhook normalizes to envelopes | ✅ | `sources.ts`; e2e event tests |
-| 19 | Gmail/IMAP poll connector is packaged | ◐ | Legacy mail command; no plugin module |
+| 19 | Gmail/IMAP poll connector is packaged | ✅ | `plugins/gmail.ts` + `app/clients/gmail.ts`: a poll source with `query`, `pollMs`, `limit`; the CLI lists and fetches Gmail metadata with `GMAIL_ACCESS_TOKEN` (`gmail.readonly`), builds `after:<epoch>` from the cursor, and exits non-zero on a missing/rejected token so the poller records `lastError`. 6 tests against a loopback Gmail stub: item mapping, cursor query, missing token, 401, plugin declaration and odd messages |
 | 20 | Calendar/Drive/Notion adapters or explicit non-goal | ✅ | Explicit non-goal, documented in `docs/DECISIONS.md` (ADR 111): a connector is a `SourcePlugin`, shipped from `OBOT_PLUGINS_DIR`, never core |
 
 ## C. Tasks, runs and autonomy (10.0 / 10)
@@ -146,7 +146,7 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 145 tests / 7,445 assertions |
+| 85 | Deterministic unit test per service | ✅ | 151 tests / 7,470 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
 | 87 | Studio e2e covers every page | ✅ | 170 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
