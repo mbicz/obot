@@ -30,6 +30,11 @@ minor tag.
 - A paired device token is still a full owner bearer token on the normal API;
   the sealed WebSocket is an additional transport, not yet the only one. Revoke
   devices you no longer use.
+- Tokens can be scoped to workspaces (`workspaces: ["ws_…"]`). A scoped token
+  must name its workspace on every request — in the path, the query or the
+  body, or through a resource id — and is refused (403) otherwise, including on
+  the shared event and session streams, which need the owner token. There is
+  one owner per server: scoping limits a token, it does not create tenants.
 - There is no multi-tenant isolation, SSO, OAuth or audit export. Credentials in
   `/v1/credentials` are sealed with AES-256-GCM and the key is kept in
   `OBOT_VAULT_KEY` or a 0600 keyfile outside the database; source secrets are

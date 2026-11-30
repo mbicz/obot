@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 85.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 86.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -28,7 +28,7 @@ engineering and a few contract operations.
 | 4 | Every write accepts `Idempotency-Key` | ✅ | Generic wrapper around every POST/PUT/PATCH/DELETE: same key + same body replays the stored response with `idempotency-replayed: true`, same key + different body is 409 `idempotency_mismatch`; keys kept 72h per the contract; migration 23; unit and app e2e |
 | 5 | Every contract list returns `Page<T>` | ✅ | `contract/api.ts`; handlers return `{data,cursor}` |
 | 6 | Every route returns a stable typed error code | ✅ | `contract/errors.ts`; `apiError()` |
-| 7 | A workspace id cannot read another workspace | ◐ | Ledger scoping exists; no adversarial test |
+| 7 | A workspace id cannot read another workspace | ✅ | Central guard after auth: a token scoped to workspaces must name one in the path, query or body (or reach it through the resource id); anything else is 403, including the shared streams. 10 adversarial app e2e checks: query, path, room, task id, unscoped list, write, rename, stream, untouched target, owner still reads all |
 | 8 | Export/import round-trips with a checksum | ✅ | e2e export/import; `workspace export and import` |
 | 9 | A killed run is recovered after restart | ✅ | `supervisor.ts` recovery ladder; core tests |
 | 10 | Clock is injectable for every timed rule | ☐ | `now()` is module-level; add a clock port |
@@ -147,7 +147,7 @@ engineering and a few contract operations.
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
 | 85 | Deterministic unit test per service | ✅ | 124 tests / 7,363 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 128 checks |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 139 checks |
 | 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–109 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–110 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |

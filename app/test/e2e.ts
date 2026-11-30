@@ -367,6 +367,50 @@ async function main(): Promise<void> {
   check("demo memories carry a citation",
     (demo.data.notes ?? []).every((note: { cites?: unknown[] }) => (note.cites?.length ?? 0) > 0));
 
+  // 3c. adversarial isolation: a token scoped to one workspace cannot reach
+  // another by naming it in the path, the query or the body, and cannot ask
+  // for every workspace at once.
+  const other = demo.data.workspace.id as string;
+  const otherTask = demo.data.tasks[0].id as string;
+  const scoped = await post("/v1/tokens", {
+    name: "scoped", kind: "owner", scopes: ["read", "write"], workspaces: [ws.id],
+  });
+  const asScoped = (path: string, init: RequestInit = {}): Promise<Response> =>
+    fetch(`${api}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${scoped.data.secret}`,
+        "content-type": "application/json",
+        ...(init.headers ?? {}),
+      },
+    });
+  const ownRead = await asScoped(`/v1/tasks?workspace=${ws.id}`);
+  check("a scoped token reads its own workspace", ownRead.status === 200, String(ownRead.status));
+  const crossQuery = await asScoped(`/v1/tasks?workspace=${other}`);
+  check("a scoped token cannot read another workspace by query", crossQuery.status === 403, String(crossQuery.status));
+  const crossPath = await asScoped(`/v1/workspaces/${other}`);
+  check("a scoped token cannot read another workspace by path", crossPath.status === 403, String(crossPath.status));
+  const crossChat = await asScoped(`/v1/workspaces/${other}/chat`);
+  check("a scoped token cannot read another workspace's room", crossChat.status === 403, String(crossChat.status));
+  const crossResource = await asScoped(`/v1/tasks/${otherTask}`);
+  check("a scoped token cannot read another workspace's task by id", crossResource.status === 403, String(crossResource.status));
+  const unscoped = await asScoped(`/v1/tasks`);
+  check("a scoped token must name a workspace", unscoped.status === 403, String(unscoped.status));
+  const crossWrite = await asScoped(`/v1/entries`, {
+    method: "POST",
+    body: JSON.stringify({ workspace: other, kind: "observation", text: "CROSS write", scope: { kind: "workspace" } }),
+  });
+  check("a scoped token cannot write into another workspace", crossWrite.status === 403, String(crossWrite.status));
+  const crossPatch = await asScoped(`/v1/workspaces/${other}`, { method: "PATCH", body: JSON.stringify({ name: "hijacked" }) });
+  check("a scoped token cannot rename another workspace", crossPatch.status === 403, String(crossPatch.status));
+  const crossStream = await asScoped(`/v1/stream?after=0`);
+  check("a scoped token cannot open the shared event stream", crossStream.status === 403, String(crossStream.status));
+  const otherTasks = await get(`/v1/tasks?workspace=${other}`);
+  check("the denied writes left the other workspace untouched",
+    otherTasks.data.every((task: any) => !String(task.goal).includes("hijacked")));
+  const ownerCross = await get(`/v1/tasks?workspace=${other}`);
+  check("the owner token still reads every workspace", ownerCross.data.length > 0);
+
   const emptySeed = await post("/v1/bootstrap", { name: "Empty E2E", demo: false });
   check("bootstrap demo:false starts empty",
     emptySeed.status === 201 && emptySeed.data.workspace?.name === "Empty E2E"

@@ -43,6 +43,9 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Workspace-scoped tokens: a token limited to workspaces must name one on every
+  request and cannot reach another by path, query or body; unfiltered lists
+  and the shared streams are refused.
 - Idempotent writes: any POST/PUT/PATCH/DELETE with an `Idempotency-Key`
   runs once; a retry replays the stored response, and reusing the key for a
   different body is `409 idempotency_mismatch`. Keys are kept 72 hours.

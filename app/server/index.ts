@@ -621,6 +621,91 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
   };
 }
 
+/**
+ * Paths that are not tied to one workspace. A workspace-scoped token may use
+ * them because they carry no workspace data or are admin surfaces it cannot
+ * reach anyway (tokens, runners, pairing, plugins, skills).
+ */
+const GLOBAL_PATH_PREFIXES = [
+  "/v1/health", "/v1/me", "/v1/metrics", "/v1/plugins", "/v1/skills", "/v1/roles",
+  "/v1/config", "/v1/tokens", "/v1/runners", "/v1/exports", "/v1/imports", "/v1/pairings",
+  "/v1/webhooks", "/v1/outbox", "/v1/notifications", "/v1/credentials", "/v1/discovery",
+  "/.well-known",
+] as const;
+
+function isGlobalPath(path: string): boolean {
+  return GLOBAL_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+/** The workspace a resource id belongs to, so a scoped token cannot read across. */
+function workspaceOfResource(path: string): WorkspaceId | undefined {
+  const match = /^\/v1\/([a-z-]+)\/([^/:]+)/.exec(path);
+  if (!match) return undefined;
+  const kind = match[1]!;
+  const id = decodeURIComponent(match[2]!);
+  switch (kind) {
+    case "tasks": return ledger.getTask(id as Task["id"])?.workspace;
+    case "agents": return ledger.getAgent(id as Agent["id"])?.workspace;
+    case "rooms": return ledger.getRoom(id as RoomId)?.workspace;
+    case "notes": return ledger.note(id as Note["id"])?.workspace;
+    case "sources": return ledger.getSource(id)?.workspace;
+    case "triggers": return ledger.getTrigger(id as Trigger["id"])?.workspace;
+    case "entries": return ledger.entryById(id)?.workspace;
+    case "attention": return ledger.getAttention(id as Attention["id"])?.workspace;
+    case "runs": {
+      const run = ledger.getRun(id as Run["id"]);
+      return run ? ledger.getTask(run.task)?.workspace : undefined;
+    }
+    default: return undefined;
+  }
+}
+
+/**
+ * A token scoped to workspaces may only act inside them. The workspace is named
+ * by the path, the query or the body; a resource id resolves to its owner. A
+ * request that names no workspace is refused rather than answered with every
+ * workspace, and the shared streams need the owner token.
+ */
+async function workspaceGuard(
+  req: Request,
+  url: URL,
+  path: string,
+  token: Token | undefined,
+): Promise<Response | undefined> {
+  if (!token || token.workspaces === "*") return undefined;
+  if (isGlobalPath(path)) return undefined;
+  const named = /^\/v1\/workspaces\/([^/:]+)/.exec(path)?.[1]
+    ?? url.searchParams.get("workspace")
+    ?? url.searchParams.get("ws")
+    ?? await bodyWorkspace(req)
+    ?? workspaceOfResource(path);
+  if (!named) {
+    if (path === "/ahp" || path === "/sealed" || path === "/v1/stream") {
+      return apiError("forbidden", "A workspace-scoped token cannot open the shared stream; use the owner token", 403);
+    }
+    return apiError("forbidden", "This token is scoped to a workspace; name the workspace in the request", 403);
+  }
+  const allowed = token.workspaces as WorkspaceId[];
+  if (!allowed.includes(named as WorkspaceId)) {
+    return apiError("forbidden", "This token cannot reach that workspace", 403);
+  }
+  return undefined;
+}
+
+async function bodyWorkspace(req: Request): Promise<string | undefined> {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "DELETE") return undefined;
+  try {
+    const value: unknown = await req.clone().json();
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const workspace = (value as Record<string, unknown>).workspace;
+      if (typeof workspace === "string") return workspace;
+    }
+  } catch {
+    // Not JSON; nothing to resolve here.
+  }
+  return undefined;
+}
+
 function tokenHasScope(token: Token | undefined, scope: TokenScope): boolean {
   return Boolean(token && (token.scopes.includes(scope) || token.scopes.includes("admin")));
 }
@@ -681,6 +766,9 @@ async function serve(
 ): Promise<Response | undefined> {
   const path = url.pathname;
   const method = req.method;
+
+  const denial = await workspaceGuard(req, url, path, auth?.token);
+  if (denial) return denial;
 
   // ───────── AHP session API ─────────
   // Management stays on /v1; AHP owns shared session state over WebSocket.
