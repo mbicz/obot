@@ -1,4 +1,5 @@
 import { activeModel, loadConfig } from "./config.ts";
+import { readFileSync } from "node:fs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { dirname, join } from "node:path";
 import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
@@ -33,20 +34,23 @@ import { Ahp, type AhpSocketData } from "./ahp.ts";
 import { agentToolSchemas, callAgentTool, resolveAgentCall } from "./agent-tools.ts";
 import { ConfigRepo } from "./configrepo.ts";
 import { recordRunSkill } from "./record.ts";
+import { OidcVerifier } from "./oidc.ts";
+import { canGrant, isRole, outranks, roleScopes, ROLE_RANK } from "./access.ts";
 import { evalCel, validateCel, validateTemplate, validateTrigger } from "./domain.ts";
 import type { Server } from "bun";
 import type {
   Action, ActionClass, Agent, AgentFile, AgentId, ApiError, Attention, Budget, ChatMessage, Consolidation, Credential, Delivery,
-  DeliveryId, Envelope, EntryId, ErrorCode, FeedItem, Health, Input, Knowledge, Note, NotificationPrefs, Page, Policy, RecallHit, Role,
-  Room, RoomId, Run, Scope, ServerEvent, Session, Source, Task, Template, Token, TokenScope, Trigger, View, ViewId, WebhookId, Workspace,
-  WorkspaceId,
+  DeliveryId, Envelope, EntryId, ErrorCode, FeedItem, Health, Input, InvitationId, Knowledge, Note, NotificationPrefs, Org, OrgId, OrgRole,
+  Page, Policy, RecallHit, Role, Room, RoomId, Run, Scope, ServerEvent, Session, Source, Task, Template, Token, TokenScope, Trigger, User, UserId,
+  View, ViewId, WebhookId, Workspace, WorkspaceId,
 } from "../../contract/index.ts";
+import type { LoginPrincipal } from "./ledger.ts";
 
 const cfg = loadConfig();
 const plugins = await loadPlugins(cfg.pluginsDir);
 const loopback = cfg.host === "127.0.0.1" || cfg.host === "::1" || cfg.host === "localhost";
-if (!loopback && !cfg.token && !cfg.allowInsecure) {
-  console.error(`[obot] refusing to bind ${cfg.host} without OBOT_TOKEN; set OBOT_TOKEN (recommended) or OBOT_ALLOW_INSECURE=1`);
+if (!loopback && !cfg.token && !cfg.allowInsecure && !cfg.oidc) {
+  console.error(`[obot] refusing to bind ${cfg.host} without OBOT_TOKEN or OIDC; set OBOT_TOKEN (recommended) or OBOT_ALLOW_INSECURE=1`);
   process.exit(1);
 }
 const ledger = new Ledger(cfg, cfg.dbPath);
@@ -66,6 +70,65 @@ const pairings = new PairingService(ledger, {
 // The accept route is open by design; the one-time code is the credential.
 // A fixed window keeps a code from being brute-forced from one address.
 const pairingLimiter = new RateLimiter(10, 60_000);
+// Sign-in is open too, so the same fixed window bounds token guessing.
+const signInLimiter = new RateLimiter(30, 60_000);
+// Hosted sign-in is absent unless an issuer and client are configured.
+const oidc = cfg.oidc ? new OidcVerifier(cfg.oidc) : undefined;
+
+/**
+ * The server enforces the scope documented on every operation. The map is
+ * generated from the contract, so a new route cannot ship with a scope that
+ * exists only in prose.
+ */
+const SCOPE_ROUTES: Array<{ method: string; pattern: RegExp; scope: TokenScope; dynamic: number; length: number }> = (() => {
+  const parsed = JSON.parse(readFileSync(join(import.meta.dir, "../../contract/generated/scopes.json"), "utf8")) as {
+    scopes: Record<string, string>;
+  };
+  return Object.entries(parsed.scopes)
+    .map(([key, scope]) => {
+      const [method, path] = key.split(" ") as [string, string];
+      const parts = path.split(/(\{[^}]+\})/);
+      const dynamic = parts.filter((part) => part.startsWith("{")).length;
+      const source = parts.map((part) => (part.startsWith("{") ? "[^/]+" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
+      return { method, pattern: new RegExp(`^${source}$`), scope: scope as TokenScope, dynamic, length: path.length };
+    })
+    .sort((a, b) => a.dynamic - b.dynamic || b.length - a.length);
+})();
+
+function requiredScope(method: string, path: string): TokenScope {
+  for (const route of SCOPE_ROUTES) if (route.method === method && route.pattern.test(path)) return route.scope;
+  // An unlisted route is still gated: reads need read, everything else write.
+  return method === "GET" || method === "HEAD" ? "read" : "write";
+}
+
+/**
+ * Server-owner surfaces a hosted session may not use, whatever its role. An
+ * organization admin administers its organization, not the machine.
+ */
+const SESSION_DENIED = [
+  "/v1/tokens", "/v1/plugins", "/v1/config", "/v1/imports", "/v1/exports", "/v1/webhooks",
+  "/v1/credentials", "/v1/runners", "/v1/pairings", "/v1/skills", "/v1/roles", "/v1/query",
+  "/v1/outbox", "/v1/notifications", "/ahp", "/sealed", "/v1/stream",
+] as const;
+
+function deniedForSession(path: string): boolean {
+  return SESSION_DENIED.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+function tokenForLogin(login: LoginPrincipal): Token {
+  return {
+    id: `tok_${login.session.id}` as Token["id"],
+    name: login.user.email,
+    kind: "session",
+    scopes: roleScopes(login.role),
+    workspaces: login.org ? login.workspaces : [],
+    createdAt: login.session.createdAt,
+    expiresAt: login.session.expiresAt,
+    user: login.user.id,
+    org: login.org?.id,
+    role: login.role,
+  };
+}
 const providers = makeProviders(cfg, {
   get: (key) => ledger.getProviderSession(key),
   set: (input) => ledger.setProviderSession(input),
@@ -600,10 +663,16 @@ function authorize(req: Request, url: URL): { ok: boolean; token?: Token } {
   const secret = bearer(req) ?? url.searchParams.get("token") ?? undefined;
   // An explicit token is always resolved, even when auth is optional. Falling
   // back to the local owner on an unknown token would silently ignore scopes.
-  if (!secret) return cfg.authRequired || cfg.token ? { ok: false } : { ok: true, token: LOCAL_OWNER_TOKEN };
+  // A hosted deployment never falls back to the local owner: a missing session
+  // is anonymous, not admin.
+  if (!secret) return cfg.authRequired || cfg.token || cfg.oidc ? { ok: false } : { ok: true, token: LOCAL_OWNER_TOKEN };
   if (cfg.token && secret === cfg.token) return { ok: true, token: LOCAL_OWNER_TOKEN };
   const token = ledger.tokenBySecret(secret);
   if (token) return { ok: true, token };
+  // A hosted session's scopes follow the member's current role and the
+  // organization's current workspaces, so a demotion applies immediately.
+  const login = ledger.sessionBySecret(secret);
+  if (login) return { ok: true, token: tokenForLogin(login) };
   // A paired device carries a token of its own. It is an owner credential until
   // the sealed transport lands; revoking the device stops it immediately.
   const device = pairings.deviceForToken(secret);
@@ -631,11 +700,13 @@ const GLOBAL_PATH_PREFIXES = [
   "/v1/health", "/v1/me", "/v1/metrics", "/v1/plugins", "/v1/skills", "/v1/roles",
   "/v1/config", "/v1/tokens", "/v1/runners", "/v1/exports", "/v1/imports", "/v1/pairings",
   "/v1/webhooks", "/v1/outbox", "/v1/notifications", "/v1/credentials", "/v1/discovery",
-  "/.well-known",
+  "/v1/auth", "/v1/orgs", "/v1/invitations", "/.well-known",
 ] as const;
 
 function isGlobalPath(path: string): boolean {
-  return GLOBAL_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  // `:verb` is a sub-path for scope purposes (`/v1/orgs/{id}:invite`).
+  return GLOBAL_PATH_PREFIXES.some((prefix) =>
+    path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}:`));
 }
 
 /** The workspace a resource id belongs to, so a scoped token cannot read across. */
@@ -684,6 +755,10 @@ async function workspaceGuard(
     ?? await bodyWorkspace(req)
     ?? workspaceOfResource(path);
   if (!named) {
+    // A hosted session lists the workspaces its organization shares, and an
+    // organization admin may create one inside that organization. A token
+    // scoped to a fixed list keeps the stricter rule.
+    if ((path === "/v1/workspaces" || path === "/v1/bootstrap") && token.kind === "session") return undefined;
     if (path === "/ahp" || path === "/sealed" || path === "/v1/stream") {
       return apiError("forbidden", "A workspace-scoped token cannot open the shared stream; use the owner token", 403);
     }
@@ -714,6 +789,26 @@ function tokenHasScope(token: Token | undefined, scope: TokenScope): boolean {
   return Boolean(token && (token.scopes.includes(scope) || token.scopes.includes("admin")));
 }
 
+/**
+ * Resolve the caller's role in one organization. A server-owner token is the
+ * owner of every organization; a hosted session is whatever its membership
+ * says right now.
+ */
+function requireOrgRole(
+  auth: { ok: boolean; token?: Token } | undefined,
+  id: OrgId,
+  minimum: OrgRole,
+): { org: Org; role: OrgRole } | Response {
+  const org = ledger.getOrg(id);
+  if (!org) return apiError("not_found", "Organization not found", 404);
+  const role: OrgRole | undefined = auth?.token?.kind === "session"
+    ? (auth.token.user ? ledger.orgRole(org.id, auth.token.user) : undefined)
+    : auth?.token ? "owner" : undefined;
+  if (!role) return apiError("forbidden", "You are not a member of that organization", 403);
+  if (ROLE_RANK[role] < ROLE_RANK[minimum]) return apiError("forbidden", `The ${minimum} role is required`, 403);
+  return { org, role };
+}
+
 async function route(req: Request, server: Server<AhpSocketData>): Promise<Response | undefined> {
   const url = new URL(req.url);
   const authPath = url.pathname;
@@ -722,6 +817,7 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
   // code is the only credential on accept.
   const pathSecret = authPath.startsWith("/v1/hooks/");
   const openPath = authPath === "/v1/health" || authPath === "/v1/me" ||
+    authPath === "/v1/auth/config" || authPath === "/v1/auth/oidc" ||
     authPath === "/v1/pairings/accept" || authPath === "/.well-known/obot.json";
   const auth = openPath ? undefined : authorize(req, url);
   if (auth && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
@@ -775,6 +871,13 @@ async function serve(
   // API. Its one surface is the tool dispatcher on /mcp.
   if (auth?.token?.kind === "runner" && path !== "/mcp") {
     return apiError("forbidden", "A run token may only use /mcp", 403);
+  }
+  if (auth?.token?.kind === "session" && deniedForSession(path)) {
+    return apiError("forbidden", "A hosted session cannot use this server surface", 403);
+  }
+  if (auth?.token && path !== "/mcp") {
+    const scope = requiredScope(method, path);
+    if (!tokenHasScope(auth.token, scope)) return apiError("forbidden", `The ${scope} scope is required`, 403);
   }
 
   const denial = await workspaceGuard(req, url, path, auth?.token);
@@ -833,11 +936,232 @@ async function serve(
   if (path === "/v1/health" && method === "GET") return json(health());
   if (path === "/v1/me" && method === "GET") {
     const auth = authorize(req, url);
-    if (cfg.authRequired && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
+    if ((cfg.authRequired || cfg.oidc) && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
+    const token = auth.token ?? LOCAL_OWNER_TOKEN;
+    const user = token.kind === "session" && token.user ? ledger.user(token.user) : undefined;
+    const org = token.kind === "session" && token.org ? ledger.getOrg(token.org) : undefined;
     return json({
-      token: auth.token ?? LOCAL_OWNER_TOKEN,
-      owner: { name: "owner", email: "owner@localhost" },
+      token,
+      owner: user ? { name: user.name, email: user.email } : { name: "owner", email: "owner@localhost" },
+      ...(user ? { user, org, role: token.role } : {}),
     });
+  }
+  // ───────── hosted sign-in ─────────
+  if (path === "/v1/auth/config" && method === "GET") {
+    return json({
+      local: Boolean(cfg.token) || !cfg.oidc,
+      oidc: cfg.oidc ? { issuer: cfg.oidc.issuer, clientId: cfg.oidc.clientId, domains: cfg.oidc.domains } : null,
+    });
+  }
+  if (path === "/v1/auth/oidc" && method === "POST") {
+    if (!oidc || !cfg.oidc) return apiError("not_found", "Hosted sign-in is not configured", 404);
+    const address = server.requestIP(req)?.address ?? "unknown";
+    if (!signInLimiter.allow(address, ledger.clock.ms())) {
+      return json(
+        { code: "rate_limited", userMessage: "Too many sign-in attempts; try again shortly" },
+        429,
+        { "retry-after": String(signInLimiter.retryAfter(address, ledger.clock.ms())) },
+      );
+    }
+    const body = await readBody(req);
+    if (!body || typeof body.idToken !== "string" || !body.idToken.trim()) {
+      return apiError("bad_request", "idToken is required", 400);
+    }
+    const verified = await oidc.verify(body.idToken);
+    if (!verified.ok) {
+      return apiError("unauthorized", "The identity token was rejected", 401, { reason: verified.reason });
+    }
+    const claims = verified.claims;
+    const name = (typeof claims.name === "string" && claims.name.trim()) || claims.email.split("@")[0]!;
+    const user = ledger.upsertUser({ issuer: claims.iss, subject: claims.sub, email: claims.email, name });
+    let org: Org | undefined;
+    if (typeof body.org === "string") {
+      org = ledger.getOrg(body.org as OrgId);
+      if (!org) return apiError("not_found", "Organization not found", 404);
+      if (!ledger.orgRole(org.id, user.id)) return apiError("forbidden", "You are not a member of that organization", 403);
+    } else {
+      org = ledger.orgsFor(user.id).data[0];
+      if (!org && ledger.listOrgs().data.length === 0) {
+        org = ledger.createOrg(`${name}'s organization`, user.id);
+      }
+    }
+    const created = ledger.createLogin({ user: user.id, org: org?.id, ttlMs: cfg.oidc.sessionHours * 3_600_000 });
+    flush();
+    const login = ledger.sessionBySecret(created.secret)!;
+    return json({ token: tokenForLogin(login), secret: created.secret, user, org, role: login.role }, 201);
+  }
+  if (path === "/v1/auth/session" && method === "DELETE") {
+    if (auth?.token?.kind !== "session") return apiError("forbidden", "A session is required", 403);
+    const revoked = ledger.revokeSession(auth.token.id.replace(/^tok_/, ""));
+    flush();
+    return json({ revoked });
+  }
+
+  // ───────── organizations, members and invitations ─────────
+  if (path === "/v1/orgs" && method === "GET") {
+    if (auth?.token?.kind === "session" && auth.token.user) return json(ledger.orgsFor(auth.token.user));
+    return json(ledger.listOrgs());
+  }
+  if (path === "/v1/orgs" && method === "POST") {
+    const body = await readBody(req);
+    if (!body || typeof body.name !== "string" || !body.name.trim()) {
+      return apiError("bad_request", "name must be a non-empty string", 400);
+    }
+    const owner = auth?.token?.kind === "session" ? auth.token.user : undefined;
+    const org = ledger.createOrg(body.name.trim(), owner);
+    // Creating the first organization also selects it for this session.
+    if (auth?.token?.kind === "session" && !auth.token.org) {
+      ledger.setLoginOrg(auth.token.id.replace(/^tok_/, ""), org.id);
+    }
+    flush();
+    return json(org, 201);
+  }
+  if (path === "/v1/invitations:accept" && method === "POST") {
+    if (auth?.token?.kind !== "session" || !auth.token.user) {
+      return apiError("forbidden", "Sign in to accept an invitation", 403);
+    }
+    const body = await readBody(req);
+    if (!body || typeof body.token !== "string" || !body.token.trim()) {
+      return apiError("bad_request", "token is required", 400);
+    }
+    const invitation = ledger.invitationBySecret(body.token);
+    if (!invitation) return apiError("not_found", "Invitation not found", 404);
+    if (invitation.acceptedAt) return apiError("bad_request", "This invitation was already used", 400);
+    if (invitation.expiresAt <= ledger.clock.now()) return apiError("bad_request", "This invitation has expired", 400);
+    const user = ledger.user(auth.token.user)!;
+    if (user.email.toLowerCase() !== invitation.email.toLowerCase()) {
+      return apiError("forbidden", "This invitation is for a different email", 403);
+    }
+    if (ledger.orgRole(invitation.org, user.id)) return apiError("bad_request", "You are already a member", 400);
+    try {
+      const member = ledger.acceptInvitation(invitation.id, user.id, invitation.role);
+      // Joining an organization selects it for a session that had none.
+      if (!auth.token.org) ledger.setLoginOrg(auth.token.id.replace(/^tok_/, ""), invitation.org);
+      flush();
+      return json(member);
+    } catch (error) {
+      return apiError("bad_request", error instanceof Error ? error.message : String(error), 400);
+    }
+  }
+  const orgLeave = /^\/v1\/orgs\/([^/:]+):leave$/.exec(path);
+  if (orgLeave && method === "POST") {
+    if (auth?.token?.kind !== "session" || !auth.token.user) {
+      return apiError("forbidden", "A hosted session is required", 403);
+    }
+    const checked = requireOrgRole(auth, decodeURIComponent(orgLeave[1]!) as OrgId, "viewer");
+    if (checked instanceof Response) return checked;
+    const user = auth.token.user;
+    if (checked.role === "owner" && ledger.countOrgOwners(checked.org.id) === 1) {
+      return apiError("bad_request", "An organization must keep at least one owner", 400);
+    }
+    ledger.removeOrgMember(checked.org.id, user);
+    flush();
+    return json({ left: true });
+  }
+  const orgInvite = /^\/v1\/orgs\/([^/:]+):invite$/.exec(path);
+  if (orgInvite && method === "POST") {
+    const checked = requireOrgRole(auth, decodeURIComponent(orgInvite[1]!) as OrgId, "admin");
+    if (checked instanceof Response) return checked;
+    const body = await readBody(req);
+    const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return apiError("bad_request", "email is required", 400);
+    if (!isRole(body?.role)) return apiError("bad_request", "role must be owner, admin, member or viewer", 400);
+    if (!canGrant(checked.role, body.role)) {
+      return apiError("forbidden", `The ${checked.role} role cannot invite a ${body.role}`, 403);
+    }
+    const hours = body?.expiresInHours === undefined ? 168 : Number(body.expiresInHours);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 720) {
+      return apiError("bad_request", "expiresInHours must be between 1 and 720", 400);
+    }
+    const { invitation, secret } = ledger.createInvitation({
+      org: checked.org.id, email, role: body.role, ttlMs: hours * 3_600_000,
+    });
+    flush();
+    const base = cfg.publicUrl ?? `http://${cfg.host}:${cfg.port}`;
+    return json({
+      invitation, token: secret, link: `${base}/?invite=${encodeURIComponent(secret)}`,
+    }, 201);
+  }
+  const orgMembers = /^\/v1\/orgs\/([^/]+)\/members$/.exec(path);
+  if (orgMembers && method === "GET") {
+    const checked = requireOrgRole(auth, decodeURIComponent(orgMembers[1]!) as OrgId, "viewer");
+    if (checked instanceof Response) return checked;
+    return json(ledger.listOrgMembers(checked.org.id));
+  }
+  const orgMember = /^\/v1\/orgs\/([^/]+)\/members\/([^/]+)$/.exec(path);
+  if (orgMember && (method === "PATCH" || method === "DELETE")) {
+    const checked = requireOrgRole(auth, decodeURIComponent(orgMember[1]!) as OrgId, "admin");
+    if (checked instanceof Response) return checked;
+    const targetId = decodeURIComponent(orgMember[2]!) as UserId;
+    const target = ledger.getOrgMember(checked.org.id, targetId);
+    if (!target) return apiError("not_found", "Member not found", 404);
+    if (checked.role !== "owner" && !outranks(checked.role, target.role)) {
+      return apiError("forbidden", "That member holds an equal or higher role", 403);
+    }
+    if (method === "DELETE") {
+      if (target.role === "owner" && ledger.countOrgOwners(checked.org.id) === 1) {
+        return apiError("bad_request", "An organization must keep at least one owner", 400);
+      }
+      ledger.removeOrgMember(checked.org.id, targetId);
+      flush();
+      return json({ removed: true });
+    }
+    const body = await readBody(req);
+    if (!isRole(body?.role)) return apiError("bad_request", "role must be owner, admin, member or viewer", 400);
+    if (!canGrant(checked.role, body.role)) {
+      return apiError("forbidden", `The ${checked.role} role cannot grant ${body.role}`, 403);
+    }
+    if (target.role === "owner" && body.role !== "owner" && ledger.countOrgOwners(checked.org.id) === 1) {
+      return apiError("bad_request", "An organization must keep at least one owner", 400);
+    }
+    const member = ledger.setOrgRole(checked.org.id, targetId, body.role);
+    flush();
+    return json(member);
+  }
+  const orgInvitations = /^\/v1\/orgs\/([^/]+)\/invitations$/.exec(path);
+  if (orgInvitations && method === "GET") {
+    const checked = requireOrgRole(auth, decodeURIComponent(orgInvitations[1]!) as OrgId, "admin");
+    if (checked instanceof Response) return checked;
+    return json(ledger.listInvitations(checked.org.id));
+  }
+  const orgInvitation = /^\/v1\/orgs\/([^/]+)\/invitations\/([^/]+)$/.exec(path);
+  if (orgInvitation && method === "DELETE") {
+    const checked = requireOrgRole(auth, decodeURIComponent(orgInvitation[1]!) as OrgId, "admin");
+    if (checked instanceof Response) return checked;
+    const removed = ledger.revokeInvitation(checked.org.id, decodeURIComponent(orgInvitation[2]!) as InvitationId);
+    if (!removed) return apiError("not_found", "Invitation not found", 404);
+    flush();
+    return json({ removed: true });
+  }
+  const orgMatch = /^\/v1\/orgs\/([^/]+)$/.exec(path);
+  if (orgMatch && (method === "GET" || method === "PATCH")) {
+    const id = decodeURIComponent(orgMatch[1]!) as OrgId;
+    const checked = requireOrgRole(auth, id, method === "PATCH" ? "admin" : "viewer");
+    if (checked instanceof Response) return checked;
+    if (method === "GET") return json(checked.org);
+    const body = await readBody(req);
+    if (!body) return apiError("bad_request", "Expected a JSON object", 400);
+    if (body.name !== undefined) {
+      if (typeof body.name !== "string" || !body.name.trim()) return apiError("bad_request", "name must be a non-empty string", 400);
+      ledger.renameOrg(id, body.name.trim());
+    }
+    if (body.workspaces !== undefined) {
+      if (!Array.isArray(body.workspaces)) return apiError("bad_request", "workspaces must be a list", 400);
+      const ids: WorkspaceId[] = [];
+      for (const value of body.workspaces) {
+        if (typeof value !== "string" || !ledger.getWorkspace(value as WorkspaceId)) {
+          return apiError("bad_request", `Unknown workspace ${String(value)}`, 400);
+        }
+        const ownerOrg = ledger.orgWorkspaceOwner(value as WorkspaceId);
+        if (ownerOrg && ownerOrg !== id) {
+          return apiError("forbidden", "That workspace belongs to another organization", 403);
+        }
+        ids.push(value as WorkspaceId);
+      }
+      ledger.setOrgWorkspaces(id, ids);
+    }
+    flush();
+    return json(ledger.getOrg(id));
   }
   if (path === "/v1/tokens" && method === "GET") return json(ledger.listTokens());
   if (path === "/v1/tokens" && method === "POST") {
@@ -1045,9 +1369,16 @@ async function serve(
     if (!body || typeof body.name !== "string" || !body.name.trim()) {
       return apiError("bad_request", "name must be a non-empty string", 400);
     }
+    if (auth?.token?.kind === "session" && !auth.token.org) {
+      return apiError("forbidden", "Create or join an organization before creating a workspace", 403);
+    }
     const name = body.name.trim();
+    const own = (workspace: Workspace): void => {
+      if (auth?.token?.kind === "session" && auth.token.org) ledger.addOrgWorkspace(auth.token.org, workspace.id);
+    };
     if (body.demo === false) {
       const workspace = ledger.createWorkspace(name, "app");
+      own(workspace);
       flush();
       return json({
         workspace,
@@ -1058,19 +1389,32 @@ async function serve(
       }, 201);
     }
     const result = seedDemo(ledger, memory, name);
+    own(result.workspace);
     flush();
     return json(result, 201);
   }
 
-  if (path === "/v1/workspaces" && method === "GET") return json(ledger.listWorkspaces());
+  if (path === "/v1/workspaces" && method === "GET") {
+    const all = ledger.listWorkspaces();
+    // A hosted session sees exactly the workspaces its organization shares.
+    if (auth?.token?.kind === "session") {
+      const allowed = auth.token.workspaces as WorkspaceId[];
+      return json({ data: all.data.filter((workspace) => allowed.includes(workspace.id)) });
+    }
+    return json(all);
+  }
   if (path === "/v1/workspaces" && method === "POST") {
     const body = await readBody(req);
     if (!body || typeof body.name !== "string" || !body.name.trim()) {
       return apiError("bad_request", "name must be a non-empty string", 400);
     }
+    if (auth?.token?.kind === "session" && !auth.token.org) {
+      return apiError("forbidden", "Create or join an organization before creating a workspace", 403);
+    }
     const kind = body.kind;
     const workspaceKind: Workspace["kind"] = kind === "personal" || kind === "project" ? kind : "app";
     const workspace = ledger.createWorkspace(body.name.trim(), workspaceKind);
+    if (auth?.token?.kind === "session" && auth.token.org) ledger.addOrgWorkspace(auth.token.org, workspace.id);
     flush();
     return json(workspace, 201);
   }

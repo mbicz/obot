@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 94.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 96.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -123,13 +123,13 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only |
 | 70 | Android client pairs and chats | ☐ | Plan only |
 
-## H. Auth, isolation and operations (8.0 / 10)
+## H. Auth, isolation and operations (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; an explicit token is always resolved; credential routes require `secrets` |
-| 72 | OAuth/OIDC for a hosted deployment | ☐ | Not started |
-| 73 | Organizations, roles, invitations | ☐ | Not started |
+| 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; `/v1/me`; every operation's documented scope is enforced from `contract/generated/scopes.json`, so a token with `read` cannot write and a session's role decides its scopes; credentials require `secrets` |
+| 72 | OAuth/OIDC for a hosted deployment | ✅ | With `OBOT_OIDC_ISSUER` and `OBOT_OIDC_CLIENT_ID`, `POST /v1/auth/oidc` verifies a real RS256/ES256 identity token against the provider's JWKS: exact issuer, audience and `azp`, expiry, `nbf`, `iat`, `email_verified`, optional domain allowlist; `none`, HMAC and algorithm swaps are refused; a rotated `kid` is fetched once. It mints a 30-day session (`DELETE /v1/auth/session` revokes) that carries the member's role and the organization's workspaces. `GET /v1/auth/config` feeds a sign-in screen, and anonymous requests never fall back to the local owner. 10 unit tests sign real tokens offline; 31 app e2e checks run a hosted server with an inline JWKS |
+| 73 | Organizations, roles, invitations | ✅ | An organization owns a set of workspaces; members hold `owner`, `admin`, `member` or `viewer`, and the role decides the session's scopes at every request (viewer reads, member writes, admin manages, owner alone sees secrets and grants ownership). 14 operations cover organizations, members, promote/demote/remove/leave, invite, list, revoke and accept. An invitation is single-use, expiring, addressed to one email and hashed at rest; the last owner can be neither demoted nor removed. Unit tests on the real ledger and the hosted e2e run |
 | 74 | Audit view over ledger entries | ✅ | `GET /v1/entries` filters + Studio Audit page; unit, app and Studio e2e |
 | 75 | Rate limit on unauthenticated routes | ✅ | `ratelimit.ts`; pairing accept 10/min |
 | 76 | Metrics and trace propagation | ✅ | `/v1/metrics`; ACP traceparent |
@@ -142,12 +142,12 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 81 | All 148 operations wired or deprecated | ✅ | Every operation in `contract/api.ts` has a handler. This gate added saved views (list, put, filtered items), knowledge attachments, task templates with DAG validation and gated instantiation, prose policies (put, list, observations, label, setMode), `GET /v1/proposals`, and a git- or directory-backed config repo whose sync validates every role/template/policy file before activation and keeps the last good revision on failure. 8 unit tests and 25 app e2e checks cover the new groups |
+| 81 | All 163 operations wired or deprecated | ✅ | Every operation in `contract/api.ts` has a handler. This gate added saved views (list, put, filtered items), knowledge attachments, task templates with DAG validation and gated instantiation, prose policies (put, list, observations, label, setMode), `GET /v1/proposals`, and a git- or directory-backed config repo whose sync validates every role/template/policy file before activation and keeps the last good revision on failure. 8 unit tests and 25 app e2e checks cover the new groups |
 | 82 | All 17 agent tools wired | ✅ | `app/server/agent-tools.ts` serves the generated schemas at `/mcp` for a runner token; the supervisor mints a token bound to `(run, fence)` and exposes it as `OBOT_MCP_TOKEN` on the runner context; a superseded or ended run answers `fence_stale`; `report` decides the run even without a JSON disposition; 16 unit tests and 9 app e2e checks (17-tool list, owner tools unchanged, durable report, stale list and call) |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 196 tests / 7,777 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 186 checks |
+| 85 | Deterministic unit test per service | ✅ | 214 tests / 7,861 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 219 checks |
 | 87 | Studio e2e covers every page | ✅ | 181 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ✅ | `app/eval/matrix.ts` declares 4 models × 7 scenarios; `app/test/matrix.test.ts` fails if a scenario loses its runner or points at a missing story/test, or if a capacity-blocked run is allowed to overwrite the last report. `app/stories.ts` names five user journeys and `app/test/stories.test.ts` runs each against a real server (stub or fake runtime, no model, no network): first conversation, signed event → task, scheduled fire → run → disposition, template → approval → released step, and saved view + policy. The stories found and closed two real bugs: cron names such as `MON-FRI` silently produced no next fire time, and template steps never released after their dependency or gate finished |
 | 89 | Load and latency budget | ✅ | `app/bench.ts` boots the real server on the inference stub and fails CI over budget: append p50/p95/max, append throughput, feed p95, recall p95, chat burst wall and a chat-turn success count; `bench` CI job |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–121 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–123 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |

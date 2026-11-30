@@ -1,4 +1,5 @@
 import type { Action, Credential, Grant } from "./authority";
+import type { AuthConfig, AuthSession, Invitation, Org, OrgMember, OrgRole, User } from "./auth";
 import type { AgentChatConfig, AgentManifest, AgentSubscription, ConfigRevision, Knowledge, NotificationPrefs, PluginRef, Policy, Role, Skill, SkillCommit, SkillCommitView, Template, View, Workspace, Agent, Budget } from "./config";
 import type { Brief, Consolidation, Entry, EntryKind, Note, RecallHit } from "./context";
 import type { ServerEvent, ServerEventType } from "./events";
@@ -7,8 +8,8 @@ import type { AgentFile, ExportJob, Health, OutboundWebhook, Runner, RuntimeInfo
 import type { Attention, ChatMessage, Delivery, FeedItem, Presence, Room } from "./people";
 import type {
   ActionId, AgentId, AttentionId, ConsolidationId, CredentialId, DeliveryId, EntryId, ExportId, GrantId, Instant,
-  InputId, KnowledgeId, ListQuery, NoteId, Page, PolicyId, RoleId, RoomId, RunId, RunnerId, Scope, Seq, SkillId, SourceId,
-  TaskId, TemplateId, ThreadKey, TokenId, TriggerId, ViewId, WebhookId, WorkspaceId,
+  InputId, InvitationId, KnowledgeId, ListQuery, NoteId, OrgId, Page, PolicyId, RoleId, RoomId, RunId, RunnerId, Scope, Seq, SkillId, SourceId,
+  TaskId, TemplateId, ThreadKey, TokenId, TriggerId, UserId, ViewId, WebhookId, WorkspaceId,
 } from "./primitives";
 import type { CompletionContract, Input, Run, Session, Task, TaskState, Worktree } from "./work";
 
@@ -29,13 +30,46 @@ export interface ControlApi {
   // ───────── identity & system ─────────
 
   /** Who the token belongs to and what it may do. @req API-4 @scope read @limit read */
-  "GET /v1/me": { res: { token: Token; owner: { name: string; email: string } } };
+  "GET /v1/me": { res: { token: Token; owner: { name: string; email: string }; user?: User; org?: Org; role?: OrgRole } };
+  /** The configured identity provider, if any. Open: a sign-in screen needs it. @req IAM-1 @scope read @limit read */
+  "GET /v1/auth/config": { res: AuthConfig };
+  /** Exchange a verified OIDC ID token for a session secret. Open. @req IAM-1 @scope read @limit write */
+  "POST /v1/auth/oidc": { body: { idToken: string; org?: OrgId }; res: AuthSession };
+  /** Revoke the calling session; the secret stops working immediately. @req IAM-1 @scope read @limit write */
+  "DELETE /v1/auth/session": { res: { revoked: true } };
   /** List owner and runner tokens. @req API-4 @scope admin @limit read */
   "GET /v1/tokens": { query: ListQuery; res: Page<Token> };
   /** Create a scoped token; the secret is returned once. @req API-4 @scope admin @limit write */
   "POST /v1/tokens": { body: { name: string; kind: "owner" | "runner"; scopes: TokenScope[]; workspaces: WorkspaceId[] | "*"; expiresAt?: Instant }; res: { token: Token; secret: string } };
   /** Revoke a token. @req API-4 @scope admin @limit write */
   "DELETE /v1/tokens/{id}": { path: { id: TokenId }; res: { revoked: true } };
+
+  // ───────── organizations and invitations ─────────
+
+  /** Organizations the caller belongs to; the server owner sees all. @req IAM-2 @scope read @limit read */
+  "GET /v1/orgs": { query: ListQuery; res: Page<Org> };
+  /** Create an organization; the caller becomes its owner. @req IAM-2 @scope read @limit write */
+  "POST /v1/orgs": { body: { name: string }; res: Org };
+  /** One organization with the workspaces it shares. @req IAM-2 @scope read @limit read */
+  "GET /v1/orgs/{id}": { path: { id: OrgId }; res: Org };
+  /** Rename an organization or replace the workspaces it shares. @req IAM-2 @scope admin @limit write */
+  "PATCH /v1/orgs/{id}": { path: { id: OrgId }; body: { name?: string; workspaces?: WorkspaceId[] }; res: Org };
+  /** Members and their roles. @req IAM-2 @scope read @limit read */
+  "GET /v1/orgs/{id}/members": { path: { id: OrgId }; query: ListQuery; res: Page<OrgMember> };
+  /** Change a member's role; the last owner cannot be demoted. @req IAM-2 @scope admin @limit write */
+  "PATCH /v1/orgs/{id}/members/{user}": { path: { id: OrgId; user: UserId }; body: { role: OrgRole }; res: OrgMember };
+  /** Remove a member; the last owner cannot be removed. @req IAM-2 @scope admin @limit write */
+  "DELETE /v1/orgs/{id}/members/{user}": { path: { id: OrgId; user: UserId }; res: { removed: true } };
+  /** Leave an organization; the last owner cannot leave. @req IAM-2 @scope read @limit write */
+  "POST /v1/orgs/{id}:leave": { path: { id: OrgId }; res: { left: true } };
+  /** Open and accepted invitations. @req IAM-3 @scope admin @limit read */
+  "GET /v1/orgs/{id}/invitations": { path: { id: OrgId }; query: ListQuery; res: Page<Invitation> };
+  /** Invite one email; the secret and link are returned once. @req IAM-3 @scope admin @limit write */
+  "POST /v1/orgs/{id}:invite": { path: { id: OrgId }; body: { email: string; role: OrgRole; expiresInHours?: number }; res: { invitation: Invitation; token: string; link: string } };
+  /** Revoke an open invitation. @req IAM-3 @scope admin @limit write */
+  "DELETE /v1/orgs/{id}/invitations/{invitation}": { path: { id: OrgId; invitation: InvitationId }; res: { removed: true } };
+  /** Accept an invitation as the signed-in identity; one use, matching email. @req IAM-3 @scope read @limit write */
+  "POST /v1/invitations:accept": { body: { token: string }; res: OrgMember };
   /** Component health, stuck runs, open attention. @req OPS-2 EXE-5 @scope read @limit read */
   "GET /v1/health": { res: Health };
   /** Prometheus metrics (text). Traces propagate via ACP `_meta.traceparent`. @req OPS-5 @scope read @limit read */

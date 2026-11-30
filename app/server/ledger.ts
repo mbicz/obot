@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
   Action, ActionClass, Agent, AgentChatConfig, AgentFile, AgentId, AgentManifest, AgentSubscription, Attention, AttentionId,
+  Invitation, InvitationId, Org, OrgId, OrgMember, OrgRole, User, UserId,
   Card, ChatMemory, ChatMessage, CompletionContract, ConfigRevision, Consolidation, ConsolidationId, Credential, CredentialId, Delivery, DeliveryId, Disposition, Entry, EntryId, EventDisposition, ExportId, ExportJob,
   FeedItem, Grant, Input, InputId, Instant, Knowledge, KnowledgeId, Mandate, Note, NoteId, Page, PluginRef, Policy, PolicyId, RecallHit, RevisionId, Role, RoleId, Room, RoomId,
   NotificationPrefs, OutboundWebhook, Run, RunId, Runner, RunnerId, Scope, Seq, ServerEvent, Session, SessionRef, SkillId, Source,
@@ -324,6 +325,47 @@ interface TokenRow {
 export interface AgentBinding {
   run: Run["id"];
   fence: number;
+}
+
+interface UserRow {
+  id: string; issuer: string; subject: string; email: string; name: string;
+  created_at: string; last_seen_at: string;
+}
+
+interface OrgRow {
+  id: string; name: string; created_at: string;
+}
+
+interface OrgMemberRow {
+  org: string; user: string; role: string; created_at: string;
+}
+
+interface InvitationRow {
+  id: string; org: string; email: string; role: string; secret_hash: string;
+  created_at: string; expires_at: string; accepted_at: string | null; accepted_by: string | null;
+}
+
+interface LoginRow {
+  id: string; user: string; org: string | null; secret_hash: string;
+  created_at: string; last_seen_at: string | null; expires_at: string | null; revoked_at: string | null;
+}
+
+/** A hosted sign-in. Scopes and workspaces are resolved from the current role. */
+export interface Login {
+  id: string;
+  user: UserId;
+  org?: OrgId;
+  createdAt: Instant;
+  lastSeenAt?: Instant;
+  expiresAt?: Instant;
+}
+
+export interface LoginPrincipal {
+  session: Login;
+  user: User;
+  org?: Org;
+  role?: OrgRole;
+  workspaces: WorkspaceId[];
 }
 
 export interface RunReport {
@@ -3560,6 +3602,248 @@ export class Ledger {
       if (updated.changes !== 1) throw new Error("chat command claim lost");
       return appended;
     })();
+  }
+
+  // ───────── hosted identity, organizations and sessions ─────────
+
+  upsertUser(input: { issuer: string; subject: string; email: string; name: string }): User {
+    const now = this.clock.now();
+    const existing = this.db.query("SELECT * FROM users WHERE issuer = ? AND subject = ?").get(input.issuer, input.subject) as UserRow | null;
+    if (existing) {
+      this.db.query("UPDATE users SET email = ?, name = ?, last_seen_at = ? WHERE id = ?").run(input.email, input.name, now, existing.id);
+      return this.user(existing.id as UserId)!;
+    }
+    const id = newId("usr") as UserId;
+    this.db.query("INSERT INTO users (id,issuer,subject,email,name,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?)")
+      .run(id, input.issuer, input.subject, input.email, input.name, now, now);
+    return this.user(id)!;
+  }
+
+  user(id: UserId): User | undefined {
+    const r = this.db.query("SELECT * FROM users WHERE id = ?").get(id) as UserRow | null;
+    return r ? {
+      id: r.id as UserId, issuer: r.issuer, subject: r.subject, email: r.email, name: r.name,
+      createdAt: r.created_at, lastSeenAt: r.last_seen_at,
+    } : undefined;
+  }
+
+  createOrg(name: string, owner?: UserId): Org {
+    return this.db.transaction(() => {
+      const id = newId("org") as OrgId;
+      this.db.query("INSERT INTO orgs (id,name,created_at) VALUES (?,?,?)").run(id, name, this.clock.now());
+      if (owner) this.addOrgMember(id, owner, "owner");
+      return this.getOrg(id)!;
+    })();
+  }
+
+  listOrgs(): Page<Org> {
+    const rows = this.db.query("SELECT * FROM orgs ORDER BY created_at").all() as OrgRow[];
+    return { data: rows.map((row) => this.#org(row)) };
+  }
+
+  orgsFor(user: UserId): Page<Org> {
+    const rows = this.db.query(
+      "SELECT o.* FROM orgs o JOIN org_members m ON m.org = o.id WHERE m.user = ? ORDER BY o.created_at",
+    ).all(user) as OrgRow[];
+    return { data: rows.map((row) => this.#org(row)) };
+  }
+
+  getOrg(id: OrgId): Org | undefined {
+    const r = this.db.query("SELECT * FROM orgs WHERE id = ?").get(id) as OrgRow | null;
+    return r ? this.#org(r) : undefined;
+  }
+
+  #org(row: OrgRow): Org {
+    return {
+      id: row.id as OrgId, name: row.name, createdAt: row.created_at,
+      workspaces: (this.db.query("SELECT workspace FROM org_workspaces WHERE org = ? ORDER BY workspace").all(row.id) as Array<{ workspace: string }>)
+        .map((r) => r.workspace as WorkspaceId),
+    };
+  }
+
+  renameOrg(id: OrgId, name: string): Org | undefined {
+    this.db.query("UPDATE orgs SET name = ? WHERE id = ?").run(name, id);
+    return this.getOrg(id);
+  }
+
+  orgWorkspaces(org: OrgId): WorkspaceId[] {
+    return (this.db.query("SELECT workspace FROM org_workspaces WHERE org = ? ORDER BY workspace").all(org) as Array<{ workspace: string }>)
+      .map((r) => r.workspace as WorkspaceId);
+  }
+
+  addOrgWorkspace(org: OrgId, workspace: WorkspaceId): void {
+    this.db.query("INSERT OR IGNORE INTO org_workspaces (org,workspace) VALUES (?,?)").run(org, workspace);
+  }
+
+  /** The organization a workspace is shared with, if any. */
+  orgWorkspaceOwner(workspace: WorkspaceId): OrgId | undefined {
+    const r = this.db.query("SELECT org FROM org_workspaces WHERE workspace = ? LIMIT 1").get(workspace) as { org: string } | null;
+    return r ? r.org as OrgId : undefined;
+  }
+
+  setOrgWorkspaces(org: OrgId, workspaces: WorkspaceId[]): Org {
+    return this.db.transaction(() => {
+      this.db.query("DELETE FROM org_workspaces WHERE org = ?").run(org);
+      for (const workspace of new Set(workspaces)) {
+        this.db.query("INSERT OR IGNORE INTO org_workspaces (org,workspace) VALUES (?,?)").run(org, workspace);
+      }
+      return this.getOrg(org)!;
+    })();
+  }
+
+  addOrgMember(org: OrgId, user: UserId, role: OrgRole): OrgMember {
+    this.db.query(
+      "INSERT INTO org_members (org,user,role,created_at) VALUES (?,?,?,?) ON CONFLICT(org,user) DO UPDATE SET role = excluded.role",
+    ).run(org, user, role, this.clock.now());
+    return this.getOrgMember(org, user)!;
+  }
+
+  getOrgMember(org: OrgId, user: UserId): OrgMember | undefined {
+    const r = this.db.query("SELECT * FROM org_members WHERE org = ? AND user = ?").get(org, user) as OrgMemberRow | null;
+    if (!r) return undefined;
+    const member = this.user(r.user as UserId);
+    return member ? { org: r.org as OrgId, user: member, role: r.role as OrgRole, createdAt: r.created_at } : undefined;
+  }
+
+  orgRole(org: OrgId, user: UserId): OrgRole | undefined {
+    const r = this.db.query("SELECT role FROM org_members WHERE org = ? AND user = ?").get(org, user) as { role: string } | null;
+    return r ? r.role as OrgRole : undefined;
+  }
+
+  listOrgMembers(org: OrgId): Page<OrgMember> {
+    const rows = this.db.query(
+      "SELECT * FROM org_members WHERE org = ? ORDER BY created_at, user",
+    ).all(org) as OrgMemberRow[];
+    const data: OrgMember[] = [];
+    for (const row of rows) {
+      const user = this.user(row.user as UserId);
+      if (user) data.push({ org: row.org as OrgId, user, role: row.role as OrgRole, createdAt: row.created_at });
+    }
+    return { data };
+  }
+
+  setOrgRole(org: OrgId, user: UserId, role: OrgRole): OrgMember | undefined {
+    this.db.query("UPDATE org_members SET role = ? WHERE org = ? AND user = ?").run(role, org, user);
+    return this.getOrgMember(org, user);
+  }
+
+  removeOrgMember(org: OrgId, user: UserId): boolean {
+    const result = this.db.query("DELETE FROM org_members WHERE org = ? AND user = ?").run(org, user);
+    return result.changes === 1;
+  }
+
+  countOrgOwners(org: OrgId): number {
+    const r = this.db.query("SELECT COUNT(*) AS n FROM org_members WHERE org = ? AND role = 'owner'").get(org) as { n: number };
+    return r.n;
+  }
+
+  userMembership(user: UserId): OrgMember | undefined {
+    const r = this.db.query("SELECT * FROM org_members WHERE user = ? ORDER BY created_at LIMIT 1").get(user) as OrgMemberRow | null;
+    return r ? this.getOrgMember(r.org as OrgId, user) : undefined;
+  }
+
+  createInvitation(input: { org: OrgId; email: string; role: OrgRole; ttlMs: number }): { invitation: Invitation; secret: string } {
+    const secret = `invite_${crypto.randomUUID().replace(/-/g, "")}`;
+    const id = newId("inv") as InvitationId;
+    const at = this.clock.now();
+    const expiresAt = new Date(Date.parse(at) + input.ttlMs).toISOString();
+    this.db.query(
+      "INSERT INTO invitations (id,org,email,role,secret_hash,created_at,expires_at,accepted_at,accepted_by) VALUES (?,?,?,?,?,?,?,NULL,NULL)",
+    ).run(id, input.org, input.email, input.role, hash(secret), at, expiresAt);
+    return { invitation: this.invitation(id)!, secret };
+  }
+
+  invitation(id: InvitationId): Invitation | undefined {
+    const r = this.db.query("SELECT * FROM invitations WHERE id = ?").get(id) as InvitationRow | null;
+    return r ? this.#invitation(r) : undefined;
+  }
+
+  #invitation(row: InvitationRow): Invitation {
+    return {
+      id: row.id as InvitationId, org: row.org as OrgId, email: row.email, role: row.role as OrgRole,
+      createdAt: row.created_at, expiresAt: row.expires_at, acceptedAt: row.accepted_at ?? undefined,
+    };
+  }
+
+  invitationBySecret(secret: string): Invitation | undefined {
+    const r = this.db.query("SELECT * FROM invitations WHERE secret_hash = ?").get(hash(secret)) as InvitationRow | null;
+    return r ? this.#invitation(r) : undefined;
+  }
+
+  listInvitations(org: OrgId): Page<Invitation> {
+    const rows = this.db.query("SELECT * FROM invitations WHERE org = ? ORDER BY created_at DESC").all(org) as InvitationRow[];
+    return { data: rows.map((row) => this.#invitation(row)) };
+  }
+
+  revokeInvitation(org: OrgId, id: InvitationId): boolean {
+    const result = this.db.query("DELETE FROM invitations WHERE id = ? AND org = ? AND accepted_at IS NULL").run(id, org);
+    return result.changes === 1;
+  }
+
+  acceptInvitation(id: InvitationId, user: UserId, role: OrgRole): OrgMember {
+    return this.db.transaction(() => {
+      const at = this.clock.now();
+      const updated = this.db.query(
+        "UPDATE invitations SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL",
+      ).run(at, user, id);
+      if (updated.changes !== 1) throw new Error("invitation_already_accepted");
+      const org = this.db.query("SELECT org FROM invitations WHERE id = ?").get(id) as { org: string };
+      return this.addOrgMember(org.org as OrgId, user, role);
+    })();
+  }
+
+  createLogin(input: { user: UserId; org?: OrgId; ttlMs: number }): { session: Login; secret: string } {
+    const secret = `obot_sess_${crypto.randomUUID().replace(/-/g, "")}`;
+    const id = newId("sess") as string;
+    const at = this.clock.now();
+    const expiresAt = new Date(Date.parse(at) + input.ttlMs).toISOString();
+    this.db.query(
+      "INSERT INTO login_sessions (id,user,org,secret_hash,created_at,last_seen_at,expires_at,revoked_at) VALUES (?,?,?,?,?,NULL,?,NULL)",
+    ).run(id, input.user, input.org ?? null, hash(secret), at, expiresAt);
+    return { session: this.loginSession(id)!, secret };
+  }
+
+  loginSession(id: string): Login | undefined {
+    const r = this.db.query("SELECT * FROM login_sessions WHERE id = ?").get(id) as LoginRow | null;
+    if (!r) return undefined;
+    return {
+      id: r.id, user: r.user as UserId, org: r.org ? r.org as OrgId : undefined,
+      createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? undefined, expiresAt: r.expires_at ?? undefined,
+    };
+  }
+
+  revokeSession(id: string): boolean {
+    const result = this.db.query("UPDATE login_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(this.clock.now(), id);
+    return result.changes === 1;
+  }
+
+  /** Select the organization a login acts for, without minting a new secret. */
+  setLoginOrg(id: string, org: OrgId): void {
+    this.db.query("UPDATE login_sessions SET org = ? WHERE id = ? AND revoked_at IS NULL").run(org, id);
+  }
+
+  sessionBySecret(secret: string): LoginPrincipal | undefined {
+    const r = this.db.query("SELECT * FROM login_sessions WHERE secret_hash = ?").get(hash(secret)) as LoginRow | null;
+    if (!r || r.revoked_at) return undefined;
+    const now = this.clock.now();
+    if (r.expires_at && r.expires_at <= now) return undefined;
+    const user = this.user(r.user as UserId);
+    if (!user) return undefined;
+    const org = r.org ? this.getOrg(r.org as OrgId) : undefined;
+    if (r.org && !org) return undefined;
+    const role = org ? this.orgRole(org.id, user.id) : undefined;
+    // Losing the membership ends the session: role changes and removals apply
+    // at the next request, never at token expiry.
+    if (org && !role) return undefined;
+    this.db.query("UPDATE login_sessions SET last_seen_at = ? WHERE id = ?").run(now, r.id);
+    return {
+      session: {
+        id: r.id, user: user.id, org: org?.id,
+        createdAt: r.created_at, lastSeenAt: now, expiresAt: r.expires_at ?? undefined,
+      },
+      user, org, role,
+      workspaces: org ? this.orgWorkspaces(org.id) : [],
+    };
   }
 
   close(): void {

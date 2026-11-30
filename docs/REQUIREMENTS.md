@@ -152,6 +152,14 @@ MUST unless stated otherwise. "Verified by" names the walkthrough (W*), backtest
 | OPS-5 | Metrics endpoint; OpenTelemetry propagation through ACP `_meta.traceparent` | ACP meta-propagation | W5 |
 | OPS-6 | Self-hosted single process; no third-party control plane required | owner, OpenBot self-hosted | — (deployment) |
 
+### AUTH: hosted identity and organizations
+
+| ID | Requirement | From | Verified by |
+|---|---|---|---|
+| IAM-1 | **Hosted sign-in**: with an OIDC issuer configured, the server verifies an identity token (issuer, audience, signature, expiry) and exchanges it for its own expiring session; bearer tokens remain the default when no issuer is configured | owner request, AgentConnect | W11 |
+| IAM-2 | **Organizations** own workspaces; members hold one role (owner / admin / member / viewer), the role decides the session's scopes, and an organization always keeps at least one owner | owner request, Paperclip | W11 |
+| IAM-3 | **Invitations** are single-use, expiring, addressed to one email, and accepted only by the matching identity | owner request | W11 |
+
 ### API: interface qualities
 
 | ID | Requirement | From | Verified by |

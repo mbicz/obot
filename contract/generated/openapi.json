@@ -33,6 +33,10 @@
       "description": "Needs-you lane"
     },
     {
+      "name": "auth",
+      "description": "Hosted sign-in (OIDC) and sessions"
+    },
+    {
       "name": "bootstrap",
       "description": "Onboarding and demo seed"
     },
@@ -85,6 +89,10 @@
       "description": "Task input queue"
     },
     {
+      "name": "invitations",
+      "description": "Accepting an invitation"
+    },
+    {
       "name": "knowledge",
       "description": "Read-only knowledge"
     },
@@ -103,6 +111,10 @@
     {
       "name": "notifications",
       "description": "Notification preferences"
+    },
+    {
+      "name": "orgs",
+      "description": "Organizations, members and invitations"
     },
     {
       "name": "outbox",
@@ -216,6 +228,15 @@
                         "name",
                         "email"
                       ]
+                    },
+                    "user": {
+                      "$ref": "#/components/schemas/User"
+                    },
+                    "org": {
+                      "$ref": "#/components/schemas/Org"
+                    },
+                    "role": {
+                      "$ref": "#/components/schemas/OrgRole"
                     }
                   },
                   "required": [
@@ -257,6 +278,215 @@
         ],
         "x-obot-scope": "read",
         "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/auth/config": {
+      "get": {
+        "operationId": "get_auth_config",
+        "summary": "The configured identity provider, if any",
+        "description": "The configured identity provider, if any. Open: a sign-in screen needs it.",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfig"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-1"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/auth/oidc": {
+      "post": {
+        "operationId": "post_auth_oidc",
+        "summary": "Exchange a verified OIDC ID token for a session secret",
+        "description": "Exchange a verified OIDC ID token for a session secret. Open.",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idToken": {
+                    "type": "string"
+                  },
+                  "org": {
+                    "$ref": "#/components/schemas/OrgId"
+                  }
+                },
+                "required": [
+                  "idToken"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-1"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/auth/session": {
+      "delete": {
+        "operationId": "delete_auth_session",
+        "summary": "Revoke the calling session; the secret stops working immediately",
+        "description": "Revoke the calling session; the secret stops working immediately.",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "revoked"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-1"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "write"
       }
     },
     "/v1/tokens": {
@@ -531,6 +761,1010 @@
           "API-4"
         ],
         "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs": {
+      "get": {
+        "operationId": "get_orgs",
+        "summary": "Organizations the caller belongs to; the server owner sees all",
+        "description": "Organizations the caller belongs to; the server owner sees all.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Org"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      },
+      "post": {
+        "operationId": "post_orgs",
+        "summary": "Create an organization; the caller becomes its owner",
+        "description": "Create an organization; the caller becomes its owner.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Org"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs/{id}": {
+      "get": {
+        "operationId": "get_orgs_by_id",
+        "summary": "One organization with the workspaces it shares",
+        "description": "One organization with the workspaces it shares.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Org"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      },
+      "patch": {
+        "operationId": "patch_orgs_by_id",
+        "summary": "Rename an organization or replace the workspaces it shares",
+        "description": "Rename an organization or replace the workspaces it shares.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "workspaces": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/WorkspaceId"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Org"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs/{id}/members": {
+      "get": {
+        "operationId": "get_orgs_by_id_members",
+        "summary": "Members and their roles",
+        "description": "Members and their roles.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OrgMember"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/orgs/{id}/members/{user}": {
+      "patch": {
+        "operationId": "patch_orgs_by_id_members_by_user",
+        "summary": "Change a member's role; the last owner cannot be demoted",
+        "description": "Change a member's role; the last owner cannot be demoted.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UserId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/OrgRole"
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgMember"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      },
+      "delete": {
+        "operationId": "delete_orgs_by_id_members_by_user",
+        "summary": "Remove a member; the last owner cannot be removed",
+        "description": "Remove a member; the last owner cannot be removed.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UserId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs/{id}:leave": {
+      "post": {
+        "operationId": "post_orgs_by_id_leave",
+        "summary": "Leave an organization; the last owner cannot leave",
+        "description": "Leave an organization; the last owner cannot leave.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "left": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "left"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-2"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs/{id}/invitations": {
+      "get": {
+        "operationId": "get_orgs_by_id_invitations",
+        "summary": "Open and accepted invitations",
+        "description": "Open and accepted invitations.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Invitation"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-3"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/orgs/{id}:invite": {
+      "post": {
+        "operationId": "post_orgs_by_id_invite",
+        "summary": "Invite one email; the secret and link are returned once",
+        "description": "Invite one email; the secret and link are returned once.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "$ref": "#/components/schemas/OrgRole"
+                  },
+                  "expiresInHours": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "email",
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invitation": {
+                      "$ref": "#/components/schemas/Invitation"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "invitation",
+                    "token",
+                    "link"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-3"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/orgs/{id}/invitations/{invitation}": {
+      "delete": {
+        "operationId": "delete_orgs_by_id_invitations_by_invitation",
+        "summary": "Revoke an open invitation",
+        "description": "Revoke an open invitation.",
+        "tags": [
+          "orgs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          },
+          {
+            "name": "invitation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/InvitationId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-3"
+        ],
+        "x-obot-scope": "admin",
+        "x-obot-rate-class": "write"
+      }
+    },
+    "/v1/invitations:accept": {
+      "post": {
+        "operationId": "post_invitations_accept",
+        "summary": "Accept an invitation as the signed-in identity; one use, matching email",
+        "description": "Accept an invitation as the signed-in identity; one use, matching email.",
+        "tags": [
+          "invitations"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgMember"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "IAM-3"
+        ],
+        "x-obot-scope": "read",
         "x-obot-rate-class": "write"
       }
     },
@@ -4857,7 +6091,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-12082-12158-api.ts-12076-12159-api.ts-12071-12159-api.ts-12027-12161-api.ts-11887-12162-api.ts-1203-32931-api.ts-0-32978"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-15142-15218-api.ts-15136-15219-api.ts-15131-15219-api.ts-15087-15221-api.ts-14947-15222-api.ts-1330-35991-api.ts-0-36038"
                 }
               }
             }
@@ -9318,7 +10552,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-21347-21390-api.ts-21341-21391-api.ts-21336-21391-api.ts-21274-21393-api.ts-21126-21394-api.ts-1203-32931-api.ts-0-32978"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-24407-24450-api.ts-24401-24451-api.ts-24396-24451-api.ts-24334-24453-api.ts-24186-24454-api.ts-1330-35991-api.ts-0-36038"
                 }
               }
             }
@@ -14344,8 +15578,10 @@
             "type": "string",
             "enum": [
               "owner",
-              "runner"
-            ]
+              "runner",
+              "session"
+            ],
+            "description": "`session` is a hosted login: its scopes follow the member's role."
           },
           "scopes": {
             "type": "array",
@@ -14375,6 +15611,16 @@
           },
           "lastUsedAt": {
             "$ref": "#/components/schemas/Instant"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserId",
+            "description": "Set on a session token: the user and organization it stands for."
+          },
+          "org": {
+            "$ref": "#/components/schemas/OrgId"
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole"
           }
         },
         "required": [
@@ -14415,6 +15661,164 @@
         "type": "string",
         "description": "ISO-8601 instant."
       },
+      "UserId": {
+        "$ref": "#/components/schemas/Id_usr"
+      },
+      "Id_usr": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "OrgId": {
+        "$ref": "#/components/schemas/Id_org"
+      },
+      "Id_org": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
+      },
+      "OrgRole": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "admin",
+          "member",
+          "viewer"
+        ],
+        "description": "What a member may do in an organization. Ownership is never implicit."
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UserId"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Exact issuer string from the verified token."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "lastSeenAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "issuer",
+          "subject",
+          "email",
+          "name",
+          "createdAt",
+          "lastSeenAt"
+        ],
+        "description": "A person the configured identity provider vouched for. A user exists only after a verified OIDC login; the local single-owner deployment has none."
+      },
+      "Org": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OrgId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceId"
+            },
+            "description": "Workspaces every member can reach, within the member's role."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "workspaces",
+          "createdAt"
+        ],
+        "description": "A group of people sharing workspaces. The server owner token reaches every organization; a session reaches only the one it signed in for."
+      },
+      "AuthConfig": {
+        "type": "object",
+        "properties": {
+          "local": {
+            "type": "boolean",
+            "description": "True when a bearer token works without an identity provider."
+          },
+          "oidc": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "issuer": {
+                    "type": "string"
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "domains": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "issuer",
+                  "clientId"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "local",
+          "oidc"
+        ],
+        "description": "What a hosted client needs before it redirects to the identity provider."
+      },
+      "AuthSession": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/Token"
+          },
+          "secret": {
+            "type": "string",
+            "description": "Shown once; present it as `Authorization: Bearer`."
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "org": {
+            "$ref": "#/components/schemas/Org"
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole"
+          }
+        },
+        "required": [
+          "token",
+          "secret",
+          "user"
+        ],
+        "description": "The result of exchanging a verified identity token for a session."
+      },
       "Page_Token": {
         "type": "object",
         "properties": {
@@ -14433,6 +15837,129 @@
           "data"
         ],
         "description": "Cursor page."
+      },
+      "Page_Org": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Org"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque; pass as `cursor` to get the next page. Absent on the last page."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Cursor page."
+      },
+      "Page_OrgMember": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgMember"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque; pass as `cursor` to get the next page. Absent on the last page."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Cursor page."
+      },
+      "OrgMember": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "$ref": "#/components/schemas/OrgId"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "org",
+          "user",
+          "role",
+          "createdAt"
+        ],
+        "description": "A membership and the role that decides its scopes."
+      },
+      "Page_Invitation": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque; pass as `cursor` to get the next page. Absent on the last page."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Cursor page."
+      },
+      "Invitation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/InvitationId"
+          },
+          "org": {
+            "$ref": "#/components/schemas/OrgId"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "acceptedAt": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "id",
+          "org",
+          "email",
+          "role",
+          "createdAt",
+          "expiresAt"
+        ],
+        "description": "A single-use invitation addressed to one email. The secret is shown once; the ledger keeps only its hash."
+      },
+      "InvitationId": {
+        "$ref": "#/components/schemas/Id_inv"
+      },
+      "Id_inv": {
+        "type": "string",
+        "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
       "Health": {
         "type": "object",
@@ -17417,7 +18944,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-12082-12158-api.ts-12076-12159-api.ts-12071-12159-api.ts-12027-12161-api.ts-11887-12162-api.ts-1203-32931-api.ts-0-32978": {
+      "Page_structure-api.ts-15142-15218-api.ts-15136-15219-api.ts-15131-15219-api.ts-15087-15221-api.ts-14947-15222-api.ts-1330-35991-api.ts-0-36038": {
         "type": "object",
         "properties": {
           "data": {
@@ -19378,7 +20905,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-21347-21390-api.ts-21341-21391-api.ts-21336-21391-api.ts-21274-21393-api.ts-21126-21394-api.ts-1203-32931-api.ts-0-32978": {
+      "Page_structure-api.ts-24407-24450-api.ts-24401-24451-api.ts-24396-24451-api.ts-24334-24453-api.ts-24186-24454-api.ts-1330-35991-api.ts-0-36038": {
         "type": "object",
         "properties": {
           "data": {

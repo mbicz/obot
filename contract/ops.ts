@@ -1,4 +1,5 @@
-import type { AgentId, Cost, ExportId, Instant, RunnerId, TaskId, TokenId, WebhookId, WorkspaceId } from "./primitives";
+import type { AgentId, Cost, ExportId, Instant, OrgId, RunnerId, TaskId, TokenId, UserId, WebhookId, WorkspaceId } from "./primitives";
+import type { OrgRole } from "./auth";
 
 /** Machines that host ACP agents. @req EXE-2 EXE-6 */
 export interface Runner {
@@ -53,12 +54,17 @@ export interface Health {
 export interface Token {
   id: TokenId;
   name: string;
-  kind: "owner" | "runner";
+  /** `session` is a hosted login: its scopes follow the member's role. */
+  kind: "owner" | "runner" | "session";
   scopes: TokenScope[];
   workspaces: WorkspaceId[] | "*";
   createdAt: Instant;
   expiresAt?: Instant;
   lastUsedAt?: Instant;
+  /** Set on a session token: the user and organization it stands for. */
+  user?: UserId;
+  org?: OrgId;
+  role?: OrgRole;
 }
 
 /** Agent tokens are minted per run and never listed here. */

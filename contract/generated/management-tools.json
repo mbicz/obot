@@ -11,6 +11,61 @@
       }
     },
     {
+      "name": "get_auth_config",
+      "description": "GET /v1/auth/config: The configured identity provider, if any. Open: a sign-in screen needs it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "$defs": {}
+      }
+    },
+    {
+      "name": "post_auth_oidc",
+      "description": "POST /v1/auth/oidc: Exchange a verified OIDC ID token for a session secret. Open.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "idToken": {
+                "type": "string"
+              },
+              "org": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "idToken"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_auth_session",
+      "description": "DELETE /v1/auth/session: Revoke the calling session; the secret stops working immediately.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "$defs": {}
+      }
+    },
+    {
       "name": "get_tokens",
       "description": "GET /v1/tokens: List owner and runner tokens.",
       "inputSchema": {
@@ -148,6 +203,508 @@
             "$ref": "#/$defs/Id_tok"
           }
         }
+      }
+    },
+    {
+      "name": "get_orgs",
+      "description": "GET /v1/orgs: Organizations the caller belongs to; the server owner sees all.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "$ref": "#/$defs/ListQuery"
+          }
+        },
+        "required": [],
+        "$defs": {
+          "ListQuery": {
+            "type": "object",
+            "properties": {
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            },
+            "description": "Common list query."
+          }
+        }
+      }
+    },
+    {
+      "name": "post_orgs",
+      "description": "POST /v1/orgs: Create an organization; the caller becomes its owner.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {}
+      }
+    },
+    {
+      "name": "get_orgs_by_id",
+      "description": "GET /v1/orgs/{id}: One organization with the workspaces it shares.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "patch_orgs_by_id",
+      "description": "PATCH /v1/orgs/{id}: Rename an organization or replace the workspaces it shares.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "workspaces": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/WorkspaceId"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_ws": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          },
+          "WorkspaceId": {
+            "$ref": "#/$defs/Id_ws"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_orgs_by_id_members",
+      "description": "GET /v1/orgs/{id}/members: Members and their roles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "query": {
+            "$ref": "#/$defs/ListQuery"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "ListQuery": {
+            "type": "object",
+            "properties": {
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            },
+            "description": "Common list query."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "patch_orgs_by_id_members_by_user",
+      "description": "PATCH /v1/orgs/{id}/members/{user}: Change a member's role; the last owner cannot be demoted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              },
+              "user": {
+                "$ref": "#/$defs/UserId"
+              }
+            },
+            "required": [
+              "id",
+              "user"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "$ref": "#/$defs/OrgRole"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_usr": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          },
+          "OrgRole": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member",
+              "viewer"
+            ],
+            "description": "What a member may do in an organization. Ownership is never implicit."
+          },
+          "UserId": {
+            "$ref": "#/$defs/Id_usr"
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_orgs_by_id_members_by_user",
+      "description": "DELETE /v1/orgs/{id}/members/{user}: Remove a member; the last owner cannot be removed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              },
+              "user": {
+                "$ref": "#/$defs/UserId"
+              }
+            },
+            "required": [
+              "id",
+              "user"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_usr": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          },
+          "UserId": {
+            "$ref": "#/$defs/Id_usr"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_orgs_by_id_leave",
+      "description": "POST /v1/orgs/{id}:leave: Leave an organization; the last owner cannot leave.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_orgs_by_id_invitations",
+      "description": "GET /v1/orgs/{id}/invitations: Open and accepted invitations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "query": {
+            "$ref": "#/$defs/ListQuery"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "ListQuery": {
+            "type": "object",
+            "properties": {
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            },
+            "description": "Common list query."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_orgs_by_id_invite",
+      "description": "POST /v1/orgs/{id}:invite: Invite one email; the secret and link are returned once.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "role": {
+                "$ref": "#/$defs/OrgRole"
+              },
+              "expiresInHours": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "email",
+              "role"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "$defs": {
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          },
+          "OrgRole": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member",
+              "viewer"
+            ],
+            "description": "What a member may do in an organization. Ownership is never implicit."
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_orgs_by_id_invitations_by_invitation",
+      "description": "DELETE /v1/orgs/{id}/invitations/{invitation}: Revoke an open invitation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/OrgId"
+              },
+              "invitation": {
+                "$ref": "#/$defs/InvitationId"
+              }
+            },
+            "required": [
+              "id",
+              "invitation"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_inv": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "Id_org": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "InvitationId": {
+            "$ref": "#/$defs/Id_inv"
+          },
+          "OrgId": {
+            "$ref": "#/$defs/Id_org"
+          }
+        }
+      }
+    },
+    {
+      "name": "post_invitations_accept",
+      "description": "POST /v1/invitations:accept: Accept an invitation as the signed-in identity; one use, matching email.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "token"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "$defs": {}
       }
     },
     {

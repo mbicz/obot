@@ -43,6 +43,20 @@ export interface UserConfigFile {
   port?: number;
   host?: string;
   dbPath?: string;
+  oidc?: {
+    /** Exact `iss` the provider puts in its tokens. */
+    issuer?: string;
+    /** The client (audience) this deployment registered. */
+    clientId?: string;
+    /** JWKS endpoint; discovered from the issuer when omitted. */
+    jwksUrl?: string;
+    /** Inline JWKS JSON for an air-gapped deployment. */
+    jwks?: string;
+    /** Allowed email domains, comma-separated in the environment. */
+    domains?: string[];
+    /** Session lifetime; 720 hours (30 days) when omitted. */
+    sessionHours?: number;
+  };
   provider?: ProviderId;
   smallProvider?: ProviderId;
   smallModel?: string;
@@ -79,6 +93,21 @@ export interface UserConfigFile {
   publicUrl?: string;
   /** Allow a non-loopback bind without a bearer token. */
   allowInsecure?: boolean;
+}
+
+/** Hosted OIDC sign-in, parsed from the environment or the config file. */
+export interface OidcSettings {
+  issuer: string;
+  /** The audience this deployment registered with the provider. */
+  clientId: string;
+  /** JWKS endpoint; the issuer's discovery document is read when absent. */
+  jwksUrl?: string;
+  /** Inline JWKS JSON, for an air-gapped deployment or a test. */
+  jwks?: string;
+  /** When set, only these email domains may sign in. */
+  domains?: string[];
+  /** Session lifetime in hours. */
+  sessionHours: number;
 }
 
 export interface Config {
@@ -147,6 +176,8 @@ export interface Config {
   allowInsecure: boolean;
   /** Optional 32-byte base64 vault key; otherwise a 0600 keyfile sits beside the DB. */
   vaultKey?: string;
+  /** Hosted sign-in through an OIDC identity provider. Absent means bearer tokens only. */
+  oidc?: OidcSettings;
 }
 
 const FALLBACK_MODEL = "deepseek-v4.1-flash-1017";
@@ -350,6 +381,31 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   const list = (value: string | undefined, fallback: string[]): string[] =>
     value === undefined ? fallback : value.split(",").map((s) => s.trim()).filter(Boolean);
 
+  const oidcIssuer = (env.OBOT_OIDC_ISSUER ?? user.oidc?.issuer)?.trim().replace(/\/+$/, "");
+  const oidcClientId = (env.OBOT_OIDC_CLIENT_ID ?? user.oidc?.clientId)?.trim();
+  if (Boolean(oidcIssuer) !== Boolean(oidcClientId)) {
+    throw new Error("OBOT_OIDC_ISSUER and OBOT_OIDC_CLIENT_ID must be set together");
+  }
+  if (oidcIssuer && !/^https?:\/\//.test(oidcIssuer)) {
+    throw new Error("OBOT_OIDC_ISSUER must be an http(s) URL");
+  }
+  const oidcDomains = env.OBOT_OIDC_DOMAINS !== undefined
+    ? env.OBOT_OIDC_DOMAINS.split(",").map((d) => d.trim().toLowerCase()).filter(Boolean)
+    : user.oidc?.domains?.map((d) => d.trim().toLowerCase()).filter(Boolean);
+  const oidc = oidcIssuer && oidcClientId
+    ? {
+        issuer: oidcIssuer,
+        clientId: oidcClientId,
+        jwksUrl: env.OBOT_OIDC_JWKS_URL ?? user.oidc?.jwksUrl,
+        jwks: env.OBOT_OIDC_JWKS ?? user.oidc?.jwks,
+        domains: oidcDomains?.length ? oidcDomains : undefined,
+        sessionHours: Number(env.OBOT_OIDC_SESSION_HOURS ?? user.oidc?.sessionHours ?? 720),
+      }
+    : undefined;
+  if (oidc && (!(oidc.sessionHours > 0) || oidc.sessionHours > 24 * 365)) {
+    throw new Error("OBOT_OIDC_SESSION_HOURS must be between 1 and 8760");
+  }
+
   const engage = (env.OBOT_ENGAGE ?? user.engage ?? "suggest") as Config["engage"];
   if (!["off", "suggest", "act"].includes(engage)) {
     throw new Error("OBOT_ENGAGE must be 'off', 'suggest' or 'act'");
@@ -410,5 +466,6 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     publicUrl: env.OBOT_PUBLIC_URL ?? user.publicUrl ?? undefined,
     allowInsecure: env.OBOT_ALLOW_INSECURE === "1" || Boolean(user.allowInsecure),
     vaultKey: env.OBOT_VAULT_KEY || undefined,
+    oidc,
   };
 }

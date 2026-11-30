@@ -20,8 +20,8 @@ counts come from the commands in §7. The comparison uses the product notes in
 | `site/` | 2 | 281 | landing page and static server |
 | **Total** | | **19,572** | TS/TSX only, plus the desktop shell and landing page |
 
-Contract surface: **80 requirements · 148 operations · 17 agent tools · 15
-server events · 184 schemas · 10 walkthroughs · 275 tagged elements**.
+Contract surface: **83 requirements · 163 operations · 17 agent tools · 15
+server events · 200 schemas · 11 walkthroughs · 296 tagged elements**.
 
 Server: 30 modules, SQLite migrations **v1–v19**, one process.
 
@@ -60,14 +60,14 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 | MCP JSON-RPC `/mcp` | implemented: `initialize`, `tools/list`, `tools/call` for `emit_event`, `list_sources`, `get_agent` | server, contract tools |
 | CloudEvents / webhooks | implemented: structured/binary CloudEvents, Standard Webhooks HMAC, source ingest | `app/server/index.ts`, `ambient.ts` |
 | ACP downstream | implemented: local stdio, direct ACP, CLI shell-out, completion adapter, fake | `app/server/runtime.ts` |
-| Auth | optional bearer seam only; token-management operations are not wired; no OAuth/OIDC | `config.ts`, `index.ts` |
-| Multi-tenant | not implemented; one workspace boundary, one process | schema, ledger |
+| Auth | bearer tokens and hosted OIDC sessions; every operation's scope enforced from `contract/generated/scopes.json`; organizations, roles and invitations | `config.ts`, `oidc.ts`, `access.ts`, `index.ts` |
+| Multi-tenant | organizations share a list of workspaces; members hold owner/admin/member/viewer; one process, one database | schema, ledger |
 
 ## 3. Implemented, partial, absent
 
 ### Implemented
 
-- Durable ledger and event outbox; migrations v1–v19.
+- Durable ledger and event outbox; migrations v1–v27.
 - Workspaces, agents, souls, roles, manifests, explicit rooms and DMs.
 - Chat rounds: idempotent owner input, durable replies, `@handle` routing,
   room-lead default, bounded rounds, multi-speaker parts, `chat.round`.
@@ -109,7 +109,6 @@ landing page and `Dockerfile`/`docker-compose.yml` are the deployment path.
 
 ### Absent
 
-- OAuth/OIDC, token management, multi-tenant isolation.
 - A2A delegation and AG-UI projection.
 - AHP automation channels and remote runners.
 - Kafka/Redis/NATS consumers and MCP server-push subscriptions.
@@ -145,8 +144,8 @@ durable path exists but a user-facing step or adapter is missing.
 |---|---|---|---|---|---|
 | Durable truth | SQLite ledger + outbox | internal service | service | proprietary | Conductor: tasks; AgentConnect: control plane |
 | Protocol surface | REST `/v1`, AHP, MCP, CloudEvents, ACP | internal | proprietary API (~431 ops) | proprietary | AHP: open; others proprietary |
-| Auth | optional bearer; no token API, OAuth or OIDC | unknown | account service | account | Muse: Sentinel authority |
-| Isolation | workspace boundary, one process | single repo, isolated workers | hosted service | hosted | Muse: one VM per user; AgentConnect: plane/daemon/relay |
+| Auth | bearer tokens, hosted OIDC sessions, organization roles | unknown | account service | account | Muse: Sentinel authority |
+| Isolation | organization → workspace boundary, one process | single repo, isolated workers | hosted service | hosted | Muse: one VM per user; AgentConnect: plane/daemon/relay |
 | Streaming | provider streams internally; AHP whole parts | unknown | unknown | unknown | AHP has no token delta here |
 | Autonomy | task → run → disposition; bounded loop; hybrid contract | eval gate + mandate | bot loop | routines | Paperclip: disposition/cooldown; Hermes: PR contracts |
 | Memory | ledger notes + dream cycle + optional mem0 semantic index | inline/spill/chain recall | 8 KiB essential memory | own memory + shared facts | AgentConnect: Dream; Letta: stores |
@@ -224,7 +223,8 @@ Ordered by user-story impact, not by novelty.
 5. **CI/PR observation feed.** Write task-scoped observations from CI and PR
    events so `ci-green`, `pr-approved` and `pr-merged` verify without the owner.
 6. **Auth and isolation.** Token management, OAuth/OIDC, workspace isolation,
-   optional hosted mode. Do not add this before the single-owner path is stable.
+   optional hosted mode. **Done:** hosted OIDC sessions, organizations, roles,
+   invitations and contract-derived scope enforcement.
 7. **Studio and desktop polish.** Remove `Home.tsx` and `Feed.tsx`, split the
    bundle, add a mobile/PWA target, and finish Electron packaging (icons, signed
    builds, auto-update). Keep machine configuration under Advanced.
@@ -242,10 +242,10 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 196 pass / 7,777 assertions |
-| App e2e | `bun run --cwd app e2e` | 186 checks |
+| App tests | `bun run --cwd app test` | 214 pass / 7,861 assertions |
+| App e2e | `bun run --cwd app e2e` | 219 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 181 checks |
-| Contract | `bun run gen -- --check && bun run check` | up to date; 80/148/17/10, 184 schemas |
+| Contract | `bun run gen -- --check && bun run check` | up to date; 83/163/17/11, 200 schemas |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass (host capacity permitting; a blocked run keeps the last report) |
 
 The composer fix is covered by “clears the composer when a turn is sent”. The

@@ -111,3 +111,12 @@ End-to-end journeys that use only contract operations (`METHOD /v1/…`) and age
 8. `POST /v1/workspaces` creates an `app` workspace, and `PUT /v1/workspaces/{ws}/views/{id}` adds a "Releases" board read through `GET /v1/workspaces/{ws}/views/{id}/items` (IDN-6).
 9. A soul edit lands in the config repo. `POST /v1/config:sync` validates it and activates it; a bad CEL rule would keep the previous revision (OPS-3).
 10. `POST /v1/exports` `{kind:"workspace", include:["ledger","notes","config","skills"]}` produces a backup, and `POST /v1/imports` restores it (OPS-4).
+
+## W11 · Hosted sign-in, an organization and an invitation
+
+1. `GET /v1/auth/config` returns the issuer and client id when the hosted deployment configured one; a sign-in screen uses it to redirect to the identity provider (IAM-1).
+2. `POST /v1/auth/oidc` `{idToken:"…"}` verifies issuer, audience, signature and expiry, creates the user, and returns a session secret. `GET /v1/me` then names the user and organization (IAM-1, API-4).
+3. The first session owns the organization. `PATCH /v1/orgs/{id}` `{workspaces:["ws_…"]}` shares a workspace; a member of the organization sees exactly those workspaces (IAM-2).
+4. `POST /v1/orgs/{id}:invite` `{email:"mate@…", role:"member"}` returns a single-use link. The invitee signs in with that email and `POST /v1/invitations:accept` `{token:"…"}` joins. A different email is refused and the token cannot be used twice (IAM-3).
+5. `PATCH /v1/orgs/{id}/members/{user}` `{role:"viewer"}` removes the write scope at the next request; `DELETE /v1/orgs/{id}/members/{user}` removes the member. The last owner cannot be demoted or leave (IAM-2).
+6. `DELETE /v1/auth/session` revokes the calling session (IAM-1).

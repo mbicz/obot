@@ -34,6 +34,9 @@ export type TokenId = Id<"tok">;
 export type WebhookId = Id<"wh">;
 export type ExportId = Id<"exp">;
 export type RevisionId = Id<"rev">;
+export type UserId = Id<"usr">;
+export type OrgId = Id<"org">;
+export type InvitationId = Id<"inv">;
 
 /** ISO-8601 instant. */
 export type Instant = string;

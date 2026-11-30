@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { runUiHarness } from "./ui.ts";
 import { startInferenceStub } from "./inference-stub.ts";
@@ -366,6 +366,172 @@ async function main(): Promise<void> {
   const afterRevoke = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });
   check("a revoked device token stops resolving", afterRevoke.status === 401, String(afterRevoke.status));
 
+  // 2b. A hosted deployment: OIDC sign-in, an organization and invitations.
+  // The JWKS is inline, so the provider is deterministic and offline.
+  const hostedPort = 8795;
+  const hostedApi = `http://127.0.0.1:${hostedPort}`;
+  const hostedDb = join(TMP, "hosted.db");
+  for (const f of [hostedDb, `${hostedDb}-wal`, `${hostedDb}-shm`]) rmSync(f, { force: true });
+  const hostedKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const hostedPublic = hostedKey.publicKey.export({ format: "jwk" }) as Record<string, string>;
+  const hostedJwks = JSON.stringify({ keys: [{ ...hostedPublic, kid: "hosted-1", alg: "RS256", use: "sig" }] });
+  start(["bun", "server/index.ts"], {
+    OBOT_PORT: String(hostedPort), OBOT_DB: hostedDb, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
+    OBOT_OIDC_ISSUER: "https://idp.example", OBOT_OIDC_CLIENT_ID: "obot-e2e", OBOT_OIDC_JWKS: hostedJwks,
+    OBOT_SKILLS_ROOT: join(TMP, "hosted-skills"), OBOT_SKILLS_CACHE: join(TMP, "hosted-skills-cache"),
+    ...modelEnv,
+  });
+  await waitFor(`${hostedApi}/v1/health`);
+  const hosted = async (path: string, init: RequestInit = {}, secret?: string): Promise<{ status: number; data: any }> => {
+    const headers: Record<string, string> = {
+      ...(init.body ? { "content-type": "application/json" } : {}),
+      ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+    };
+    const res = await fetch(`${hostedApi}${path}`, { ...init, headers });
+    let data: any;
+    try {
+      data = await res.json();
+    } catch {
+      data = undefined;
+    }
+    return { status: res.status, data };
+  };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const identityToken = (email: string, subject: string, overrides: Record<string, unknown> = {}): string => {
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "hosted-1" })).toString("base64url");
+    const body = Buffer.from(JSON.stringify({
+      iss: "https://idp.example", aud: "obot-e2e", sub: subject, email, email_verified: true,
+      name: email.split("@")[0], iat: nowSec, exp: nowSec + 3600, ...overrides,
+    })).toString("base64url");
+    const signature = createSign("RSA-SHA256").update(`${header}.${body}`).sign(hostedKey.privateKey).toString("base64url");
+    return `${header}.${body}.${signature}`;
+  };
+
+  const hostedConfig = await hosted("/v1/auth/config");
+  check("hosted sign-in advertises its issuer",
+    hostedConfig.data.oidc?.issuer === "https://idp.example" && hostedConfig.data.oidc?.clientId === "obot-e2e"
+      && hostedConfig.data.local === false, JSON.stringify(hostedConfig.data));
+  const anonymousOrgs = await hosted("/v1/orgs");
+  check("a hosted deployment never falls back to the local owner", anonymousOrgs.status === 401, String(anonymousOrgs.status));
+  const wrongAudience = await hosted("/v1/auth/oidc", {
+    method: "POST", body: JSON.stringify({ idToken: identityToken("owner@example.com", "owner-1", { aud: "someone-else" }) }),
+  });
+  check("an identity token for another audience is refused",
+    wrongAudience.status === 401 && wrongAudience.data.detail?.reason === "audience_mismatch", JSON.stringify(wrongAudience.data));
+
+  const ownerLogin = await hosted("/v1/auth/oidc", {
+    method: "POST", body: JSON.stringify({ idToken: identityToken("owner@example.com", "owner-1") }),
+  });
+  check("a verified identity token yields an owner session",
+    ownerLogin.status === 201 && ownerLogin.data.role === "owner" && String(ownerLogin.data.secret).startsWith("obot_sess_"),
+    JSON.stringify(ownerLogin.data).slice(0, 200));
+  const ownerSecret: string = ownerLogin.data.secret;
+  const hostedOrg = ownerLogin.data.org.id;
+  check("the first sign-in creates the organization", /^org_/.test(hostedOrg) && ownerLogin.data.user.email === "owner@example.com");
+  const hostedMe = await hosted("/v1/me", {}, ownerSecret);
+  check("the session names its user", hostedMe.data.user?.email === "owner@example.com" && hostedMe.data.role === "owner");
+  const hostedOrgs = await hosted("/v1/orgs", {}, ownerSecret);
+  check("the session lists its organization", hostedOrgs.data.data.some((org: any) => org.id === hostedOrg));
+  const hostedWs = await hosted("/v1/workspaces", {
+    method: "POST", body: JSON.stringify({ name: "Hosted E2E", kind: "app" }),
+  }, ownerSecret);
+  check("an organization owner creates a workspace", hostedWs.status === 201, String(hostedWs.status));
+  const hostedList = await hosted("/v1/workspaces", {}, ownerSecret);
+  check("the workspace is shared by the organization", hostedList.data.data.some((workspace: any) => workspace.id === hostedWs.data.id));
+
+  const mateLogin = await hosted("/v1/auth/oidc", {
+    method: "POST", body: JSON.stringify({ idToken: identityToken("mate@example.com", "mate-1") }),
+  });
+  check("a sign-in without a membership gets no organization", mateLogin.status === 201 && !mateLogin.data.org,
+    JSON.stringify(mateLogin.data).slice(0, 160));
+  const mateId: string = mateLogin.data.user.id;
+  let mateSecret: string = mateLogin.data.secret;
+  const mateBefore = await hosted("/v1/workspaces", {}, mateSecret);
+  check("a non-member sees none of the organization's workspaces", mateBefore.data.data.length === 0);
+  const mateCreates = await hosted("/v1/workspaces", {
+    method: "POST", body: JSON.stringify({ name: "Should Fail", kind: "app" }),
+  }, mateSecret);
+  check("a member role cannot create a workspace", mateCreates.status === 403, String(mateCreates.status));
+
+  const invited = await hosted(`/v1/orgs/${hostedOrg}:invite`, {
+    method: "POST", body: JSON.stringify({ email: "mate@example.com", role: "member" }),
+  }, ownerSecret);
+  check("an invitation returns a one-time secret",
+    invited.status === 201 && String(invited.data.token).startsWith("invite_") && invited.data.invitation.email === "mate@example.com",
+    JSON.stringify(invited.data).slice(0, 160));
+  const inviteToken: string = invited.data.token;
+  const invitations = await hosted(`/v1/orgs/${hostedOrg}/invitations`, {}, ownerSecret);
+  check("the open invitation is listed", invitations.data.data.some((row: any) => row.id === invited.data.invitation.id));
+
+  const strangerLogin = await hosted("/v1/auth/oidc", {
+    method: "POST", body: JSON.stringify({ idToken: identityToken("stranger@example.com", "stranger-1") }),
+  });
+  const strangerAccept = await hosted("/v1/invitations:accept", {
+    method: "POST", body: JSON.stringify({ token: inviteToken }),
+  }, strangerLogin.data.secret);
+  check("an invitation cannot be accepted by another email", strangerAccept.status === 403, String(strangerAccept.status));
+
+  const mateAccepts = await hosted("/v1/invitations:accept", {
+    method: "POST", body: JSON.stringify({ token: inviteToken }),
+  }, mateSecret);
+  check("the invitee joins with the invited role", mateAccepts.status === 200 && mateAccepts.data.role === "member", `${mateAccepts.status} ${JSON.stringify(mateAccepts.data).slice(0, 200)}`);
+  const mateAfter = await hosted("/v1/workspaces", {}, mateSecret);
+  check("joining selects the organization for the session",
+    mateAfter.data.data.some((workspace: any) => workspace.id === hostedWs.data.id));
+  const mateRoom = await hosted("/v1/rooms", {
+    method: "POST", body: JSON.stringify({ workspace: hostedWs.data.id, name: "Mate room", members: [hostedWs.data.coordinator] }),
+  }, mateSecret);
+  check("a member writes inside the shared workspace", mateRoom.status === 201, String(mateRoom.status));
+
+  const demoted = await hosted(`/v1/orgs/${hostedOrg}/members/${mateId}`, {
+    method: "PATCH", body: JSON.stringify({ role: "viewer" }),
+  }, ownerSecret);
+  check("a member is demoted to viewer", demoted.status === 200 && demoted.data.role === "viewer");
+  const mateWrites = await hosted("/v1/rooms", {
+    method: "POST", body: JSON.stringify({ workspace: hostedWs.data.id, name: "Nope", members: [hostedWs.data.coordinator] }),
+  }, mateSecret);
+  check("a viewer cannot write at the next request", mateWrites.status === 403, String(mateWrites.status));
+  const mateReads = await hosted("/v1/workspaces", {}, mateSecret);
+  check("a viewer still reads", mateReads.status === 200);
+  const lastOwner = await hosted(`/v1/orgs/${hostedOrg}:leave`, { method: "POST", body: "{}" }, ownerSecret);
+  check("the last owner cannot leave", lastOwner.status === 400, String(lastOwner.status));
+
+  const promoted = await hosted(`/v1/orgs/${hostedOrg}/members/${mateId}`, {
+    method: "PATCH", body: JSON.stringify({ role: "admin" }),
+  }, ownerSecret);
+  check("an owner promotes a member to admin", promoted.status === 200 && promoted.data.role === "admin");
+  const renamed = await hosted(`/v1/orgs/${hostedOrg}`, {
+    method: "PATCH", body: JSON.stringify({ name: "Hosted Renamed" }),
+  }, mateSecret);
+  check("an admin renames the organization", renamed.status === 200 && renamed.data.name === "Hosted Renamed");
+
+  const removedMember = await hosted(`/v1/orgs/${hostedOrg}/members/${mateId}`, { method: "DELETE" }, ownerSecret);
+  check("an owner removes a member", removedMember.status === 200 && removedMember.data.removed === true);
+  const mateGone = await hosted("/v1/workspaces", {}, mateSecret);
+  check("a removed member's session stops resolving", mateGone.status === 401, String(mateGone.status));
+
+  const mateAgain = await hosted("/v1/auth/oidc", {
+    method: "POST", body: JSON.stringify({ idToken: identityToken("mate@example.com", "mate-1") }),
+  });
+  mateSecret = mateAgain.data.secret;
+  const reusedInvite = await hosted("/v1/invitations:accept", {
+    method: "POST", body: JSON.stringify({ token: inviteToken }),
+  }, mateSecret);
+  check("an invitation cannot be used twice", reusedInvite.status === 400, String(reusedInvite.status));
+  const mateOwn = await hosted("/v1/orgs", {
+    method: "POST", body: JSON.stringify({ name: "Mate Org" }),
+  }, mateSecret);
+  check("a user with no membership creates their own organization",
+    mateOwn.status === 201 && mateOwn.data.name === "Mate Org", String(mateOwn.status));
+  const mateOwns = await hosted("/v1/orgs", {}, mateSecret);
+  check("creating an organization selects it and makes the caller its owner",
+    mateOwns.data.data.length === 1 && mateOwns.data.data[0].id === mateOwn.data.id);
+
+  const revokedSession = await hosted("/v1/auth/session", { method: "DELETE" }, ownerSecret);
+  check("a session can revoke itself", revokedSession.status === 200 && revokedSession.data.revoked === true);
+  const afterLogout = await hosted("/v1/orgs", {}, ownerSecret);
+  check("a revoked session stops resolving", afterLogout.status === 401, String(afterLogout.status));
+
   const guard = Bun.spawn(["bun", "server/index.ts"], {
     cwd: APP_DIR,
     env: {
@@ -465,6 +631,16 @@ async function main(): Promise<void> {
     headers: { authorization: `Bearer ${readToken.data.secret}` },
   });
   check("the secrets scope is required for the vault", forbiddenSecrets.status === 403, String(forbiddenSecrets.status));
+  const readOnlyWrite = await fetch(`${api}/v1/workspaces`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${readToken.data.secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ name: "Read-only write", kind: "app" }),
+  });
+  check("a read-only token cannot write", readOnlyWrite.status === 403, String(readOnlyWrite.status));
+  const readOnlyList = await fetch(`${api}/v1/workspaces`, {
+    headers: { authorization: `Bearer ${readToken.data.secret}` },
+  });
+  check("a read-only token can still read", readOnlyList.status === 200, String(readOnlyList.status));
 
   // 3b. onboarding can seed a complete demo workspace.
   const demo = await post("/v1/bootstrap", { name: "Demo E2E", demo: true });

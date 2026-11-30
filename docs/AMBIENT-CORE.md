@@ -448,7 +448,7 @@ Measured results on 2026-11-20:
   reset it to the default profile, create a bot, save an explicit event subscription, save
   injected skills in the manifest, create a child, and create a schedule and task through
   the Management API.
-- Contract: typecheck, check (80 requirements / 143 operations, 180 schemas), generated-file check, and
+- Contract: typecheck, check (83 requirements / 163 operations, 200 schemas), generated-file check, and
   Redocly lint pass.
 
 Real external checks:

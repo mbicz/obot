@@ -12,6 +12,7 @@ export type * from "./intake";
 export type * from "./work";
 export type * from "./context";
 export type * from "./authority";
+export type * from "./auth";
 export type * from "./people";
 export type * from "./ops";
 export type * from "./events";

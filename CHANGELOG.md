@@ -7,6 +7,16 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ### Added
 
+- Hosted sign-in: `POST /v1/auth/oidc` verifies an OIDC identity token against
+  the provider's JWKS and returns an expiring session; `GET /v1/auth/config`
+  feeds a sign-in screen and `DELETE /v1/auth/session` revokes.
+- Organizations, roles and invitations: members hold owner/admin/member/viewer,
+  the role decides the session's scopes, workspaces are shared by the
+  organization, and a single-use invitation joins a matching email.
+- Every operation's documented scope is now enforced from
+  `contract/generated/scopes.json`; read-only tokens and viewer sessions can no
+  longer write.
+
 - `POST /v1/skills:record` records a finished run into a skill bundle: the
   transcript becomes the steps and the disposition the result, written through
   the normal skills root with commit history and archival.
@@ -34,6 +44,12 @@ the project aims at semantic versioning once 1.0 is tagged.
   `create_intent`, `ask`, `say`, `reply`, `act`.
 - `report` stores one durable disposition per run and the supervisor applies it
   before parsing text. `reply` queues a durable channel delivery.
+
+### Fixed
+
+- Global-path detection treats `:verb` suffixes as sub-paths, so
+  `/v1/orgs/{id}:invite` and `/v1/skills:record` are reachable by a
+  workspace-scoped token.
 
 ### Fixed
 

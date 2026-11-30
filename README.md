@@ -130,11 +130,11 @@ bun run --cwd app/studio e2e
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **196 app tests / 7,777 assertions**, **186 app e2e checks**, **181
-Studio e2e checks**, contract clean at **80 requirements · 148 operations · 17
-agent tools · 275 tagged elements**. DeepSeek eval: **6/6** scenarios; the
+Current results: **214 app tests / 7,861 assertions**, **219 app e2e checks**, **181
+Studio e2e checks**, contract clean at **83 requirements · 163 operations · 17
+agent tools · 296 tagged elements**. DeepSeek eval: **6/6** scenarios; the
 matrix spans **4 models × 7 scenarios** (`app/eval/matrix.ts`). Overall
-completion: **94.0 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
+completion: **96.0 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
 
 ## Configuration
 
@@ -212,7 +212,7 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 | [`docs/AMBIENT-CORE.md`](docs/AMBIENT-CORE.md) | ports/adapters, invariants, configuration, verification |
 | [`docs/API-BOUNDARIES.md`](docs/API-BOUNDARIES.md) | the two wire APIs, standards map, one-way doors |
 | [`docs/FRONTEND.md`](docs/FRONTEND.md) | the Studio console and its verification |
-| [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | 80 requirements distilled from the prior art |
+| [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | 83 requirements distilled from the prior art |
 | [`contract/`](contract) | typed API contract, OpenAPI, MCP schemas |
 | [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | generated reference |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | decision trail |

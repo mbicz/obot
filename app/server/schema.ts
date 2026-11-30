@@ -801,6 +801,71 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);
     `,
   },
+  {
+    version: 27,
+    name: "hosted-identity",
+    sql: `
+      -- People who proved an identity through the configured OIDC provider.
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS users_identity ON users(issuer, subject);
+      CREATE INDEX IF NOT EXISTS users_email ON users(email);
+
+      -- An organization shares a set of workspaces between members.
+      CREATE TABLE IF NOT EXISTS orgs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS org_members (
+        org TEXT NOT NULL,
+        user TEXT NOT NULL,
+        role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (org, user)
+      );
+      CREATE TABLE IF NOT EXISTS org_workspaces (
+        org TEXT NOT NULL,
+        workspace TEXT NOT NULL,
+        PRIMARY KEY (org, workspace)
+      );
+      -- One workspace belongs to at most one organization.
+      CREATE UNIQUE INDEX IF NOT EXISTS org_workspace_owner ON org_workspaces(workspace);
+      -- One-use invitations. Only the hash of the secret is stored.
+      CREATE TABLE IF NOT EXISTS invitations (
+        id TEXT PRIMARY KEY,
+        org TEXT NOT NULL,
+        email TEXT NOT NULL,
+        role TEXT NOT NULL,
+        secret_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        accepted_at TEXT,
+        accepted_by TEXT
+      );
+      CREATE INDEX IF NOT EXISTS invitations_org ON invitations(org);
+      -- A browser or device session: the secret hashes to a row, and scopes
+      -- follow the member's current role rather than a snapshot.
+      CREATE TABLE IF NOT EXISTS login_sessions (
+        id TEXT PRIMARY KEY,
+        user TEXT NOT NULL,
+        org TEXT,
+        secret_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        expires_at TEXT,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS login_sessions_hash ON login_sessions(secret_hash);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

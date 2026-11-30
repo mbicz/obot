@@ -5,6 +5,7 @@
  *  - generated/management-tools.json     MCP tools mirroring every operation     (API-6)
  *  - generated/runner-protocol.json      JSON Schema of the remote runner wire   (EXE-2)
  *  - generated/deployment.schema.json    JSON Schema of the server config        (OPS-6)
+ *  - generated/scopes.json               Scope required by every operation       (API-4)
  *  - ../docs/API-REFERENCE.md            human reference with requirement tags   (API-7)
  * `bun gen.ts --check` exits 1 if any committed output is stale.
  */
@@ -123,6 +124,7 @@ const AREAS: Record<string, string> = {
   credentials: "Secrets vault (references only)", feed: "Ambient feed", attention: "Needs-you lane", outbox: "Outbound deliveries",
   notifications: "Notification preferences", usage: "Cost and budgets", exports: "Backups", imports: "Restores", stream: "Server-sent events",
   webhooks: "Outbound webhooks",
+  auth: "Hosted sign-in (OIDC) and sessions", orgs: "Organizations, members and invitations", invitations: "Accepting an invitation",
 };
 
 // ── OpenAPI ──────────────────────────────────────────────────────────────
@@ -265,12 +267,16 @@ const md = [
 // ── write or check ───────────────────────────────────────────────────────
 const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
 const wire = { $schema: "https://json-schema.org/draft/2020-12/schema", oneOf: [{ $ref: "#/$defs/RunnerToServer" }, { $ref: "#/$defs/ServerToRunner" }] };
+// The server enforces the documented scope for every route from this map, so a
+// new operation cannot ship with a scope that only exists in prose.
+const scopeMap = Object.fromEntries(ops.map((o) => [o.name, o.scope!]));
 const outputs: Array<[string, string]> = [
   [join(here, "generated/openapi.json"), json(openapi)],
   [join(here, "generated/agent-tools.json"), json({ tools: agentToolList })],
   [join(here, "generated/management-tools.json"), json({ tools: managementTools })],
   [join(here, "generated/runner-protocol.json"), json(selfContained(wire, { $defs: {} }))],
   [join(here, "generated/deployment.schema.json"), json(selfContained({ $ref: "#/components/schemas/Deployment" }, { $schema: "https://json-schema.org/draft/2020-12/schema" }))],
+  [join(here, "generated/scopes.json"), json({ scopes: scopeMap })],
   [join(here, "../docs/API-REFERENCE.md"), md],
 ];
 mkdirSync(join(here, "generated"), { recursive: true });
