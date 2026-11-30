@@ -334,6 +334,35 @@ describe("room presence and membership", () => {
   });
 });
 
+describe("idempotent writes", () => {
+  test("the same key replays the same response and a different body conflicts", () => {
+    const ledger = ledgerFor(tmp());
+    const principal = "tok_1";
+    const key = "key-abc";
+    expect(ledger.idempotentRecord(principal, key)).toBeUndefined();
+
+    ledger.rememberIdempotent(principal, key, "hash-a", 201, JSON.stringify({ id: "ent_1" }));
+    expect(ledger.idempotentRecord(principal, key)).toEqual({
+      fingerprint: "hash-a", status: 201, body: JSON.stringify({ id: "ent_1" }),
+    });
+    // The same key under another principal is a different request.
+    expect(ledger.idempotentRecord("tok_2", key)).toBeUndefined();
+    // A second write with the same key keeps the first response.
+    ledger.rememberIdempotent(principal, key, "hash-b", 500, "{}");
+    expect(ledger.idempotentRecord(principal, key)?.fingerprint).toBe("hash-a");
+  });
+
+  test("keys outside the 72 hour window are dropped so the table cannot grow forever", () => {
+    const ledger = ledgerFor(tmp());
+    const old = "2026-11-01T00:00:00.000Z";
+    ledger.rememberIdempotent("tok_1", "stale", "h", 200, "{}", old);
+    expect(ledger.idempotentRecord("tok_1", "stale")).toBeDefined();
+    ledger.rememberIdempotent("tok_1", "fresh", "h", 200, "{}", "2026-11-29T00:00:00.000Z");
+    expect(ledger.idempotentRecord("tok_1", "stale")).toBeUndefined();
+    expect(ledger.idempotentRecord("tok_1", "fresh")).toBeDefined();
+  });
+});
+
 describe("outbox", () => {
   const event = (seq: number): ServerEvent => ({
     type: "task.updated", seq: seq as ServerEvent["seq"], task: { id: "tsk_1" } as never,
@@ -448,13 +477,13 @@ describe("ledger contract", () => {
   test("migrations are versioned, idempotent and expose the durable tables", () => {
     const dir = tmp();
     const ledger = ledgerFor(dir);
-    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    expect(ledger.migrations).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     const second = new Ledger(config(dir), config(dir).dbPath);
     expect(second.migrations).toEqual([]);
     second.close();
     const tables = ledger.db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
     const names = tables.map((t) => t.name);
-    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials", "spend", "webhooks", "deliveries", "prefs"]) {
+    for (const name of ["agents", "roles", "tasks", "runs", "sessions", "inputs", "commands", "triggers", "firings", "attention", "notes", "grants", "actions", "events", "feed_items", "transcripts", "ahp_turns", "ahp_actions", "agent_surfaces", "rooms", "note_versions", "consolidations", "tokens", "exports", "channel_links", "credentials", "spend", "webhooks", "deliveries", "prefs", "idempotency"]) {
       expect(names).toContain(name);
     }
   });

@@ -684,6 +684,35 @@ async function main(): Promise<void> {
     receiver.stop(true);
   }
 
+  // ───────── idempotent writes ─────────
+  // One key, one effect: a retried POST replays the stored response, and the
+  // same key with a different body is refused instead of writing twice.
+  const idemHeaders = { "content-type": "application/json", "idempotency-key": `e2e-${nonce}` };
+  const firstWrite = await postRaw("/v1/entries", {
+    workspace: ws.id, kind: "observation", text: "IDEM observation", scope: { kind: "workspace" },
+  }, idemHeaders);
+  check("a keyed write succeeds once", firstWrite.status === 201 && Boolean(firstWrite.data.id), String(firstWrite.status));
+  const replayRes = await fetch(`${api}/v1/entries`, {
+    method: "POST", headers: idemHeaders,
+    body: JSON.stringify({ workspace: ws.id, kind: "observation", text: "IDEM observation", scope: { kind: "workspace" } }),
+  });
+  const replayBody = await replayRes.json() as { id: string };
+  check("a retried keyed write replays the stored response",
+    replayRes.status === 201 && replayBody.id === firstWrite.data.id && replayRes.headers.get("idempotency-replayed") === "true",
+    `status=${replayRes.status} replay=${replayRes.headers.get("idempotency-replayed")}`);
+  // Read forward from the written seq so a second effect would be visible.
+  const idemEntries = await get(`/v1/entries?workspace=${ws.id}&after=${firstWrite.data.seq - 1}`);
+  check("the retried write produced exactly one entry",
+    idemEntries.data.filter((entry: any) => JSON.stringify(entry.body ?? entry.digest).includes("IDEM observation")).length === 1,
+    `count=${idemEntries.data.length}`);
+  const reused = await fetch(`${api}/v1/entries`, {
+    method: "POST", headers: idemHeaders,
+    body: JSON.stringify({ workspace: ws.id, kind: "observation", text: "IDEM other body", scope: { kind: "workspace" } }),
+  });
+  const reusedBody = await reused.json() as { code?: string };
+  check("the same key with a different body is a conflict",
+    reused.status === 409 && reusedBody.code === "idempotency_mismatch", `status=${reused.status} code=${reusedBody.code}`);
+
   const observation = await post("/v1/entries", {
     workspace: ws.id, kind: "observation", text: "E2E observation", scope: { kind: "workspace" },
   });

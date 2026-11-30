@@ -1,5 +1,5 @@
 import { activeModel, loadConfig } from "./config.ts";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
 import { makeProviders } from "./providers.ts";
 import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
@@ -636,10 +636,51 @@ async function route(req: Request, server: Server<AhpSocketData>): Promise<Respo
     authPath === "/v1/pairings/accept" || authPath === "/.well-known/obot.json";
   const auth = openPath ? undefined : authorize(req, url);
   if (auth && !auth.ok) return apiError("unauthorized", "Missing or invalid bearer token", 401);
-  const path = url.pathname;
   const method = req.method;
 
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+
+  // A write carrying an Idempotency-Key runs once. A retry of a request that
+  // already succeeded replays the stored response; the same key with a
+  // different body is a conflict, never a second effect.
+  const idemKey = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE"
+    ? req.headers.get("idempotency-key")?.trim() || undefined
+    : undefined;
+  if (idemKey) {
+    const principal = auth?.token?.id ?? "anonymous";
+    const fingerprint = createHash("sha256")
+      .update(`${method} ${url.pathname}${url.search}`)
+      .update(await req.clone().text())
+      .digest("hex");
+    const recorded = ledger.idempotentRecord(principal, idemKey);
+    if (recorded) {
+      if (recorded.fingerprint !== fingerprint) {
+        return apiError("idempotency_mismatch", "This Idempotency-Key was used for a different request", 409);
+      }
+      return new Response(recorded.body, {
+        status: recorded.status,
+        headers: { "content-type": "application/json; charset=utf-8", ...CORS, "idempotency-replayed": "true" },
+      });
+    }
+    const response = await serve(req, server, url, auth);
+    if (response && response.status < 500 && !response.headers.get("content-type")?.includes("text/event-stream")) {
+      const body = await response.clone().text();
+      if (body.length <= 256_000) ledger.rememberIdempotent(principal, idemKey, fingerprint, response.status, body);
+    }
+    return response;
+  }
+
+  return serve(req, server, url, auth);
+}
+
+async function serve(
+  req: Request,
+  server: Server<AhpSocketData>,
+  url: URL,
+  auth: { ok: boolean; token?: Token } | undefined,
+): Promise<Response | undefined> {
+  const path = url.pathname;
+  const method = req.method;
 
   // ───────── AHP session API ─────────
   // Management stays on /v1; AHP owns shared session state over WebSocket.

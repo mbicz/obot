@@ -668,6 +668,24 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 23,
+    name: "idempotency-keys",
+    sql: `
+      -- One row per (principal, Idempotency-Key). The stored response is
+      -- replayed verbatim, so a retried write cannot run twice.
+      CREATE TABLE IF NOT EXISTS idempotency (
+        principal TEXT NOT NULL,
+        key TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        status INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (principal, key)
+      );
+      CREATE INDEX IF NOT EXISTS idempotency_at ON idempotency (at);
+    `,
+  },
 ];
 
 export function migrate(db: Database): number[] {

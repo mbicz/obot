@@ -2309,6 +2309,33 @@ export class Ledger {
     return this.deliveryById(id);
   }
 
+  // ───────── idempotent writes ─────────
+
+  /** The recorded response for a key, or undefined when the key is new. */
+  idempotentRecord(principal: string, key: string): { fingerprint: string; status: number; body: string } | undefined {
+    const row = this.db.query("SELECT fingerprint,status,body FROM idempotency WHERE principal = ? AND key = ?")
+      .get(principal, key) as { fingerprint: string; status: number; body: string } | null;
+    return row ?? undefined;
+  }
+
+  /** Remember a successful response. Keys older than the contract window are dropped first. */
+  rememberIdempotent(
+    principal: string,
+    key: string,
+    fingerprint: string,
+    status: number,
+    body: string,
+    at: Instant = now(),
+  ): void {
+    // The contract keeps keys for 72 hours; older rows are dropped on write.
+    const cutoff = new Date(Date.parse(at) - 72 * 60 * 60 * 1000).toISOString();
+    this.db.query("DELETE FROM idempotency WHERE at < ?").run(cutoff);
+    this.db.query(
+      "INSERT INTO idempotency (principal,key,fingerprint,status,body,at) VALUES (?,?,?,?,?,?) " +
+      "ON CONFLICT(principal,key) DO NOTHING",
+    ).run(principal, key, fingerprint, status, body, at);
+  }
+
   // ───────── owner notification preferences ─────────
 
   prefs<T>(key: string): T | undefined {

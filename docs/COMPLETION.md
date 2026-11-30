@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-29: 84.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-29: 85.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -25,7 +25,7 @@ engineering and a few contract operations.
 | 1 | `domain.ts` imports no I/O and no adapter | ✅ | `head app/server/domain.ts`; type-only contract import |
 | 2 | Every state change appends a ledger entry/event | ✅ | `ledger.ts`; event outbox; e2e `entry.appended` |
 | 3 | Migrations apply from empty and from v1..N | ✅ | `schema.ts`; `core.test.ts` migration test |
-| 4 | Every write accepts `Idempotency-Key` | ◐ | Chat uses message ids; other POSTs do not yet |
+| 4 | Every write accepts `Idempotency-Key` | ✅ | Generic wrapper around every POST/PUT/PATCH/DELETE: same key + same body replays the stored response with `idempotency-replayed: true`, same key + different body is 409 `idempotency_mismatch`; keys kept 72h per the contract; migration 23; unit and app e2e |
 | 5 | Every contract list returns `Page<T>` | ✅ | `contract/api.ts`; handlers return `{data,cursor}` |
 | 6 | Every route returns a stable typed error code | ✅ | `contract/errors.ts`; `apiError()` |
 | 7 | A workspace id cannot read another workspace | ◐ | Ledger scoping exists; no adversarial test |
@@ -146,8 +146,8 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 122 tests / 7,355 assertions |
-| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 124 checks |
+| 85 | Deterministic unit test per service | ✅ | 124 tests / 7,363 assertions |
+| 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 128 checks |
 | 87 | Studio e2e covers every page | ◐ | 163 checks; every page in the outage sweep |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ☐ | No benchmark |
@@ -160,7 +160,7 @@ engineering and a few contract operations.
 | 91 | README quick start works from a clean clone | ✅ | Desktop, Docker, source paths |
 | 92 | Deployment guide covers every mode | ✅ | `docs/DEPLOYMENT.md` |
 | 93 | Native plan and threat model | ✅ | `docs/NATIVE-APP.md` |
-| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–108 |
+| 94 | ADR for every irreversible choice | ✅ | `docs/DECISIONS.md` 1–109 |
 | 95 | License, security policy, contributing | ✅ | MIT; `SECURITY.md`; `CONTRIBUTING.md` |
 | 96 | Versioned release and changelog | ✅ | `0.10.0` in all packages and `version.ts`; `/v1/health` and `/` report it; `v0.10.0` tag |
 | 97 | Telemetry is opt-in and documented | ✅ | `SECURITY.md` § Telemetry: none by design |
