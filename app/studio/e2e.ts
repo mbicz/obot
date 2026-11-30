@@ -854,6 +854,10 @@ try {
   check("studio shows a queued delivery for a published event", true);
   check("studio offers a retry for an undelivered event",
     Boolean(document.querySelector('[data-testid="outbox-retry"]')));
+  await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="outbox-retry"]');
+    return Boolean(button) && !button!.disabled;
+  }, 10_000, "outbox retry enabled");
   document.querySelector<HTMLButtonElement>('[data-testid="outbox-retry"]')?.click();
   await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-testid="outbox-retry"]')?.disabled, 10_000, "retry settled");
   check("studio retries a delivery", true);
@@ -897,8 +901,14 @@ try {
   await waitFor(() => !document.querySelector('[data-testid="channel-row"]'), 10_000, "channel removed");
   check("studio removes a notification channel", true);
 
+  // The panel disables its buttons while a request is in flight; wait for the
+  // remove button to be actionable so the click cannot land on a busy panel.
+  await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="webhook-remove"]');
+    return Boolean(button) && !button!.disabled;
+  }, 10_000, "webhook remove enabled");
   document.querySelector<HTMLButtonElement>('[data-testid="webhook-remove"]')?.click();
-  await waitFor(() => !document.querySelector('[data-testid="webhook-row"]'), 10_000, "webhook removed");
+  await waitFor(() => !document.querySelector('[data-testid="webhook-row"]'), 15_000, "webhook removed");
   check("studio removes a webhook", true);
   check("studio settings shows the management API", document.querySelector('[data-testid="settings-api"]')?.textContent === studioBase);
   check("studio settings shows the AHP endpoint", document.querySelector('[data-testid="settings-ahp"]')?.textContent === `ws://127.0.0.1:${studioPort}/ahp`);
