@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 89.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 89.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -93,7 +93,7 @@ engineering and a few contract operations.
 | 49 | Ask sessions: fresh DM with a title | ✅ | `new-ask`; chat-service DM routing |
 | 50 | History, feed and SSE replay by seq | ✅ | e2e `after=` and `Last-Event-ID` |
 
-## F. Studio and desktop (10.0 / 10)
+## F. Studio and desktop (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -138,7 +138,7 @@ engineering and a few contract operations.
 | 79 | Credentials store, encrypted at rest | ✅ | AES-256-GCM vault (`vault.ts`), migration 20, `/v1/credentials`; plaintext never in SQLite; unit and e2e |
 | 80 | Server identity key in the OS keychain | ✅ | `app/server/keychain.ts`: macOS `security`, Linux `secret-tool`, 0600 file fallback, one entry per database digest; the ledger keeps only the public half and a legacy plaintext key is migrated on boot; a missing key stops boot instead of silently rotating; `OBOT_KEYCHAIN=file` for tests; unit and app e2e |
 
-## I. Contract and verification (8.0 / 10)
+## I. Contract and verification (8.5 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
