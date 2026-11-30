@@ -1,5 +1,6 @@
 import { activeModel, loadConfig } from "./config.ts";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { dirname, join } from "node:path";
 import { COORDINATOR_ID, Ledger, hash, newId } from "./ledger.ts";
 import { makeProviders } from "./providers.ts";
 import { ChatService, IdempotencyMismatch, TurnCancelled, type ChatCommand } from "./chat-service.ts";
@@ -15,6 +16,7 @@ import { ChatStreamHub, type StreamDelta } from "./stream.ts";
 import { ChannelRouter } from "./channels.ts";
 import { contextEnvelope, contextObservation, genericItems, loadPlugins } from "./plugin.ts";
 import { PairingError, PairingService } from "./pairing.ts";
+import { openKeychain } from "./keychain.ts";
 import { discoveryRecord } from "./discovery.ts";
 import {
   SealedChannel, parseSealedRequest, parseWireFrame, type SealedReply, type SealedRequest,
@@ -44,8 +46,18 @@ if (!loopback && !cfg.token && !cfg.allowInsecure) {
   process.exit(1);
 }
 const ledger = new Ledger(cfg, cfg.dbPath);
+// The identity private key lives in the OS keychain (or a 0600 file beside the
+// database), never in the ledger file: a copied database must not be enough to
+// impersonate this server.
+const keychain = openKeychain({
+  service: "obot",
+  file: join(dirname(cfg.dbPath), "identity.key"),
+});
 const pairings = new PairingService(ledger, {
   publicUrl: cfg.publicUrl ?? `http://127.0.0.1:${cfg.port}`,
+  keychain,
+  // One entry per database, so two servers on one host never share an identity.
+  identityAccount: `server-identity:${createHash("sha256").update(cfg.dbPath).digest("hex").slice(0, 16)}`,
 });
 // The accept route is open by design; the one-time code is the credential.
 // A fixed window keeps a code from being brute-forced from one address.
@@ -433,6 +445,7 @@ function health(): Health {
         since: bootAt,
         detail: `provider=${provider.id} small=${smallProvider.id} model=${modelLabel}`,
       },
+      { kind: "store", id: "keychain", status: "ok", since: bootAt, detail: keychain.kind },
       { kind: "outbox", id: "events", status: "ok", since: bootAt, detail: `seq=${ledger.latestSeq()}` },
     ],
     stuckRuns,

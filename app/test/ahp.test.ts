@@ -62,6 +62,8 @@ async function startObot(inferenceBase: string): Promise<{ api: string; ws: stri
       OBOT_LITELLM_KEY: "test-key",
       OBOT_MODEL: "test-model",
       OBOT_SUPERVISOR_MS: "100",
+      // Tests never touch the OS keychain.
+      OBOT_KEYCHAIN: "file",
     },
     stdout: "pipe",
     stderr: "pipe",

@@ -46,6 +46,11 @@ bun run --cwd app server
   Outbound webhooks). The response carries the signing secret once; receivers
   verify `webhook-signature` as `v1,<base64 HMAC-SHA256(secret, "<id>.<timestamp>.<body>")>`.
   Deliveries retry with backoff and stay visible at `GET /v1/outbox`.
+- The server identity private key is kept in the OS keychain by default
+  (`security` on macOS, `secret-tool` on Linux) and in `identity.key` (0600)
+  beside `OBOT_DB` when no keychain exists. `OBOT_KEYCHAIN=macos|secret-service|file`
+  forces one. Back up that key with the database: without it every paired
+  device must pair again.
 - Every write honours `Idempotency-Key` (72 hours). Retry a failed request with
   the same key instead of inventing a new one, and the effect stays single.
 - TLS belongs at a reverse proxy (Caddy, nginx, Tailscale Serve) or an overlay.

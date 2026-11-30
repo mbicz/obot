@@ -43,6 +43,10 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Server identity key in the OS keychain (macOS `security`, Linux
+  `secret-tool`) with a 0600 file fallback; the ledger keeps only the public
+  half, a legacy plaintext key is migrated on boot, and a lost key stops boot
+  instead of silently invalidating paired devices.
 - Load and latency budget: `bun run --cwd app bench` boots the real server on
   the deterministic stub and fails over budget on append latency/throughput,
   feed and recall reads, and a 20-turn chat burst. Runs as its own CI job.

@@ -70,6 +70,7 @@ const server = Bun.spawn(["bun", "server/index.ts"], {
     OBOT_LITELLM_KEY: "bench-key",
     OBOT_MODEL: "bench-model",
     OBOT_SUPERVISOR_MS: "100",
+    OBOT_KEYCHAIN: "file",
   },
   stdout: "pipe",
   stderr: "pipe",

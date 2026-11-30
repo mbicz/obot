@@ -3,6 +3,7 @@ import {
   diffieHellman, generateKeyPairSync, hkdfSync, randomBytes,
 } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import type { Keychain } from "./keychain.ts";
 import type { Ledger } from "./ledger.ts";
 
 /**
@@ -146,23 +147,86 @@ export class PairingService {
   readonly #private: ReturnType<typeof createPrivateKey>;
   readonly #public: string;
 
-  constructor(private readonly ledger: Ledger, private readonly options: { publicUrl: string; ttlMs?: number }) {
+  constructor(
+    private readonly ledger: Ledger,
+    private readonly options: {
+      publicUrl: string;
+      ttlMs?: number;
+      /** Where the identity private key lives. The database keeps only the public half. */
+      keychain?: Keychain;
+      /** Keychain account name; one server identity per service. */
+      identityAccount?: string;
+    },
+  ) {
     this.#db = ledger.db;
     const row = this.#db.query("SELECT public_key, private_key FROM server_identity WHERE id = 1").get() as
       | { public_key: string; private_key: string } | null;
-    if (row) {
+    const account = options.identityAccount ?? "server-identity";
+    const keychain = options.keychain;
+
+    // Without a keychain the key stays in the database, which the docs call a
+    // limit. With one, a legacy plaintext key is moved out on first boot.
+    let secret: { x: string; d: string } | undefined;
+    if (keychain) {
+      const stored = keychain.get(account);
+      if (stored) {
+        try {
+          const parsed: unknown = JSON.parse(stored);
+          if (parsed && typeof parsed === "object" && typeof (parsed as { d?: unknown }).d === "string") {
+            const value = parsed as { x?: unknown; d: string };
+            secret = { x: typeof value.x === "string" ? value.x : row?.public_key ?? "", d: value.d };
+          }
+        } catch {
+          secret = undefined;
+        }
+      }
+      if (!secret && row?.private_key) {
+        secret = { x: row.public_key, d: row.private_key };
+        keychain.set(account, JSON.stringify(secret));
+        this.#db.query("UPDATE server_identity SET private_key = '' WHERE id = 1").run();
+      }
+      // The database says the key is in the keychain (`private_key` is empty)
+      // but it is not there. Rotating silently would invalidate every paired
+      // device without saying so, so boot stops instead.
+      if (!secret && row && row.private_key === "") {
+        throw new Error(
+          `server identity key is missing from the ${keychain.kind} keychain (account "${account}"). ` +
+          "Restore it, or delete the database to start a new identity and re-pair every device.",
+        );
+      }
+    }
+
+    if (secret && secret.x) {
+      this.#public = secret.x;
+      this.#private = createPrivateKey({ key: { kty: "OKP", crv: "X25519", x: secret.x, d: secret.d }, format: "jwk" });
+      // The keychain is authoritative; the row is a cache for discovery, so keep
+      // it pointing at the same key instead of letting the two drift apart.
+      if (!row) {
+        this.#db.query("INSERT INTO server_identity (id, public_key, private_key, created_at) VALUES (1, ?, '', ?)")
+          .run(secret.x, new Date().toISOString());
+      } else if (row.private_key !== "" || row.public_key !== secret.x) {
+        this.#db.query("UPDATE server_identity SET public_key = ?, private_key = '' WHERE id = 1").run(secret.x);
+      }
+      return;
+    }
+    if (row && !keychain) {
       this.#public = row.public_key;
       this.#private = createPrivateKey({ key: { kty: "OKP", crv: "X25519", x: row.public_key, d: row.private_key }, format: "jwk" });
-    } else {
-      const pair = generateKeyPairSync("x25519");
-      const priv = pair.privateKey.export({ format: "jwk" }) as { x?: string; d?: string };
-      const pub = pair.publicKey.export({ format: "jwk" }) as { x?: string };
-      if (!priv.x || !priv.d || !pub.x) throw new Error("x25519 key generation failed");
-      this.#public = pub.x;
-      this.#private = pair.privateKey;
-      this.#db.query("INSERT INTO server_identity (id, public_key, private_key, created_at) VALUES (1, ?, ?, ?)")
-        .run(pub.x, priv.d, new Date().toISOString());
+      return;
     }
+
+    const pair = generateKeyPairSync("x25519");
+    const priv = pair.privateKey.export({ format: "jwk" }) as { x?: string; d?: string };
+    const pub = pair.publicKey.export({ format: "jwk" }) as { x?: string };
+    if (!priv.x || !priv.d || !pub.x) throw new Error("x25519 key generation failed");
+    this.#public = pub.x;
+    this.#private = pair.privateKey;
+    keychain?.set(account, JSON.stringify({ x: priv.x, d: priv.d }));
+    const stored = keychain ? "" : priv.d;
+    this.#db.query(
+      "INSERT INTO server_identity (id, public_key, private_key, created_at) VALUES (1, ?, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET public_key = excluded.public_key, private_key = excluded.private_key",
+    ).run(pub.x, stored, new Date().toISOString());
   }
 
   get publicKey(): string {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ import { SecretVault } from "../server/vault.ts";
 import { VERSION } from "../server/version.ts";
 import { BudgetService, budgetState, estimateTokens, periodOf, priceReply } from "../server/budget.ts";
 import { Outbox, fingerprintSecret, signDelivery, verifyDelivery } from "../server/outbox.ts";
+import { FileKeychain, MacKeychain, SecretServiceKeychain, openKeychain, type Keychain } from "../server/keychain.ts";
 import { RateLimiter } from "../server/ratelimit.ts";
 import { CommandPoller } from "../server/poll.ts";
 import { parseContextItems } from "../../plugins/command.ts";
@@ -331,6 +332,116 @@ describe("room presence and membership", () => {
     const foreign = ledger.createAgent({ workspace: other.id, name: "Intruder", soul: "Nope." });
     const joined = ledger.updateRoom(room.id, { members: [ws.coordinator, foreign.id] })!;
     expect(joined.members).toEqual([ws.coordinator]);
+  });
+});
+
+describe("identity key storage", () => {
+  /** An in-memory keychain that records what the server asked it to hold. */
+  class MemoryKeychain implements Keychain {
+    readonly kind = "file" as const;
+    readonly items = new Map<string, string>();
+    get(account: string) { return this.items.get(account); }
+    set(account: string, secret: string) { this.items.set(account, secret); }
+    remove(account: string) { this.items.delete(account); }
+  }
+
+  test("the identity private key leaves the database and survives a restart", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const keychain = new MemoryKeychain();
+    const service = new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787", keychain });
+
+    const stored = ledger.db.query("SELECT public_key, private_key FROM server_identity WHERE id = 1")
+      .get() as { public_key: string; private_key: string };
+    // Only the public half stays in the ledger file.
+    expect(stored.private_key).toBe("");
+    expect(stored.public_key.length).toBeGreaterThan(20);
+    const secret = JSON.parse(keychain.items.get("server-identity")!) as { x: string; d: string };
+    expect(secret.d.length).toBeGreaterThan(20);
+    expect(secret.x).toBe(stored.public_key);
+    // The private scalar is nowhere in the database file.
+    expect(JSON.stringify(ledger.db.query("SELECT * FROM server_identity").all())).not.toContain(secret.d);
+
+    // A restart with the same keychain recovers the same identity and pairs.
+    const second = new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787", keychain });
+    expect(second.fingerprint).toBe(service.fingerprint);
+    const offer = second.offer({ name: "Phone" });
+    const client = generateKeyPairSync("x25519");
+    const clientPublic = (client.publicKey.export({ format: "jwk" } as never) as { x: string }).x;
+    const accepted = second.accept({ code: offer.code, publicKey: clientPublic, name: "Phone" });
+    expect(accepted.serverPublicKey).toBe(service.publicKey);
+
+    // An empty keychain next to a database that expects one is a lost identity.
+    // Rotating silently would invalidate every paired device, so boot refuses.
+    const empty = new MemoryKeychain();
+    expect(() => new PairingService(ledger, { publicUrl: "http://100.64.0.2:8787", keychain: empty }))
+      .toThrow(/identity key is missing/);
+  });
+
+  test("a legacy plaintext key is moved into the keychain on first boot", () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    // First boot without a keychain: the legacy layout.
+    const legacy = new PairingService(ledger, { publicUrl: "http://localhost:8787" });
+    const row = ledger.db.query("SELECT private_key FROM server_identity WHERE id = 1").get() as { private_key: string };
+    expect(row.private_key.length).toBeGreaterThan(20);
+
+    const keychain = new MemoryKeychain();
+    const migrated = new PairingService(ledger, { publicUrl: "http://localhost:8787", keychain });
+    expect(migrated.fingerprint).toBe(legacy.fingerprint);
+    const after = ledger.db.query("SELECT private_key FROM server_identity WHERE id = 1").get() as { private_key: string };
+    expect(after.private_key).toBe("");
+    expect(keychain.items.get("server-identity")).toContain(row.private_key);
+  });
+
+  test("the file fallback is 0600 and round-trips", () => {
+    const dir = tmp();
+    const path = join(dir, "identity.key");
+    const store = new FileKeychain(path);
+    expect(store.get("server-identity")).toBeUndefined();
+    store.set("server-identity", JSON.stringify({ x: "pub", d: "priv" }));
+    expect(store.get("server-identity")).toBe(JSON.stringify({ x: "pub", d: "priv" }));
+    const mode = statSync(path).mode & 0o777;
+    expect(mode).toBe(0o600);
+    store.remove("server-identity");
+    expect(store.get("server-identity")).toBeUndefined();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("the platform wrappers use the right commands and fail safe", () => {
+    const calls: Array<{ command: string; args: string[]; input?: string }> = [];
+    const run = (command: string, args: string[], input?: string) => {
+      calls.push({ command, args, ...(input === undefined ? {} : { input }) });
+      return { status: args[0] === "find-generic-password" || args[0] === "lookup" ? 0 : 0, stdout: "secret-value\n" };
+    };
+    const mac = new MacKeychain("obot", run);
+    expect(mac.get("server-identity")).toBe("secret-value");
+    mac.set("server-identity", "new-secret");
+    mac.remove("server-identity");
+    expect(calls[0]).toEqual({
+      command: "security",
+      args: ["find-generic-password", "-s", "obot", "-a", "server-identity", "-w"],
+    });
+    expect(calls[1]!.args).toContain("add-generic-password");
+    expect(calls[1]!.args).toContain("-U");
+    expect(calls[2]!.args[0]).toBe("delete-generic-password");
+
+    const linux = new SecretServiceKeychain("obot", run);
+    linux.set("server-identity", "new-secret");
+    expect(calls.at(-1)).toMatchObject({ command: "secret-tool", input: "new-secret" });
+    expect(calls.at(-1)!.args.slice(0, 3)).toEqual(["store", "--label", "obot obot"]);
+
+    // A missing item and a failing command both read as "no secret".
+    const missing = new MacKeychain("obot", () => ({ status: 44, stdout: "" }));
+    expect(missing.get("server-identity")).toBeUndefined();
+
+    // Selection: explicit wins, then the platform tool, then the file.
+    const file = (platform: NodeJS.Platform, which: string | null, env: Record<string, string> = {}) =>
+      openKeychain({ service: "obot", file: join(tmp(), "k"), platform, which: () => which, env }).kind;
+    expect(file("darwin", "/usr/bin/security")).toBe("macos");
+    expect(file("linux", "/usr/bin/secret-tool")).toBe("secret-service");
+    expect(file("linux", null)).toBe("file");
+    expect(file("darwin", "/usr/bin/security", { OBOT_KEYCHAIN: "file" })).toBe("file");
   });
 });
 
@@ -2383,6 +2494,7 @@ describe("API and shipped UI", () => {
         OBOT_LITELLM_KEY: "test-key",
         OBOT_MODEL: "test-model",
         OBOT_SUPERVISOR_MS: "100",
+        OBOT_KEYCHAIN: "file",
       },
       stdout: "pipe",
       stderr: "pipe",

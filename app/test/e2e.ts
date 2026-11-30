@@ -1,4 +1,5 @@
-import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { runUiHarness } from "./ui.ts";
@@ -145,7 +146,8 @@ async function main(): Promise<void> {
   // network. It echoes the prompt's nonce, which is what the checks assert.
   const stub = startInferenceStub();
   inference = stub;
-  const modelEnv = { OBOT_LITELLM_BASE: stub.url, OBOT_LITELLM_KEY: "e2e" };
+  // Tests never touch the OS keychain; the 0600 file beside the throwaway DB is enough.
+  const modelEnv = { OBOT_LITELLM_BASE: stub.url, OBOT_LITELLM_KEY: "e2e", OBOT_KEYCHAIN: "file" };
 
   start(["bun", "server/index.ts"], {
     OBOT_PORT: String(API_PORT), OBOT_DB: db, OBOT_CONFIG: "none", OBOT_PROVIDER: "litellm",
@@ -194,6 +196,23 @@ async function main(): Promise<void> {
   const deviceAuth = { authorization: `Bearer ${accepted.token}` };
   const deviceRead = await fetch(`${authApi}/v1/workspaces`, { headers: deviceAuth });
   check("a paired device token is a bearer credential", deviceRead.status === 200, String(deviceRead.status));
+
+  // The identity private key lives outside the ledger file: a copied database
+  // is not enough to impersonate the server.
+  const remoteHealth = await (await fetch(`${authApi}/v1/health`)).json() as {
+    components: Array<{ kind: string; id?: string; detail?: string }>;
+  };
+  const keychainComponent = remoteHealth.components.find((component) => component.id === "keychain");
+  check("health reports the identity key store", keychainComponent?.detail === "file", keychainComponent?.detail);
+  const identityFile = join(TMP, "identity.key");
+  check("the identity key is a 0600 file beside the database",
+    existsSync(identityFile) && (statSync(identityFile).mode & 0o777) === 0o600, identityFile);
+  check("the keychain holds the server identity", readFileSync(identityFile, "utf8").includes("server-identity:"));
+  const identityDb = new Database(authDb, { readonly: true });
+  const identityRow = identityDb.query("SELECT public_key, private_key FROM server_identity WHERE id = 1")
+    .get() as { public_key: string; private_key: string };
+  identityDb.close();
+  check("the ledger file stores only the public half", identityRow.private_key === "" && identityRow.public_key.length > 20);
 
   // Discovery is public but carries no workspace data.
   const discoveryRes = await fetch(`${authApi}/.well-known/obot.json`);

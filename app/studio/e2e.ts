@@ -166,6 +166,7 @@ try {
     OBOT_LITELLM_KEY: "test-key",
     OBOT_MODEL: "studio-test-model",
     OBOT_SUPERVISOR_MS: "100",
+    OBOT_KEYCHAIN: "file",
   };
   let backendProcess: ReturnType<typeof Bun.spawn> | undefined;
   const startBackend = async (): Promise<void> => {

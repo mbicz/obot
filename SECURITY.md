@@ -25,8 +25,12 @@ minor tag.
 
 ## Known limits
 
-- The server identity private key is plaintext in SQLite. OS-keychain wrapping
-  is planned; rotate by re-pairing after moving the database.
+- The server identity private key lives in the OS keychain (`security` on
+  macOS, `secret-tool` on Linux), or in a 0600 `identity.key` file beside the
+  database when neither exists. The ledger stores only the public half. If the
+  keychain entry is lost, boot stops rather than rotating silently; delete the
+  database and re-pair to start a new identity. `OBOT_KEYCHAIN=file` forces the
+  file store.
 - A paired device token is still a full owner bearer token on the normal API;
   the sealed WebSocket is an additional transport, not yet the only one. Revoke
   devices you no longer use.
