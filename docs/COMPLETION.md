@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 90.5 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 91.0 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -78,14 +78,14 @@ engineering and a few contract operations.
 | 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
 | 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
 
-## E. Chat, rooms and streaming (9.5 / 10)
+## E. Chat, rooms and streaming (10.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
 | 41 | Idempotent owner input; no greeting on connect | ✅ | e2e `postsOnLoad=0`; chat-service |
 | 42 | Per-speaker streaming deltas | ✅ | `stream.ts`; `/v1/rooms/{id}/stream`; e2e |
 | 43 | AHP `chat/delta` token streaming | ✅ | `Ahp.delta`; first delta creates an empty part; replay keeps the full part |
-| 44 | Mid-stream steering | ◐ | Abort + corrected turn; no live prefix injection |
+| 44 | Mid-stream steering | ✅ | A message during a live turn is classified (stop / steer / queue). A steer aborts the stream, stores the streamed prefix as a durable agent entry, and the corrected turn's system prompt carries that prefix plus "continue from the partial instead of starting over" (ADR 116). A unit test streams a prefix, steers, and asserts the persisted prefix, the correction prompt and both command states; the Studio and AHP paths are covered by their e2e checks |
 | 45 | Stop keeps the partial and resumes correctly | ✅ | `TurnCancelled`; core + studio e2e |
 | 46 | Multi-speaker rounds and `@handle` routing | ✅ | chat-service; e2e `replies=2` |
 | 47 | Room membership, presence, join/leave, ACL | ✅ | `GET /v1/rooms/{id}/presence` (derived from live turns and runs); `PATCH` replaces membership = join/leave with workspace validation; mentions only reach members, a removed member stops speaking, the lead is re-picked; roster chip in Studio; unit, app and Studio e2e |
@@ -146,7 +146,7 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 151 tests / 7,470 assertions |
+| 85 | Deterministic unit test per service | ✅ | 152 tests / 7,477 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
 | 87 | Studio e2e covers every page | ✅ | 170 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |

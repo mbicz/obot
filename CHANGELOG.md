@@ -43,6 +43,9 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Steering keeps what was already said: a mid-turn correction aborts the
+  stream, stores the partial reply as a durable entry, and tells the corrected
+  turn to continue from it.
 - Gmail poll connector: `plugins/gmail.ts` + `app/clients/gmail.ts` read a
   mailbox through the Gmail API with `GMAIL_ACCESS_TOKEN`, map messages to
   generic items and advance the source cursor; a missing or rejected token is a

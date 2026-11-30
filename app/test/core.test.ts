@@ -2814,6 +2814,52 @@ describe("agent subscriptions and the shared room", () => {
     expect(ledger.commandGet(`${ws.id}/${ledger.ensureLobby(ws.id).id}/in_steer`)?.state).toBe("completed");
   });
 
+  test("a steer keeps the streamed partial and hands it to the correction", async () => {
+    const dir = tmp();
+    const ledger = ledgerFor(dir);
+    const ws = ledger.createWorkspace("Partial", "app");
+    const room = ledger.ensureLobby(ws.id).id;
+    let calls = 0;
+    let correctionPrompt = "";
+    let releasePartial: (() => void) | undefined;
+    const streamed = new Promise<void>((resolve) => { releasePartial = resolve; });
+    const provider = {
+      id: "litellm" as const,
+      label: "partial-stub",
+      reply: async (turns: Array<{ role: string; text: string }>, options?: { signal?: AbortSignal; onDelta?: (delta: string) => void }) => {
+        calls += 1;
+        if (calls === 1) {
+          options?.onDelta?.("Half an answer about the deploy");
+          releasePartial?.();
+          await new Promise((_, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+        }
+        correctionPrompt = turns[0]!.text;
+        return { text: "corrected answer", ms: 1 };
+      },
+      close: async () => {},
+    };
+    const chat = new ChatService(ledger, provider);
+    const pending = chat.submit({ id: "in_partial", workspace: ws.id, room, text: "do the long deploy", via: "api" });
+    await streamed;
+
+    // The correction aborts the live turn, keeps what was already said, and
+    // asks the model to continue from it instead of starting over.
+    const steered = await chat.submit({
+      id: "in_correction", workspace: ws.id, room, text: "instead keep it to one line", via: "api", delivery: "steer",
+    });
+    await expect(pending).rejects.toBeInstanceOf(TurnCancelled);
+    expect(steered.text).toBe("corrected answer");
+    expect(correctionPrompt).toContain("The owner interrupted");
+    expect(correctionPrompt).toContain("Half an answer about the deploy");
+    const agentMessages = ledger.chat(ws.id).data.filter((message) => message.from !== "owner");
+    expect(agentMessages.map((message) => message.text)).toContain("Half an answer about the deploy");
+    // The aborted command is cancelled, and the correction is its own completed turn.
+    expect(ledger.commandGet(`${ws.id}/${room}/in_partial`)?.state).toBe("cancelled");
+    expect(ledger.commandGet(`${ws.id}/${room}/in_correction`)?.state).toBe("completed");
+  });
+
   test("mid-turn intent is classified deterministically", () => {
     expect(classifyInterrupt("stop")).toBe("stop");
     expect(classifyInterrupt("wait, actually focus on the tests")).toBe("steer");
