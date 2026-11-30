@@ -1616,11 +1616,48 @@ input:focus, textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); border-c
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 6px 12px;
   font-size: 11.5px;
+  font-family: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
   border-top: 1px solid var(--line);
+  cursor: pointer;
 }
+.skills-commit-row:hover { background: var(--hover); }
+.skills-commit-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .skills-commit-row code { font-size: 10px; color: var(--muted); }
+.skill-commits { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.skill-commits > .meta-faint { padding: 6px 12px; }
+.skill-commit-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.skill-commit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.skill-commit-head h2 { margin: 0; font-size: 13px; }
+.skill-commit-head p { margin: 2px 0 0; }
+.skill-commit-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.skill-commit-files li { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+.skill-commit-diff {
+  margin: 0;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  background: #0d0d10;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+}
 .skill-new { display: flex; flex-direction: column; gap: 8px; max-width: 620px; }
 .skill-new textarea { font-family: var(--mono); font-size: 11px; }
 

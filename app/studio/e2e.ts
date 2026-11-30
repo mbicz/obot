@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -157,6 +157,23 @@ try {
   // A writable copy keeps skill authoring out of the repository working tree.
   const skillsRoot = join(tmp, "skills");
   cpSync(join(APP_DIR, "..", "skills"), skillsRoot, { recursive: true });
+  // Real history for the refresh and commit-view checks: import every bundle,
+  // then revise one of them.
+  const gitSkills = (args: string[]): string => {
+    const proc = Bun.spawnSync(["git", "-C", skillsRoot, ...args], { stdout: "pipe", stderr: "pipe" });
+    if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+    return proc.stdout.toString().trim();
+  };
+  gitSkills(["init", "-b", "main"]);
+  gitSkills(["config", "user.name", "obot"]);
+  gitSkills(["config", "user.email", "obot@localhost"]);
+  gitSkills(["add", "-A"]);
+  gitSkills(["commit", "-m", "skills: import bundles"]);
+  const importedCommit = gitSkills(["rev-parse", "HEAD"]);
+  appendFileSync(join(skillsRoot, "skill_reserve_california", "SKILL.md"), "\n<!-- e2e revision -->\n");
+  gitSkills(["add", "-A"]);
+  gitSkills(["commit", "-m", "reserve-california: document the search"]);
+  const revisionCommit = gitSkills(["rev-parse", "HEAD"]);
   // The backend is restartable so the error and recovery states can be tested
   // against a real outage instead of a mocked failure.
   const backendEnv = {
@@ -589,8 +606,7 @@ try {
     check("skill bundle carries instructions and files",
       skill.instructions.includes("Reserve California") && skill.files.includes("search.ts"));
 
-    // Skills are authorable from the studio. The root is a plain directory in
-    // this run, so the write is a file and history stays empty.
+    // Skills are authorable from the studio, and a git root commits the write.
     const authored = await json<{ bundle: { id: string; name: string }; commit?: string }>(`${api}/v1/skills`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -600,12 +616,44 @@ try {
         instructions: "Use this only in the studio e2e.",
       }),
     });
-    check("the API authors a skill bundle",
-      authored.bundle.id === "skill_test_authored" && authored.commit === undefined);
-    const skillsPage = await json<{ data: Array<{ id: string }>; source: { root: string }; history: unknown[] }>(`${api}/v1/skills`);
+    check("the API authors a skill bundle and commits it",
+      authored.bundle.id === "skill_test_authored" && typeof authored.commit === "string");
+    const skillsPage = await json<{
+      data: Array<{ id: string }>;
+      source: { root: string; git?: { commit?: string } };
+      history: Array<{ commit: string; subject: string }>;
+    }>(`${api}/v1/skills`);
     check("authored skill is listed",
       skillsPage.data.some((entry) => entry.id === "skill_test_authored"));
-    check("plain skills root reports no commits", skillsPage.history.length === 0);
+    check("git skills root reports its commit", skillsPage.source.git?.commit === authored.commit);
+    check("skills history includes the import and the revision",
+      skillsPage.history.some((entry) => entry.commit === importedCommit)
+      && skillsPage.history.some((entry) => entry.commit === revisionCommit));
+
+    // The commit view names the files it changed and returns their diff; a
+    // per-skill log narrows the same history to one bundle.
+    const authoredCommit = await json<{
+      commit: string; subject: string; current: boolean;
+      files: Array<{ path: string; status: string }>; diff: string; truncated: boolean;
+    }>(`${api}/v1/skills/commits/${authored.commit}`);
+    check("a commit view lists its changed files",
+      authoredCommit.files.some((file) => file.path === "skill_test_authored/SKILL.md" && file.status === "added"));
+    check("a commit view carries the diff",
+      authoredCommit.diff.includes("+Use this only in the studio e2e.") && authoredCommit.current);
+    const revisionView = await json<{ files: Array<{ path: string; status: string }>; diff: string }>(
+      `${api}/v1/skills/commits/${revisionCommit}`,
+    );
+    check("a commit view shows a modification",
+      revisionView.files.some((file) => file.path === "skill_reserve_california/SKILL.md" && file.status === "modified")
+      && revisionView.diff.includes("+<!-- e2e revision -->"));
+    const skillLog = await json<{ data: Array<{ commit: string }> }>(
+      `${api}/v1/skills/skill_reserve_california/commits`,
+    );
+    check("a skill's own log only has commits that touch it",
+      skillLog.data.some((entry) => entry.commit === revisionCommit)
+      && skillLog.data.every((entry) => entry.commit !== authored.commit));
+    const unknown = await fetch(`${api}/v1/skills/commits/${"a".repeat(40)}`);
+    check("an unknown commit is a 404", unknown.status === 404);
 
     document.querySelector<HTMLButtonElement>('[data-testid="nav-skills"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="page-skills"]'), 10_000, "skills page");
@@ -618,6 +666,30 @@ try {
       Boolean(document.querySelector('[data-testid="skills-refresh"]')));
     check("studio keeps skill history behind a disclosure",
       Boolean(document.querySelector('[data-testid="skills-history"]')));
+    check("studio shows the commit the bundles were read from",
+      document.querySelector('[data-testid="skills-commit"]')?.textContent?.includes(authored.commit!.slice(0, 8)) === true);
+
+    // Clicking a history row opens its file list and diff in place.
+    document.querySelector<HTMLElement>('[data-testid="skills-history"] summary')?.click();
+    await waitFor(() => document.querySelector('[data-testid="skill-commit"]'), 5_000, "commit rows");
+    document.querySelector<HTMLButtonElement>('[data-testid="skill-commit"]')?.click();
+    await waitFor(() => document.querySelector('[data-testid="skill-commit-view"]'), 5_000, "commit view");
+    check("studio opens a commit with its files and diff",
+      document.querySelector('[data-testid="skill-commit-view"]')?.textContent?.includes("skill_test_authored/SKILL.md") === true
+      && document.querySelector('[data-testid="skill-commit-diff"]')?.textContent?.includes("+Use this only in the studio e2e.") === true);
+    auditA11y("skill commit");
+
+    // A bundle's disclosure lists only the commits that touched it.
+    const bundle = Array.from(document.querySelectorAll<HTMLDetailsElement>('[data-testid="skill-bundle"]'))
+      .find((entry) => entry.textContent?.includes("skill_reserve_california"));
+    bundle?.querySelector("summary")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await waitFor(() => bundle?.querySelector('[data-testid="skill-bundle-commit"]'), 5_000, "bundle commits");
+    const bundleCommit = bundle?.querySelector<HTMLButtonElement>('[data-testid="skill-bundle-commit"]');
+    check("a bundle lists its own commits",
+      bundle?.textContent?.includes("reserve-california: document the search") === true);
+    bundleCommit?.click();
+    await waitFor(() => document.querySelector('[data-testid="skill-commit-diff"]')?.textContent?.includes("+<!-- e2e revision -->"), 5_000, "revision diff");
+    check("a bundle commit opens its diff", true);
     document.querySelector<HTMLButtonElement>('[data-testid="skill-new-open"]')?.click();
     await waitFor(() => document.querySelector('[data-testid="skill-new"]'), 5_000, "skill authoring form");
     check("studio offers skill authoring", Boolean(document.querySelector('[data-testid="skill-create"]')));

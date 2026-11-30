@@ -1949,6 +1949,87 @@ describe("skills, generic profile memory and engagement", () => {
     expect(readFileSync(join(dir, "plain", "skill_local", "SKILL.md"), "utf8")).toContain("# Local");
   });
 
+  test("a skill's commits show the changed files and the diff", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    gitRepo(repo, {
+      "skill_demo/SKILL.md": "# Demo skill\n\nRun demo.ts.\n",
+      "skill_demo/old.txt": "retire me\n",
+    });
+    const store = new SkillStore(repo, join(dir, "cache"));
+    const written = store.write({
+      id: "reserve-california",
+      name: "Reserve California",
+      instructions: "Search by radius and rig length.",
+    });
+    const later = gitCommit(repo, {
+      "skill_demo/SKILL.md": "# Demo skill\n\nRun demo.ts and demo2.ts.\n",
+      "skill_demo/demo2.ts": "console.log('v2');\n",
+    }, "demo: v2");
+
+    // Per-skill history: only the commits that touched this bundle.
+    const demo = store.commitsFor("skill_demo");
+    expect(demo.map((entry) => entry.commit)).toEqual([later, store.history().at(-1)!.commit]);
+    const own = store.commitsFor("skill_reserve-california");
+    expect(own).toHaveLength(1);
+    expect(own[0]!.commit).toBe(written.commit!);
+    expect(store.commitsFor("skill_missing")).toEqual([]);
+
+    // A commit view names every file, its status, and carries a readable diff.
+    const view = store.commitView(later)!;
+    expect(view.commit).toBe(later);
+    expect(view.subject).toBe("demo: v2");
+    expect(view.current).toBe(true);
+    expect(view.skills).toContain("skill_demo");
+    expect(view.files).toEqual([
+      expect.objectContaining({ path: "skill_demo/SKILL.md", status: "modified" }),
+      expect.objectContaining({ path: "skill_demo/demo2.ts", status: "added" }),
+    ]);
+    expect(view.diff).toContain("+console.log('v2');");
+    expect(view.diff).toContain("-Run demo.ts.");
+    expect(view.truncated).toBe(false);
+
+    // A short prefix resolves to the full commit, and the authored commit shows an add.
+    const short = store.commitView(later.slice(0, 7))!;
+    expect(short.commit).toBe(later);
+    const authored = store.commitView(written.commit!)!;
+    expect(authored.files).toEqual([
+      expect.objectContaining({ path: "skill_reserve-california/SKILL.md", status: "added" }),
+    ]);
+    expect(authored.skills).toEqual(["skill_reserve-california"]);
+
+    const removed = gitCommit(repo, { "skill_demo/old.txt": "" }, "demo: remove old");
+    gitRun(repo, ["rm", "--quiet", "skill_demo/old.txt"]);
+    gitRun(repo, ["commit", "-m", "demo: drop old"]);
+    const dropped = store.commitView(gitRun(repo, ["rev-parse", "HEAD"]))!;
+    expect(dropped.files).toEqual([
+      expect.objectContaining({ path: "skill_demo/old.txt", status: "deleted" }),
+    ]);
+    expect(removed).not.toBe(dropped.commit);
+  });
+
+  test("a commit view refuses an injected or unknown ref and caps a huge diff", () => {
+    const dir = tmp();
+    const repo = join(dir, "repo");
+    gitRepo(repo, { "skill_demo/SKILL.md": "# Demo\n" });
+    const store = new SkillStore(repo, join(dir, "cache"));
+
+    // Nothing that could be read as a git option or another path gets through.
+    for (const bad of ["--help", "HEAD", "main", "../../etc/passwd", "abc", "0".repeat(40)]) {
+      expect(store.commitView(bad)).toBeUndefined();
+    }
+    expect(store.commitsFor("../escape")).toEqual([]);
+    const plain = new SkillStore(join(dir, "plain"));
+    expect(plain.commitView("a".repeat(40))).toBeUndefined();
+
+    // A diff larger than the cap is truncated and says so.
+    const huge = gitCommit(repo, { "skill_demo/big.txt": "x".repeat(200_000) }, "demo: huge");
+    const view = store.commitView(huge)!;
+    expect(view.truncated).toBe(true);
+    expect(view.diff.length).toBeLessThanOrEqual(64 * 1024);
+    expect(view.files[0]).toMatchObject({ path: "skill_demo/big.txt", status: "added" });
+  });
+
   test("the skill script searches by radius and rig length", () => {
     const script = join(APP_DIR, "..", "skills", "skill_reserve_california", "search.ts");
     const run = Bun.spawnSync(["bun", script, "--zip", "94901", "--radius", "200", "--length", "21"]);

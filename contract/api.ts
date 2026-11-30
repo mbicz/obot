@@ -1,5 +1,5 @@
 import type { Action, Credential, Grant } from "./authority";
-import type { AgentChatConfig, AgentManifest, AgentSubscription, ConfigRevision, Knowledge, NotificationPrefs, PluginRef, Policy, Role, Skill, Template, View, Workspace, Agent, Budget } from "./config";
+import type { AgentChatConfig, AgentManifest, AgentSubscription, ConfigRevision, Knowledge, NotificationPrefs, PluginRef, Policy, Role, Skill, SkillCommit, SkillCommitView, Template, View, Workspace, Agent, Budget } from "./config";
 import type { Brief, Consolidation, Entry, EntryKind, Note, RecallHit } from "./context";
 import type { ServerEvent, ServerEventType } from "./events";
 import type { Envelope, EventDisposition, Firing, Source, Trigger } from "./intake";
@@ -112,6 +112,10 @@ export interface ControlApi {
   "POST /v1/skills/{id}:archive": { path: { id: SkillId }; res: Skill };
   /** Restore an archived skill. @req CTX-10 @scope write @limit write */
   "POST /v1/skills/{id}:restore": { path: { id: SkillId }; res: Skill };
+  /** Commits that touched one skill bundle, newest first. @req CTX-10 @scope read @limit read */
+  "GET /v1/skills/{id}/commits": { path: { id: SkillId }; query: ListQuery; res: Page<SkillCommit> };
+  /** Inspect a commit: author, changed files and a capped unified diff. @req CTX-10 @scope read @limit read */
+  "GET /v1/skills/commits/{commit}": { path: { commit: string }; res: SkillCommitView };
 
   /** List knowledge attachments. @req CTX-11 @scope read @limit read */
   "GET /v1/knowledge": { query: ListQuery; res: Page<Knowledge> };

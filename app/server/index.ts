@@ -1607,6 +1607,17 @@ async function serve(
   if (path === "/v1/skills/history" && method === "GET") {
     return json({ data: skills.history(Number(url.searchParams.get("limit") ?? 10) || 10) });
   }
+  const commitMatch = /^\/v1\/skills\/commits\/([^/]+)$/.exec(path);
+  if (commitMatch && method === "GET") {
+    const view = skills.commitView(decodeURIComponent(commitMatch[1]!));
+    return view ? json(view) : apiError("not_found", "Commit not found", 404);
+  }
+  const skillLogMatch = /^\/v1\/skills\/([^/]+)\/commits$/.exec(path);
+  if (skillLogMatch && method === "GET") {
+    const id = decodeURIComponent(skillLogMatch[1]!);
+    if (!skills.get(id)) return apiError("not_found", "Skill not found", 404);
+    return json({ data: skills.commitsFor(id, Number(url.searchParams.get("limit") ?? 10) || 10) });
+  }
   const skillMatch = /^\/v1\/skills\/([^/]+)$/.exec(path);
   if (skillMatch && method === "GET") {
     const bundle = skills.get(decodeURIComponent(skillMatch[1]!));

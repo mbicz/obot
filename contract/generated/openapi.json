@@ -3865,6 +3865,147 @@
         "x-obot-rate-class": "write"
       }
     },
+    "/v1/skills/{id}/commits": {
+      "get": {
+        "operationId": "get_skills_by_id_commits",
+        "summary": "Commits that touched one skill bundle, newest first",
+        "description": "Commits that touched one skill bundle, newest first.",
+        "tags": [
+          "skills"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SkillId"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "description": "1–200, default 50."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SkillCommit"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "CTX-10"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      }
+    },
+    "/v1/skills/commits/{commit}": {
+      "get": {
+        "operationId": "get_skills_commits_by_commit",
+        "summary": "Inspect a commit: author, changed files and a capped unified diff",
+        "description": "Inspect a commit: author, changed files and a capped unified diff.",
+        "tags": [
+          "skills"
+        ],
+        "parameters": [
+          {
+            "name": "commit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillCommitView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-obot-requirements": [
+          "CTX-10"
+        ],
+        "x-obot-scope": "read",
+        "x-obot-rate-class": "read"
+      }
+    },
     "/v1/knowledge": {
       "get": {
         "operationId": "get_knowledge",
@@ -4625,7 +4766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-11420-11496-api.ts-11414-11497-api.ts-11409-11497-api.ts-11365-11499-api.ts-11225-11500-api.ts-1173-32269-api.ts-0-32316"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-11851-11927-api.ts-11845-11928-api.ts-11840-11928-api.ts-11796-11930-api.ts-11656-11931-api.ts-1203-32700-api.ts-0-32747"
                 }
               }
             }
@@ -9086,7 +9227,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_structure-api.ts-20685-20728-api.ts-20679-20729-api.ts-20674-20729-api.ts-20612-20731-api.ts-20464-20732-api.ts-1173-32269-api.ts-0-32316"
+                  "$ref": "#/components/schemas/Page_structure-api.ts-21116-21159-api.ts-21110-21160-api.ts-21105-21160-api.ts-21043-21162-api.ts-20895-21163-api.ts-1203-32700-api.ts-0-32747"
                 }
               }
             }
@@ -16797,6 +16938,119 @@
           "state"
         ]
       },
+      "Page_SkillCommit": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillCommit"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque; pass as `cursor` to get the next page. Absent on the last page."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Cursor page."
+      },
+      "SkillCommit": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "at",
+          "subject"
+        ],
+        "description": "One commit in a skill source's history."
+      },
+      "SkillCommitView": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether the commit is reachable from the source's HEAD."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillId"
+            },
+            "description": "Bundle ids the commit touches."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "added",
+                    "modified",
+                    "deleted",
+                    "renamed"
+                  ]
+                },
+                "from": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "status"
+              ]
+            }
+          },
+          "diff": {
+            "type": "string",
+            "description": "Unified diff, truncated at 64 KiB."
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at",
+          "author",
+          "commit",
+          "current",
+          "diff",
+          "files",
+          "skills",
+          "subject",
+          "truncated"
+        ],
+        "description": "A commit with the files it changed and a capped unified diff."
+      },
       "Page_Knowledge": {
         "type": "object",
         "properties": {
@@ -17072,7 +17326,7 @@
         "type": "string",
         "description": "Prefixed opaque id, e.g. `task_01J…`."
       },
-      "Page_structure-api.ts-11420-11496-api.ts-11414-11497-api.ts-11409-11497-api.ts-11365-11499-api.ts-11225-11500-api.ts-1173-32269-api.ts-0-32316": {
+      "Page_structure-api.ts-11851-11927-api.ts-11845-11928-api.ts-11840-11928-api.ts-11796-11930-api.ts-11656-11931-api.ts-1203-32700-api.ts-0-32747": {
         "type": "object",
         "properties": {
           "data": {
@@ -19033,7 +19287,7 @@
         ],
         "description": "Cursor page."
       },
-      "Page_structure-api.ts-20685-20728-api.ts-20679-20729-api.ts-20674-20729-api.ts-20612-20731-api.ts-20464-20732-api.ts-1173-32269-api.ts-0-32316": {
+      "Page_structure-api.ts-21116-21159-api.ts-21110-21160-api.ts-21105-21160-api.ts-21043-21162-api.ts-20895-21163-api.ts-1203-32700-api.ts-0-32747": {
         "type": "object",
         "properties": {
           "data": {

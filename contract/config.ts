@@ -272,6 +272,26 @@ export interface Skill {
   source?: { repo: string; path: string; ref: string };
 }
 
+/** One commit in a skill source's history. @req CTX-10 */
+export interface SkillCommit {
+  commit: string;
+  at: Instant;
+  subject: string;
+}
+
+/** A commit with the files it changed and a capped unified diff. @req CTX-10 */
+export interface SkillCommitView extends SkillCommit {
+  author: string;
+  /** Whether the commit is reachable from the source's HEAD. */
+  current: boolean;
+  /** Bundle ids the commit touches. */
+  skills: SkillId[];
+  files: Array<{ path: string; status: "added" | "modified" | "deleted" | "renamed"; from?: string }>;
+  /** Unified diff, truncated at 64 KiB. */
+  diff: string;
+  truncated: boolean;
+}
+
 /** Read-only material reachable by reference. @req CTX-11 */
 export interface Knowledge {
   id: KnowledgeId;

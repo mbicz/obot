@@ -3976,6 +3976,78 @@
       }
     },
     {
+      "name": "get_skills_by_id_commits",
+      "description": "GET /v1/skills/{id}/commits: Commits that touched one skill bundle, newest first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SkillId"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "query": {
+            "$ref": "#/$defs/ListQuery"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {
+          "Id_skill": {
+            "type": "string",
+            "description": "Prefixed opaque id, e.g. `task_01J…`."
+          },
+          "ListQuery": {
+            "type": "object",
+            "properties": {
+              "cursor": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "number",
+                "description": "1–200, default 50."
+              }
+            },
+            "description": "Common list query."
+          },
+          "SkillId": {
+            "$ref": "#/$defs/Id_skill"
+          }
+        }
+      }
+    },
+    {
+      "name": "get_skills_commits_by_commit",
+      "description": "GET /v1/skills/commits/{commit}: Inspect a commit: author, changed files and a capped unified diff.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "object",
+            "properties": {
+              "commit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$defs": {}
+      }
+    },
+    {
       "name": "get_knowledge",
       "description": "GET /v1/knowledge: List knowledge attachments.",
       "inputSchema": {

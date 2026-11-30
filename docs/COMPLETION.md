@@ -12,7 +12,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 91.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 91.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -63,7 +63,7 @@ engineering and a few contract operations.
 | 29 | Run transcript and cancel by run id | ✅ | `POST /v1/runs/{id}:cancel`; e2e |
 | 30 | Child tasks and delegation | ✅ | `create-child`; `TERMINAL_CHILD_STATES` |
 
-## D. Memory and skills (8.5 / 10)
+## D. Memory and skills (9.0 / 10)
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
@@ -76,7 +76,7 @@ engineering and a few contract operations.
 | 37 | Conflict resolution UI | ✅ | Dream card lists violations and offers adopt/reject; an invented citation stages instead of vanishing; studio e2e rejects it |
 | 38 | Skill bundles from disk or git, versioned | ✅ | `skills.ts`; `Skills.tsx`; e2e |
 | 39 | Record a demonstration into a skill bundle | ☐ | Authoring is manual |
-| 40 | Skill refresh and commit view | ◐ | Refresh exists; commit view partial |
+| 40 | Skill refresh and commit view | ✅ | `refresh` re-fetches a cloned root, records the new commit and reports a failure instead of pretending; `commitView` resolves a hex prefix, refuses anything else before git runs, and returns author, time, changed files with status, whether it is on HEAD, the touched bundles and a unified diff capped at 64 KiB; `commitsFor` narrows the log to one bundle. `GET /v1/skills/commits/{commit}`, `GET /v1/skills/{id}/commits`. Studio rows open the file list and diff in place, and an expanded bundle lists its own commits. Unit tests use a real repo; Studio e2e uses a real git skills root and opens a real diff |
 
 ## E. Chat, rooms and streaming (10.0 / 10)
 
@@ -97,7 +97,7 @@ engineering and a few contract operations.
 
 | # | Gate | Status | Evidence / next |
 |---:|---|---|---|
-| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 170 checks |
+| 51 | Room-first, quiet UX with one composer | ✅ | Studio e2e 181 checks |
 | 52 | Every page wired; no dead screens | ✅ | Unused `Home.tsx` removed; Activity is the feed; Audit added |
 | 53 | Settings covers servers, devices, plugins, tokens | ✅ | `Settings.tsx`; e2e |
 | 54 | Pairing link rendered as a scannable QR | ✅ | `qr.ts`; `qr.test.ts`; studio e2e |
@@ -146,9 +146,9 @@ engineering and a few contract operations.
 | 82 | All 17 agent tools wired | ◐ | MCP exposes 3; rest typed |
 | 83 | OpenAPI generated and checked | ✅ | `bun run gen -- --check` |
 | 84 | Walkthroughs pass | ✅ | `docs/WALKTHROUGHS.md`; check gate |
-| 85 | Deterministic unit test per service | ✅ | 152 tests / 7,477 assertions |
+| 85 | Deterministic unit test per service | ✅ | 154 tests / 7,505 assertions |
 | 86 | App e2e needs no model or network | ✅ | `inference-stub.ts`; 143 checks |
-| 87 | Studio e2e covers every page | ✅ | 170 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
+| 87 | Studio e2e covers every page | ✅ | 181 checks. Every page has a functional check (room, bots, memory, skills, activity, Needs you, work, schedules, audit, settings) and all ten shell pages are in the real-outage sweep; the welcome screen is now tested on a server with no workspace, including creating the first one, and is audited for names and labels |
 | 88 | Eval matrix and deterministic user stories | ◐ | One model, six scenarios |
 | 89 | Load and latency budget | ✅ | `app/bench.ts` boots the real server on the inference stub and fails CI over budget: append p50/p95/max, append throughput, feed p95, recall p95, chat burst wall and a chat-turn success count; `bench` CI job |
 | 90 | Fuzz/property tests for parsers | ✅ | `app/test/fuzz.test.ts`; seeded, 8k iterations |

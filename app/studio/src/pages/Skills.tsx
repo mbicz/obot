@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type ApiClient, type SkillBundle, type SkillCommit, type SkillSource } from "../api.ts";
+import { type ApiClient, type SkillBundle, type SkillCommit, type SkillCommitView, type SkillSource } from "../api.ts";
 import { Empty, ErrorLine, formatTime, shortId, usePolling } from "../ui.tsx";
 
 /**
@@ -12,6 +12,9 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
   const [source, setSource] = useState<SkillSource>();
   const [history, setHistory] = useState<SkillCommit[]>([]);
   const [error, setError] = useState<string>();
+  const [commitError, setCommitError] = useState<string>();
+  const [commits, setCommits] = useState<Record<string, SkillCommit[]>>({});
+  const [view, setView] = useState<SkillCommitView>();
   const [busy, setBusy] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [form, setForm] = useState({ id: "", name: "", instructions: "" });
@@ -27,10 +30,35 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
   const polling = usePolling(() => load(), 20_000, [epoch]);
 
   useEffect(() => {
-    setBundles([]); setHistory([]); setSource(undefined);
+    setBundles([]); setHistory([]); setSource(undefined); setCommits({}); setView(undefined);
     void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
+
+  /** Open one commit in place; a second click on the same row closes it. */
+  const openCommit = async (commit: string) => {
+    if (view?.commit === commit) {
+      setView(undefined);
+      return;
+    }
+    setCommitError(undefined);
+    try {
+      setView(await api.skillCommit(commit));
+    } catch (cause) {
+      setCommitError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  /** Load a bundle's own commits the first time it is expanded. */
+  const expand = async (id: string, opened: boolean) => {
+    if (!opened || commits[id] || !source?.git) return;
+    try {
+      const page = await api.skillCommits(id);
+      setCommits((current) => ({ ...current, [id]: page.data }));
+    } catch (cause) {
+      setCommitError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   const refresh = async () => {
     if (busy) return;
@@ -73,7 +101,7 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
         </button>
       </header>
 
-      <ErrorLine>{error ?? polling.error}</ErrorLine>
+      <ErrorLine>{error ?? commitError ?? polling.error}</ErrorLine>
 
       {source && (
         <section className="skills-source" data-testid="skills-source">
@@ -89,7 +117,12 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
       <section className="skills-list" data-testid="skills-list">
         {bundles.length === 0 && <Empty loading={polling.loading}>No bundles in this root yet.</Empty>}
         {bundles.map((bundle) => (
-          <details className="skill-bundle" data-testid="skill-bundle" key={bundle.id}>
+          <details
+            className="skill-bundle"
+            data-testid="skill-bundle"
+            key={bundle.id}
+            onToggle={(event) => void expand(bundle.id, event.currentTarget.open)}
+          >
             <summary>
               <span className="skill-name">{bundle.name}</span>
               <span className="pill">{bundle.id}</span>
@@ -101,10 +134,55 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
               <div className="skill-files">
                 {bundle.files.map((file) => <code key={file}>{file}</code>)}
               </div>
+              {source?.git && (
+                <div className="skill-commits" data-testid="skill-bundle-commits">
+                  <span className="meta-faint">Last changes</span>
+                  {(commits[bundle.id] ?? []).slice(0, 3).map((entry) => (
+                    <button
+                      type="button"
+                      className="skills-commit-row"
+                      data-testid="skill-bundle-commit"
+                      key={entry.commit}
+                      aria-expanded={view?.commit === entry.commit}
+                      onClick={() => void openCommit(entry.commit)}
+                    >
+                      <code>{shortId(entry.commit)}</code>
+                      <span>{entry.subject}</span>
+                    </button>
+                  ))}
+                  {commits[bundle.id]?.length === 0 && <span className="meta-faint">No commits touch this bundle.</span>}
+                </div>
+              )}
             </div>
           </details>
         ))}
       </section>
+
+      {view && (
+        <section className="skill-commit-view" data-testid="skill-commit-view" aria-label={`Commit ${shortId(view.commit)}`}>
+          <header className="skill-commit-head">
+            <div>
+              <h2>Commit <code>{view.commit.slice(0, 8)}</code></h2>
+              <p className="profile-muted">{view.subject}</p>
+              <p className="meta-faint">
+                {view.author} · {formatTime(view.at)} · {view.current ? "current" : "older"} · {view.skills.join(", ") || "root"}
+              </p>
+            </div>
+            <button type="button" className="btn btn-small" aria-label="Close commit view" onClick={() => setView(undefined)}>Close</button>
+          </header>
+          <ul className="skill-commit-files" data-testid="skill-commit-files">
+            {view.files.map((file) => (
+              <li key={file.path}>
+                <span className="pill">{file.status}</span>
+                <code>{file.path}</code>
+                {file.from && <span className="meta-faint">from {file.from}</span>}
+              </li>
+            ))}
+          </ul>
+          <pre className="skill-commit-diff" data-testid="skill-commit-diff">{view.diff || "(no textual diff)"}</pre>
+          {view.truncated && <p className="meta-faint">Diff truncated at 64 KiB.</p>}
+        </section>
+      )}
 
       <details className="skills-history" data-testid="skills-history">
         <summary>
@@ -113,11 +191,18 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
         </summary>
         {history.length === 0 && <p className="profile-muted">A git-backed skills root shows its commits here.</p>}
         {history.map((entry) => (
-          <div className="skills-commit-row" key={entry.commit}>
+          <button
+            type="button"
+            className="skills-commit-row"
+            data-testid="skill-commit"
+            key={entry.commit}
+            aria-expanded={view?.commit === entry.commit}
+            onClick={() => void openCommit(entry.commit)}
+          >
             <code>{entry.commit.slice(0, 8)}</code>
             <span>{entry.subject}</span>
             <span className="meta-faint">{formatTime(entry.at)}</span>
-          </div>
+          </button>
         ))}
       </details>
 

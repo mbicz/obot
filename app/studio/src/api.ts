@@ -76,6 +76,21 @@ export interface SkillCommit {
   subject: string;
 }
 
+export interface SkillCommitFile {
+  path: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  from?: string;
+}
+
+export interface SkillCommitView extends SkillCommit {
+  author: string;
+  current: boolean;
+  skills: string[];
+  files: SkillCommitFile[];
+  diff: string;
+  truncated: boolean;
+}
+
 export interface ChannelLink {
   code: string;
   workspace: string;
@@ -450,6 +465,14 @@ export class ApiClient {
 
   skills(refresh = false): Promise<{ data: SkillBundle[]; source: SkillSource; history: SkillCommit[]; refreshError?: string }> {
     return this.get(`/v1/skills${refresh ? "?refresh=1" : ""}`);
+  }
+
+  skillCommits(id: string): Promise<{ data: SkillCommit[] }> {
+    return this.get(`/v1/skills/${encodeURIComponent(id)}/commits`);
+  }
+
+  skillCommit(commit: string): Promise<SkillCommitView> {
+    return this.get<SkillCommitView>(`/v1/skills/commits/${encodeURIComponent(commit)}`);
   }
 
   roles(): Promise<Page<Role>> {

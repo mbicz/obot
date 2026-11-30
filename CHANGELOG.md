@@ -43,6 +43,11 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 - AHP `chat/delta` token streaming: live clients build the reply from deltas;
   a reconnect replays the full durable part without duplicating it.
+- Skill commits are inspectable: `GET /v1/skills/commits/{commit}` returns the
+  author, changed files with status, whether the commit is on HEAD and a diff
+  capped at 64 KiB; `GET /v1/skills/{id}/commits` narrows the log to one bundle.
+  The studio opens a commit's files and diff in place, and an expanded bundle
+  lists only its own commits. Refs are validated as hex before git runs.
 - Steering keeps what was already said: a mid-turn correction aborts the
   stream, stores the partial reply as a durable entry, and tells the corrected
   turn to continue from it.

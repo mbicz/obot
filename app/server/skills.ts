@@ -43,6 +43,48 @@ export interface SkillSource {
   git?: GitInfo;
 }
 
+export interface SkillCommit {
+  commit: string;
+  at: string;
+  subject: string;
+}
+
+export interface SkillCommitFile {
+  path: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  /** Previous path for a rename. */
+  from?: string;
+}
+
+export interface SkillCommitView extends SkillCommit {
+  author: string;
+  /** Whether the commit is reachable from HEAD. */
+  current: boolean;
+  /** Bundle ids the commit touches. */
+  skills: string[];
+  files: SkillCommitFile[];
+  /** Unified diff, capped at 64 KiB. */
+  diff: string;
+  truncated: boolean;
+}
+
+/** The diff cap. A commit view is for inspection, not an archive. */
+const MAX_DIFF = 64 * 1024;
+const COMMIT = /^[0-9a-f]{6,40}$/i;
+const SKILL_ID = /^skill_[a-z0-9][a-z0-9_-]{0,55}$/;
+
+function status(code: string): SkillCommitFile["status"] | undefined {
+  switch (code[0]) {
+    case "A": return "added";
+    case "M":
+    case "T": return "modified";
+    case "D": return "deleted";
+    case "R":
+    case "C": return "renamed";
+    default: return undefined;
+  }
+}
+
 const REMOTE = /^(?:git@|ssh:\/\/|git:\/\/|https?:\/\/|file:\/\/)/i;
 
 function git(args: string[], cwd?: string): { code: number; out: string; err: string } {
@@ -163,9 +205,65 @@ export class SkillStore {
   }
 
   /** Recent commits of a git-backed skills root, newest first. */
-  history(limit = 10): Array<{ commit: string; at: string; subject: string }> {
+  history(limit = 10): SkillCommit[] {
+    return this.logs(limit);
+  }
+
+  /** Commits that touched one bundle, newest first. */
+  commitsFor(id: string, limit = 10): SkillCommit[] {
+    if (!this.source.git || !SKILL_ID.test(id)) return [];
+    return this.logs(limit, id);
+  }
+
+  /**
+   * One commit in full: who, when, which files changed and a capped diff. The
+   * ref must be a hex prefix; anything else could be read as a git option or a
+   * path, so it is refused before git runs. An unknown commit is undefined.
+   */
+  commitView(ref: string): SkillCommitView | undefined {
+    if (!this.source.git || !COMMIT.test(ref)) return undefined;
+    const resolved = git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], this.root);
+    if (resolved.code !== 0 || !/^[0-9a-f]{40}$/i.test(resolved.out)) return undefined;
+    const commit = resolved.out;
+    const meta = git(["show", "-s", "--format=%H%x09%cI%x09%an%x09%s", commit], this.root);
+    if (meta.code !== 0) return undefined;
+    const [hash, at, author, ...rest] = meta.out.split("\t");
+    if (!hash || !at) return undefined;
+
+    const files: SkillCommitFile[] = [];
+    const changed = git(["diff-tree", "--no-commit-id", "--name-status", "-r", "-M", commit], this.root);
+    for (const line of changed.code === 0 ? changed.out.split("\n") : []) {
+      const [code, first, second] = line.split("\t");
+      const kind = code ? status(code) : undefined;
+      if (!kind || !first) continue;
+      const path = kind === "renamed" && second ? second : first;
+      files.push({ path, status: kind, ...(kind === "renamed" ? { from: first } : {}) });
+    }
+
+    const shown = git(["show", "--format=", "--no-color", "--no-ext-diff", "-U3", commit], this.root);
+    const full = shown.code === 0 ? shown.out : "";
+    const truncated = full.length > MAX_DIFF;
+    const skills = [...new Set(files.map((file) => file.path.split("/")[0]!).filter((top) => SKILL_ID.test(top)))].sort();
+    return {
+      commit,
+      at,
+      subject: rest.join("\t"),
+      author: author ?? "",
+      current: git(["merge-base", "--is-ancestor", commit, "HEAD"], this.root).code === 0,
+      skills,
+      files,
+      diff: truncated ? full.slice(0, MAX_DIFF) : full,
+      truncated,
+    };
+  }
+
+  /** Shared log reader; `path` narrows to one bundle. */
+  private logs(limit: number, path?: string): SkillCommit[] {
     if (!this.source.git) return [];
-    const result = git(["log", `-n${Math.max(1, Math.min(limit, 50))}`, "--format=%H%x09%cI%x09%s"], this.root);
+    const result = git(
+      ["log", `-n${Math.max(1, Math.min(limit, 50))}`, "--format=%H%x09%cI%x09%s", ...(path ? ["--", path] : [])],
+      this.root,
+    );
     if (result.code !== 0) return [];
     return result.out.split("\n").filter(Boolean).flatMap((line) => {
       const [commit, at, subject] = line.split("\t");
