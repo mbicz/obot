@@ -136,7 +136,7 @@ Studio e2e checks**, contract clean at **83 requirements · 163 operations · 17
 agent tools · 296 tagged elements**. UX proof: **6 flows · 3 videos · 24
 screenshots**, hash-bound to the Studio source (`docs/proofs/`). DeepSeek eval: **6/6** scenarios; the
 matrix spans **4 models × 7 scenarios** (`app/eval/matrix.ts`). Overall
-completion: **96.0 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
+completion: **95.5 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
 
 ## Configuration
 

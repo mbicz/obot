@@ -21,7 +21,7 @@ own model, see every wake and every memory, recover from a crash, and expose the
 same state over REST, AHP and MCP — with deterministic gates for all of it and
 no third party able to read the workspace.
 
-**Score on 2026-11-30: 96.0 / 100.** The core ledger, ambient loop, memory and
+**Score on 2026-11-30: 95.5 / 100.** The core ledger, ambient loop, memory and
 Studio are strong. The missing half is native transport, auth depth, release
 engineering and a few contract operations.
 
@@ -132,12 +132,12 @@ engineering and a few contract operations.
 | 69 | iOS client pairs and chats | ☐ | Plan only | — |
 | 70 | Android client pairs and chats | ☐ | Plan only | — |
 
-## H. Auth, isolation and operations (10.0 / 10)
+## H. Auth, isolation and operations (9.5 / 10)
 
 | # | Gate | Status | Evidence / next | Proof |
 |---:|---|---|---|
 | 71 | Token CRUD with scopes enforced | ✅ | `/v1/tokens`; `/v1/me`; every operation's documented scope is enforced from `contract/generated/scopes.json`, so a token with `read` cannot write and a session's role decides its scopes; credentials require `secrets` | — |
-| 72 | OAuth/OIDC for a hosted deployment | ✅ | With `OBOT_OIDC_ISSUER` and `OBOT_OIDC_CLIENT_ID`, `POST /v1/auth/oidc` verifies a real RS256/ES256 identity token against the provider's JWKS: exact issuer, audience and `azp`, expiry, `nbf`, `iat`, `email_verified`, optional domain allowlist; `none`, HMAC and algorithm swaps are refused; a rotated `kid` is fetched once. It mints a 30-day session (`DELETE /v1/auth/session` revokes) that carries the member's role and the organization's workspaces. `GET /v1/auth/config` feeds a sign-in screen, and anonymous requests never fall back to the local owner. 10 unit tests sign real tokens offline; 31 app e2e checks run a hosted server with an inline JWKS | — |
+| 72 | OAuth/OIDC for a hosted deployment | ◐ | The server half is complete: with `OBOT_OIDC_ISSUER` and `OBOT_OIDC_CLIENT_ID`, `POST /v1/auth/oidc` verifies a real RS256/ES256 identity token against the provider's JWKS (exact issuer, audience and `azp`, expiry, `nbf`, `iat`, `email_verified`, optional domain allowlist; `none`, HMAC and algorithm swaps refused; a rotated `kid` fetched once) and mints a 30-day session (`DELETE /v1/auth/session` revokes) that carries the member's role and the organization's workspaces. Anonymous requests never fall back to the local owner. 10 unit tests sign real tokens offline; 31 app e2e checks run a hosted server with an inline JWKS. **The shipped Studio has no sign-in page**, so a human cannot sign in without a client; `GET /v1/auth/config` only describes the issuer. See `docs/COMPARISON.md` | — |
 | 73 | Organizations, roles, invitations | ✅ | An organization owns a set of workspaces; members hold `owner`, `admin`, `member` or `viewer`, and the role decides the session's scopes at every request (viewer reads, member writes, admin manages, owner alone sees secrets and grants ownership). 14 operations cover organizations, members, promote/demote/remove/leave, invite, list, revoke and accept. An invitation is single-use, expiring, addressed to one email and hashed at rest; the last owner can be neither demoted nor removed. Unit tests on the real ledger and the hosted e2e run | — |
 | 74 | Audit view over ledger entries | ✅ | `GET /v1/entries` filters + Studio Audit page; unit, app and Studio e2e | — |
 | 75 | Rate limit on unauthenticated routes | ✅ | `ratelimit.ts`; pairing accept 10/min | — |
