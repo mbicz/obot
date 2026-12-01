@@ -49,17 +49,22 @@ competitor can copy a prompt; copying the durable semantics takes the same work.
 
 [`DEMO.md`](DEMO.md) is a five-minute script: seed a team, say “always use
 staging”, watch a GitHub PR wake an engineer, answer the launch gate, export the
-workspace with a checksum.
+workspace with a checksum. [`PROOFS.md`](PROOFS.md) is the recorded version:
+six browser flows, three videos and 24 screenshots, bound to the source that
+produced them.
 
 ## Status
 
-- 106 of 144 `/v1` operations wired, plus `/mcp` and `/ahp`.
-- 214 app tests / 7,861 assertions, 219 app e2e checks, 181 Studio e2e checks.
-- DeepSeek eval: 6/6 model-behaviour scenarios.
-- One process, one SQLite file, Docker Compose, owner bearer tokens, MIT.
-- Memory, rooms, ambient intake, durable tasks, approvals and export/import are
-  implemented; templates, policies, skills, budgets and outbound webhook delivery
-  are next.
+- 163 of 163 `/v1` operations wired, plus `/mcp` and `/ahp`.
+- 219 app tests / 7,861 assertions, 219 app e2e checks, 181 Studio e2e checks.
+- 6 recorded UX flows: 3 videos, 24 screenshots, hash-bound to the source.
+- DeepSeek eval: 6/6 model-behaviour scenarios; 4 models × 7 scenarios in the matrix.
+- One process, one SQLite file, Docker Compose, bearer tokens or hosted OIDC, MIT.
+- Memory, rooms, ambient intake, durable tasks, approvals, templates, policies,
+  skills, budgets, webhooks and organizations are implemented. Native iOS and
+  Android clients are blocked on signing credentials, not on design.
+- Honest comparison with Open WebUI, OpenAI dots, Grok and Claude Code in
+  [`COMPARISON.md`](COMPARISON.md).
 
 ## Ask
 

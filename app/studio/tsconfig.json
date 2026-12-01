@@ -12,5 +12,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["bun", "vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "serve.ts", "e2e.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "serve.ts", "e2e.ts", "proofs.ts", "../proof/**/*.ts"]
 }

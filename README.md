@@ -127,12 +127,14 @@ bun run --cwd app check          # typecheck + tests on every compile
 bun run --cwd app e2e
 bun run --cwd app/studio check   # typecheck + build
 bun run --cwd app/studio e2e
+bun run --cwd app/studio proofs    # recorded UX proof (see docs/CONSTITUTION.md)
 cd contract && bun run check && bun run gen -- --check
 ```
 
-Current results: **214 app tests / 7,861 assertions**, **219 app e2e checks**, **181
+Current results: **219 app tests / 7,861 assertions**, **219 app e2e checks**, **181
 Studio e2e checks**, contract clean at **83 requirements · 163 operations · 17
-agent tools · 296 tagged elements**. DeepSeek eval: **6/6** scenarios; the
+agent tools · 296 tagged elements**. UX proof: **6 flows · 3 videos · 24
+screenshots**, hash-bound to the Studio source (`docs/proofs/`). DeepSeek eval: **6/6** scenarios; the
 matrix spans **4 models × 7 scenarios** (`app/eval/matrix.ts`). Overall
 completion: **96.0 / 100** on [`docs/COMPLETION.md`](docs/COMPLETION.md).
 
@@ -202,7 +204,10 @@ ingress at `/v1/hooks/{trigger}/{secret}` authenticates with its path secret.
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | local, LAN, remote host, overlay and relay modes |
 | [`docs/NATIVE-APP.md`](docs/NATIVE-APP.md) | pairing, sealed transport, discovery and the native app plan |
 | [`docs/PARITY.md`](docs/PARITY.md) | Grok Bot feature map and OpenBot API parity |
+| [`docs/CONSTITUTION.md`](docs/CONSTITUTION.md) | the rule that a gate closes only with a recorded proof |
+| [`docs/PROOFS.md`](docs/PROOFS.md) | the proof index: six flows, videos and screenshots |
 | [`docs/COMPLETION.md`](docs/COMPLETION.md) | the 100-gate definition of done and current score |
+| [`docs/COMPARISON.md`](docs/COMPARISON.md) | obot against Open WebUI, OpenAI dots, Grok and Claude Code |
 | [`CHANGELOG.md`](CHANGELOG.md) | release history |
 | [`SECURITY.md`](SECURITY.md) | reporting, assumptions and hardening |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | gates, rules and style |

@@ -9,7 +9,8 @@
     "serve": "bun serve.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun qr.test.ts && bun pwa.test.ts && bun a11y.test.ts && bun state.test.ts && bun run build && bun bundle.test.ts",
-    "e2e": "bun e2e.ts"
+    "e2e": "bun e2e.ts",
+    "proofs": "bun proofs.ts"
   },
   "dependencies": {
     "@microsoft/agent-host-protocol": "1.1.0",
@@ -25,6 +26,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "happy-dom": "^21.0.4",
     "jsqr": "^1.4.0",
+    "playwright": "^1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }

@@ -242,10 +242,12 @@ Ordered by user-story impact, not by novelty.
 |---|---|---|
 | App typecheck | `bun run --cwd app typecheck` | pass |
 | Studio typecheck | `bun run --cwd app/studio typecheck` | pass |
-| App tests | `bun run --cwd app test` | 214 pass / 7,861 assertions |
+| App tests | `bun run --cwd app test` | 219 pass / 7,861 assertions |
 | App e2e | `bun run --cwd app e2e` | 219 checks |
 | Studio e2e | `bun run --cwd app/studio e2e` | 181 checks |
+| UX proof | `bun run --cwd app/studio proofs` | 6 flows, 3 videos, 24 screenshots |
 | Contract | `bun run gen -- --check && bun run check` | up to date; 83/163/17/11, 200 schemas |
+| Proofs | `bun run --cwd app/studio proofs` | `docs/proofs/manifest.json`; hash-bound to the Studio source |
 | Eval | `OBOT_EVAL_MODELS=deepseek-v4.1-flash-1017 bun run --cwd app eval` | six scenarios pass (host capacity permitting; a blocked run keeps the last report) |
 
 The composer fix is covered by “clears the composer when a turn is sent”. The

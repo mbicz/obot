@@ -11,6 +11,19 @@ without inference, network access, or a model, and runs on every compile via
 When a tool, test, or reasoning path dead-ends: stop retrying, write the failing
 test first, run it, then change code. No fix without a failing test.
 
+## Proof (hard)
+
+A test is not a demo. Every gate whose behaviour is visible on screen closes only
+with a recorded proof in `docs/proofs/`, produced by
+`bun run --cwd app/studio proofs` from the built Studio against a real server.
+The full rule is `docs/CONSTITUTION.md`; the index is `docs/PROOFS.md`.
+
+- Run the recorder before closing a visible gate; commit artifacts + manifest
+  with the code.
+- Put the flow code in the gate's `Proof` cell in `docs/COMPLETION.md`.
+- `app/test/proof.test.ts` fails on a missing, edited or stale proof.
+- A visible gate without a proof code is not ✅, whatever the tests say.
+
 ## Compile gate
 
 - `bun run --cwd app check` = typecheck + tests.

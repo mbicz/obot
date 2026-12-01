@@ -1,0 +1,327 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-01T02:44:02.565Z",
+  "screenHash": "sha256:2f7cc359b51236568fae82380411a9b57d2e93b4c32a2c470afcfb2640ed3490",
+  "command": "bun run --cwd app/studio proofs",
+  "harness": "Chromium via Playwright, built Studio, real server, deterministic model stub",
+  "flows": [
+    {
+      "id": "room-remembers",
+      "code": "P1",
+      "title": "The room remembers ordinary language",
+      "gates": [
+        32,
+        34,
+        51
+      ],
+      "video": true,
+      "shots": [
+        {
+          "file": "01-welcome.png",
+          "caption": "A fresh server offers one decision: create the demo workspace.",
+          "asserted": [
+            "obot",
+            "Create demo workspace"
+          ],
+          "bytes": 159042,
+          "sha256": "588db7de773ee7c390fd715097cf7bd97775b6d51e48943b9165a79771724cd9"
+        },
+        {
+          "file": "02-room.png",
+          "caption": "The demo seeds three bots, a project room and a DM; Ava leads the room.",
+          "asserted": [
+            "Launch",
+            "Ava",
+            "bots"
+          ],
+          "bytes": 41200,
+          "sha256": "fcc982b9c60c0058af567690cbfd4dd399cfc2b56f6b287744b22383b891e153"
+        },
+        {
+          "file": "03-owner-turn.png",
+          "caption": "An ordinary sentence, no command prefix. The lead answers and the turn is durable.",
+          "asserted": [
+            "always use staging",
+            "Staging is the deploy target"
+          ],
+          "bytes": 64689,
+          "sha256": "fb13deb87c327607e356b491cc4d588e839b64475640f2c4707dd68705be57bd"
+        },
+        {
+          "file": "04-memory.png",
+          "caption": "The same sentence became a pinned owner fact, cited and visible; nothing was clicked to remember it.",
+          "asserted": [
+            "Memory",
+            "Always use staging"
+          ],
+          "bytes": 74546,
+          "sha256": "0a79a71e5627e9eaa64f3d6781fffb28f4570bdac2ce379e388f44044000ea86"
+        },
+        {
+          "file": "05-learned.png",
+          "caption": "The learned filter separates inferred facts from pinned owner facts.",
+          "asserted": [
+            "Learned"
+          ],
+          "bytes": 39877,
+          "sha256": "84a9f21285db16048113033f1d91590d2db06f90ae7b7411a0bf22e86f6e702a"
+        }
+      ],
+      "videoFile": "room-remembers.webm",
+      "videoBytes": 348305,
+      "videoSha256": "3c8281cda1bfcbd913acf43d88c93e3193023aa5e59f959414c2c49f15a09320"
+    },
+    {
+      "id": "ambient-wake",
+      "code": "P2",
+      "title": "A GitHub event becomes a wake",
+      "gates": [
+        11,
+        17,
+        25
+      ],
+      "video": true,
+      "shots": [
+        {
+          "file": "01-settings.png",
+          "caption": "Settings names the live endpoint and the session API.",
+          "asserted": [
+            "Settings",
+            "Management API"
+          ],
+          "bytes": 161971,
+          "sha256": "af3370b28f5b227252299aad648e12e3d47ef17dbd43468f9d852502a6aa8050"
+        },
+        {
+          "file": "02-connection.png",
+          "caption": "A GitHub webhook is the integration: no proprietary client, just an ingest URL.",
+          "asserted": [
+            "GitHub",
+            "Send test event"
+          ],
+          "bytes": 167914,
+          "sha256": "7f0f5a780738ffd46c95a8bd9093168cc235e75852dfb5283f9f6ba40f4401b6"
+        },
+        {
+          "file": "03-test-event.png",
+          "caption": "A native GitHub payload is signed, normalized and accepted by the same path a real webhook uses.",
+          "asserted": [
+            "github:",
+            "accepted"
+          ],
+          "bytes": 164535,
+          "sha256": "1aa37a2557f8ed72c031f6e185941ddedd289a6837f11018aaf9a2e09ef6fbbe"
+        },
+        {
+          "file": "04-activity.png",
+          "caption": "Activity shows the typed result. The event is a ledger entry, not a chat notification.",
+          "asserted": [
+            "acme/obot"
+          ],
+          "bytes": 92332,
+          "sha256": "d8df184a92cbc39e4c33b1ada34178ccb4e9b052e4408337aef7cf89597f8f9f"
+        }
+      ],
+      "videoFile": "ambient-wake.webm",
+      "videoBytes": 443625,
+      "videoSha256": "10e4ed2aee36c2e975078959573e994d77d87cf4d4ef0ec2211f00138bd50d96"
+    },
+    {
+      "id": "durable-work",
+      "code": "P3",
+      "title": "Durable work and the owner gate",
+      "gates": [
+        21,
+        23,
+        24,
+        27
+      ],
+      "video": true,
+      "shots": [
+        {
+          "file": "01-tasks.png",
+          "caption": "Durable tasks survive a restart; the launch checklist is in review.",
+          "asserted": [
+            "Tasks",
+            "launch checklist"
+          ],
+          "bytes": 66620,
+          "sha256": "c693dcd18f1c17847fc613952ba6a238018a0274f31abb1a6623668b43835239"
+        },
+        {
+          "file": "02-task-detail.png",
+          "caption": "The task carries its state, brief and transcript; the ledger is the truth.",
+          "asserted": [
+            "Prepare the launch checklist"
+          ],
+          "bytes": 80608,
+          "sha256": "1046fb8a47147a5a9f29bce889e26ec4ceabc17a1131a1e1a7bcc5ee9be42b4e"
+        },
+        {
+          "file": "03-needs-you.png",
+          "caption": "The completion contract waits for the owner, with options instead of a prompt to parse.",
+          "asserted": [
+            "Needs you",
+            "Approve the launch checklist"
+          ],
+          "bytes": 49359,
+          "sha256": "75c4d4db9d6c26dbe9e370310ece0164dbf569182d8bf77285444f258165036e"
+        },
+        {
+          "file": "04-answered.png",
+          "caption": "The answer settles the run as one typed disposition, without a follow-up prompt.",
+          "asserted": [
+            "Needs you"
+          ],
+          "bytes": 49261,
+          "sha256": "a07e98eee5e059ec63367722276f920080add1153a39188394b32702a2f0fc0a"
+        },
+        {
+          "file": "05-settled.png",
+          "caption": "Work returns to the durable list with the decision recorded.",
+          "asserted": [
+            "Tasks"
+          ],
+          "bytes": 132985,
+          "sha256": "fb46296f36c90659a20b79e3b5b9fc9f92df64e7338ebf9254376f0e99f39a3f"
+        }
+      ],
+      "videoFile": "durable-work.webm",
+      "videoBytes": 1133369,
+      "videoSha256": "d649e70bd888de21e16509322ae194b2dc5241f083d3d8e30055dd3de780e198"
+    },
+    {
+      "id": "team-and-wakes",
+      "code": "P4",
+      "title": "A team roster, not a prompt library",
+      "gates": [
+        46,
+        47,
+        52
+      ],
+      "shots": [
+        {
+          "file": "01-roster.png",
+          "caption": "Three teammates, each with a name and a job; the roster is the team, not a prompt library.",
+          "asserted": [
+            "Bots",
+            "Ava",
+            "Milo",
+            "Nia"
+          ],
+          "bytes": 81029,
+          "sha256": "68458ac88c78eb7c0f72ad653e37c1d8bffb752062d1a79c0edad148ca0eeb1e"
+        },
+        {
+          "file": "02-profile.png",
+          "caption": "A bot's profile is its mandate: what it does, what it is working on, and whom it reports to.",
+          "asserted": [
+            "About",
+            "Working on"
+          ],
+          "bytes": 81039,
+          "sha256": "26644e0d905a8a7508cfe8f41ccf403d03dc1e5427f2a160d40a4f9ddc04c0b5"
+        },
+        {
+          "file": "03-wakes.png",
+          "caption": "Wakes are explicit: a room handle, a subscription, a schedule. Nothing wakes on vibes.",
+          "asserted": [
+            "Wakes"
+          ],
+          "bytes": 77965,
+          "sha256": "f0e7dff2b193d9377e79b582f8303303d5b9485745211d0f862547b40e31e216"
+        }
+      ]
+    },
+    {
+      "id": "schedules",
+      "code": "P5",
+      "title": "A schedule is created and kept",
+      "gates": [
+        52,
+        98
+      ],
+      "shots": [
+        {
+          "file": "01-schedules.png",
+          "caption": "The demo seeds a weekday cron trigger; schedules and event wakes share one shape.",
+          "asserted": [
+            "Schedules & triggers"
+          ],
+          "bytes": 51901,
+          "sha256": "a93112daa132c6cc0869d136b67b7d81557b9994562b189820b3b960660521e0"
+        },
+        {
+          "file": "02-created.png",
+          "caption": "A new cron trigger is accepted, listed and durable.",
+          "asserted": [
+            "0 8 * * 1-5"
+          ],
+          "bytes": 64184,
+          "sha256": "04c496308ed58046161d3d240463f28ce24dc79eac9817f4eb9c3fe3c22a9346"
+        },
+        {
+          "file": "03-event-shape.png",
+          "caption": "The same form expresses a CEL event wake; schedules and events are one trigger model.",
+          "asserted": [
+            "Create event trigger"
+          ],
+          "bytes": 64579,
+          "sha256": "8e8ee2b23a1215a305bc5d0df4d34ee74996ee440eb2ea6f0a8dd1ca844ce79c"
+        }
+      ]
+    },
+    {
+      "id": "security-and-devices",
+      "code": "P6",
+      "title": "Servers, pairing, tokens and export",
+      "gates": [
+        8,
+        53,
+        54,
+        65,
+        77
+      ],
+      "shots": [
+        {
+          "file": "01-servers.png",
+          "caption": "A remote host is a first-class server profile; the app can switch without a rebuild.",
+          "asserted": [
+            "Home server",
+            "obot.example.com"
+          ],
+          "bytes": 168620,
+          "sha256": "86ebbbf9a0f599e76abdd7a70b0eacf660e508e8638a691aefe63a10df01576b"
+        },
+        {
+          "file": "02-pairing.png",
+          "caption": "Pairing starts with a scannable one-time code and a server fingerprint; the QR carries the handshake, not a password.",
+          "asserted": [
+            "code",
+            "fingerprint"
+          ],
+          "bytes": 128265,
+          "sha256": "de8037a4883bbe7880a07b593dd770e0a4d0ff59c6544abcd146c5c5f56525fa"
+        },
+        {
+          "file": "03-export.png",
+          "caption": "Export returns a checksummed snapshot; the same checksum restores it into a fresh workspace.",
+          "asserted": [
+            "Download and checksum"
+          ],
+          "bytes": 146353,
+          "sha256": "6793a262730e5cf99ecfb997d98158f91d4a65f2bbf252fad791bddffd85cbfa"
+        },
+        {
+          "file": "04-token.png",
+          "caption": "A bearer token is shown once, with scopes; the secret is never readable again.",
+          "asserted": [
+            "Bearer token"
+          ],
+          "bytes": 149546,
+          "sha256": "ce4e481e56d0830fff9e6cde82b3160eca622ed2886d07168d605b070f90fd3d"
+        }
+      ]
+    }
+  ]
+}

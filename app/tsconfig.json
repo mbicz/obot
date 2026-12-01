@@ -11,5 +11,5 @@
     "typeRoots": ["../contract/node_modules/@types"],
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["server/**/*.ts", "clients/**/*.ts", "web/serve.ts", "test/**/*.ts"]
+  "include": ["server/**/*.ts", "clients/**/*.ts", "web/serve.ts", "test/**/*.ts", "proof/**/*.ts"]
 }

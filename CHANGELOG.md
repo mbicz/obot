@@ -7,6 +7,14 @@ the project aims at semantic versioning once 1.0 is tagged.
 
 ### Added
 
+- A constitution: a visible gate closes only with a recorded browser proof, and
+  `app/test/proof.test.ts` refuses a missing, edited or stale artifact. The
+  recorder (`bun run --cwd app/studio proofs`) drives the built Studio against a
+  real server and writes six flows, three videos and 24 screenshots to
+  `docs/proofs/`, hash-bound to the screen's source.
+- `docs/COMPARISON.md`: a dated, source-linked comparison with Open WebUI,
+  OpenAI dots, Grok Bot/Build and Claude Code, including where obot loses.
+
 - Hosted sign-in: `POST /v1/auth/oidc` verifies an OIDC identity token against
   the provider's JWKS and returns an expiring session; `GET /v1/auth/config`
   feeds a sign-in screen and `DELETE /v1/auth/session` revokes.
