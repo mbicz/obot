@@ -31,6 +31,14 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   };
   const polling = usePolling(load, 1500, [workspace.id, epoch]);
 
+  // On one-column layouts the selected task is rendered above the list, so
+  // bring the inspector into view instead of leaving the owner at the row.
+  useEffect(() => {
+    if (!selectedTask) return;
+    if (!window.matchMedia("(max-width: 1020px)").matches) return;
+    document.querySelector(".page-body")?.scrollTo({ top: 0 });
+  }, [selectedTask]);
+
   useEffect(() => {
     if (!selectedTask) {
       setDetail(undefined);
@@ -110,8 +118,10 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
     <div className="split-page">
       <section className="list-column">
         <div className="page-intro">
-          <div><h2>Tasks</h2><p>Durable outcomes with leased runs and typed dispositions.</p></div>
-          <span className="count-pill">{tasks.length}</span>
+          <div>
+            <div className="page-title"><h2>Tasks</h2><span className="count-pill">{tasks.length}</span></div>
+            <p>Durable outcomes with leased runs and typed dispositions.</p>
+          </div>
         </div>
         <form className="stack-form" onSubmit={create}>
           <input data-testid="task-goal" aria-label="Task goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />

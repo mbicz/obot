@@ -40,12 +40,12 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
     <div className="attention-page">
       <div className="page-intro">
         <div>
-          <h2>Needs you</h2>
+          <div className="page-title">
+            <h2>Needs you</h2>
+            <span className="count-pill" data-testid="attention-count">{items.length}</span>
+          </div>
           <p>One concrete question per item. Your answer becomes an owner input and wakes the task.</p>
         </div>
-        <span className="count-pill" data-testid="attention-count">
-          {items.length}
-        </span>
       </div>
       <ErrorLine>{error ?? polling.error}</ErrorLine>
       {items.length === 0 ? (

@@ -28,10 +28,9 @@ export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: Feed
     <div className="feed-page">
       <div className="page-intro">
         <div>
-          <h2>Activity</h2>
+          <div className="page-title"><h2>Activity</h2><span className="count-pill">{items.length}</span></div>
           <p>Typed results from your agents. Only meaningful outcomes reach this lane.</p>
         </div>
-        <span className="count-pill">{items.length}</span>
       </div>
       <ErrorLine>{failure}</ErrorLine>
       {items.length === 0 ? (

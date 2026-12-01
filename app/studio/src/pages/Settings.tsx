@@ -371,282 +371,288 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
   };
 
   return (
-    <div className="settings-grid">
-      <div className="page-intro full-width"><div><h2>Settings</h2><p>Endpoint, health and workspace administration.</p></div></div>
+    <div className="content-page settings-page">
+      <div className="page-intro"><div><h2>Settings</h2><p>Endpoint, health and workspace administration.</p></div></div>
       <ErrorLine>{error ?? polling.error}</ErrorLine>
-      <Panel title="Connection">
-        <div className="key-value"><span>Management API</span><code data-testid="settings-api">{api.base}</code></div>
-        <div className="key-value"><span>Session API (AHP 1.1)</span><code data-testid="settings-ahp">{ahpUrl}</code></div>
-        <div className="key-value"><span>AHP transport</span><StateBadge state={ahpStatus} /></div>
-      </Panel>
-      <Panel title="Security">
-        <div className="key-value"><span>Bearer token</span><input value={tokenDraft} aria-label="Bearer token" placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
-        <div className="form-row">
-          <button type="button" className="btn" data-testid="token-save" onClick={saveToken}>Save & reload</button>
-          <button type="button" className="btn" data-testid="token-create" disabled={busy} onClick={() => void mintToken()}>Create owner token</button>
-        </div>
-        {createdSecret && (
-          <div className="token-secret" data-testid="token-secret">
-            <strong>Copy this now. It is shown once.</strong>
-            <code>{createdSecret}</code>
+      <div className="settings-grid">
+        <div className="settings-col">
+        <Panel title="Connection">
+          <div className="key-value"><span>Management API</span><code data-testid="settings-api">{api.base}</code></div>
+          <div className="key-value"><span>Session API (AHP 1.1)</span><code data-testid="settings-ahp">{ahpUrl}</code></div>
+          <div className="key-value"><span>AHP transport</span><StateBadge state={ahpStatus} /></div>
+        </Panel>
+        <Panel title="Security">
+          <div className="key-value"><span>Bearer token</span><input value={tokenDraft} aria-label="Bearer token" placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
+          <div className="form-row">
+            <button type="button" className="btn" data-testid="token-save" onClick={saveToken}>Save & reload</button>
+            <button type="button" className="btn" data-testid="token-create" disabled={busy} onClick={() => void mintToken()}>Create owner token</button>
           </div>
-        )}
-        <div className="workspace-list">
-          {tokens.length === 0 ? <Empty loading={polling.loading}>No tokens. Local open mode is active.</Empty> : tokens.map((token) => (
-            <div key={token.id}>
-              <strong>{token.name}</strong><span>{token.kind}</span><span>{token.scopes.join(", ")}</span>
-              <button type="button" className="btn btn-small" onClick={() => void revoke(token)}>Revoke</button>
+          {createdSecret && (
+            <div className="token-secret" data-testid="token-secret">
+              <strong>Copy this now. It is shown once.</strong>
+              <code>{createdSecret}</code>
             </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Health">
-        <div className="key-value"><span>Backend</span><StateBadge state={health?.status ?? "unknown"} /></div>
-        <div className="key-value"><span>Open attention / stuck runs</span><span>{health?.openAttention ?? "—"} / {health?.stuckRuns ?? "—"}</span></div>
-        <div className="component-list" data-testid="settings-health">{health?.components.map((component) => <div key={`${component.kind}-${component.id}`}><StateBadge state={component.status} /><span>{component.kind}</span><span>{component.detail}</span></div>)}</div>
-      </Panel>
-      <Panel title="Workspaces">
-        <form className="form-row" onSubmit={create}><input data-testid="workspace-name" aria-label="New workspace name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
-        <div className="workspace-list">{workspaces.length === 0 ? <Empty loading={polling.loading}>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
-      </Panel>
-      <Panel title="Connections">
-        <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
-        <div className="form-row">
-          <select data-testid="source-plugin" aria-label="Source plugin" value={pluginId} onChange={(event) => {
-            setPluginId(event.target.value);
-            setConfigFields({});
-          }}>
-            {plugins.length === 0 && <option value="">No plugins loaded</option>}
-            {plugins.map((plugin) => (
-              <option key={plugin.id} value={plugin.id}>{plugin.name} · {plugin.mode}</option>
-            ))}
-          </select>
-          <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace || !selectedPlugin} onClick={() => void connect()}>Connect</button>
-        </div>
-        {selectedPlugin && (
-          <>
-            {selectedPlugin.description && <p className="panel-note">{selectedPlugin.description}</p>}
-            <div className="form-row">
-              {selectedPlugin.config.map((field) => (
-                <input
-                  key={field.key}
-                  data-testid={`source-config-${field.key}`}
-                  aria-label={field.label ?? field.key}
-                  type={field.secret ? "password" : "text"}
-                  value={configFields[field.key] ?? ""}
-                  placeholder={field.placeholder ?? field.label ?? field.key}
-                  onChange={(event) => setConfigFields((current) => ({ ...current, [field.key]: event.target.value }))}
-                />
-              ))}
-            </div>
-          </>
-        )}
-        <div className="workspace-list">
-          {sources.length === 0 ? <Empty loading={polling.loading}>No connected sources.</Empty> : sources.map((source) => (
-            <div key={source.id}>
-              <strong>{source.plugin}</strong><span>{Object.values(source.config).join(" · ")}</span>
-              <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest${wsToken() ? `?token=${encodeURIComponent(wsToken()!)}` : ""}`}</code>
-              <div className="form-row">
-                <button type="button" className="btn btn-small" data-testid={`source-test-${source.plugin}`} onClick={() => void test(source)}>Send test event</button>
-                <button type="button" className="btn btn-small" onClick={() => void disconnect(source)}>Remove</button>
+          )}
+          <div className="workspace-list">
+            {tokens.length === 0 ? <Empty loading={polling.loading}>No tokens. Local open mode is active.</Empty> : tokens.map((token) => (
+              <div key={token.id}>
+                <strong>{token.name}</strong><span>{token.kind}</span><span>{token.scopes.join(", ")}</span>
+                <button type="button" className="btn btn-small" onClick={() => void revoke(token)}>Revoke</button>
               </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="Servers">
+          <p className="panel-note">Run this Studio against a server on another host. A profile is a base URL and an optional bearer token; nothing is discovered or proxied by a third party.</p>
+          <div className="key-value"><span>Current API</span><code data-testid="server-current">{api.base}</code></div>
+          <div className="form-row">
+            <input value={serverName} aria-label="Server name" placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
+            <input value={serverApi} aria-label="Server API URL" placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
+            <input value={serverToken} aria-label="Server bearer token" placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
+            <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add</button>
+          </div>
+          {serverNote && (
+            <div className="token-secret" data-testid="server-note">
+              {serverNote}
+              <button type="button" className="btn btn-small" data-testid="server-reload" onClick={() => window.location.reload()}>Reload</button>
             </div>
-          ))}
-        </div>
-        {sample && <div className="token-secret" data-testid="source-sample">{sample}</div>}
-      </Panel>
-      <Panel title="Channels">
-        <p className="panel-note">A channel message becomes a room turn only after its sender claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
-        <div className="form-row">
-          <select data-testid="channel-plugin" aria-label="Channel plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
-            {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
-            {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
-          </select>
-          <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace || !channelPlugin} onClick={() => void issueLink()}>Generate link code</button>
-        </div>
-        {issuedLink && (
-          <div className="token-secret" data-testid="channel-link-code">
-            <strong>{issuedLink.code}</strong>
-            <code>expires {formatTime(issuedLink.expiresAt)}</code>
+          )}
+          <div className="workspace-list">
+            {serverStore.profiles.length === 0 ? <Empty>No saved servers.</Empty> : serverStore.profiles.map((profile) => (
+              <div key={profile.id} data-testid="server-row">
+                <strong>{profile.name}</strong><code>{profile.api}</code>
+                <span className="meta-faint">{profile.id === serverStore.active ? "active" : profile.token ? "token saved" : "no token"}</span>
+                <button type="button" className="btn btn-small" data-testid="server-activate" onClick={() => activateServer(profile.id)}>Use</button>
+                <button type="button" className="btn btn-small" data-testid="server-remove" onClick={() => removeServerProfile(profile.id)}>Remove</button>
+              </div>
+            ))}
           </div>
-        )}
-        <form className="form-row" onSubmit={claimLink}>
-          <input value={claimCode} aria-label="Channel link code" placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
-          <input value={claimHandle} aria-label="Channel user id" placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
-          <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
-        </form>
-        <div className="workspace-list">
-          {links.length === 0 ? <Empty loading={polling.loading}>No channel links.</Empty> : links.map((link) => (
-            <div key={link.code} data-testid="channel-link-row">
-              <strong>{link.plugin}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
-              <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
-              <button type="button" className="btn btn-small" data-testid="channel-link-revoke" onClick={() => void revokeLink(link.code)}>Revoke</button>
+        </Panel>
+        <Panel title="Devices">
+          <p className="panel-note">Pair a native app with a one-time QR link. The code is single-use; the app and server derive an X25519 key and seal frames with AES-256-GCM, so a relay or discovery service sees only ciphertext. Server fingerprint <code data-testid="pairing-fingerprint">{pairingFingerprint || "…"}</code>.</p>
+          <div className="form-row">
+            <input value={pairingName} aria-label="Device name" placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
+            <button type="button" className="btn" data-testid="pairing-create" disabled={busy} onClick={() => void createPairing()}>Pair a device</button>
+          </div>
+          {pairingOffer && (
+            <div className="token-secret" data-testid="pairing-offer">
+              <div
+                className="pairing-qr"
+                data-testid="pairing-qr"
+                dangerouslySetInnerHTML={{ __html: qrSvg(pairingOffer.qr) }}
+              />
+              <code>{pairingOffer.qr}</code>
+              <code>code {pairingOffer.code} · expires {formatTime(pairingOffer.expiresAt)} · fingerprint {pairingOffer.fingerprint}</code>
             </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Servers">
-        <p className="panel-note">Run this Studio against a server on another host. A profile is a base URL and an optional bearer token; nothing is discovered or proxied by a third party.</p>
-        <div className="key-value"><span>Current API</span><code data-testid="server-current">{api.base}</code></div>
-        <div className="form-row">
-          <input value={serverName} aria-label="Server name" placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
-          <input value={serverApi} aria-label="Server API URL" placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
-          <input value={serverToken} aria-label="Server bearer token" placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
-          <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add</button>
-        </div>
-        {serverNote && (
-          <div className="token-secret" data-testid="server-note">
-            {serverNote}
-            <button type="button" className="btn btn-small" data-testid="server-reload" onClick={() => window.location.reload()}>Reload</button>
+          )}
+          <div className="workspace-list">
+            {devices.length === 0 ? <Empty loading={polling.loading}>No paired devices.</Empty> : devices.map((device) => (
+              <div key={device.id} data-testid="pairing-device">
+                <strong>{device.name}</strong><span>{device.fingerprint}</span>
+                <span className="meta-faint">{device.revokedAt ? "revoked" : "paired"} · {formatTime(device.createdAt)}</span>
+                <button type="button" className="btn btn-small" data-testid="pairing-revoke" onClick={() => void revokeDevice(device.id)}>Revoke</button>
+              </div>
+            ))}
           </div>
-        )}
-        <div className="workspace-list">
-          {serverStore.profiles.length === 0 ? <Empty>No saved servers.</Empty> : serverStore.profiles.map((profile) => (
-            <div key={profile.id} data-testid="server-row">
-              <strong>{profile.name}</strong><code>{profile.api}</code>
-              <span className="meta-faint">{profile.id === serverStore.active ? "active" : profile.token ? "token saved" : "no token"}</span>
-              <button type="button" className="btn btn-small" data-testid="server-activate" onClick={() => activateServer(profile.id)}>Use</button>
-              <button type="button" className="btn btn-small" data-testid="server-remove" onClick={() => removeServerProfile(profile.id)}>Remove</button>
-            </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Devices">
-        <p className="panel-note">Pair a native app with a one-time QR link. The code is single-use; the app and server derive an X25519 key and seal frames with AES-256-GCM, so a relay or discovery service sees only ciphertext. Server fingerprint <code data-testid="pairing-fingerprint">{pairingFingerprint || "…"}</code>.</p>
-        <div className="form-row">
-          <input value={pairingName} aria-label="Device name" placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
-          <button type="button" className="btn" data-testid="pairing-create" disabled={busy} onClick={() => void createPairing()}>Pair a device</button>
-        </div>
-        {pairingOffer && (
-          <div className="token-secret" data-testid="pairing-offer">
-            <div
-              className="pairing-qr"
-              data-testid="pairing-qr"
-              dangerouslySetInnerHTML={{ __html: qrSvg(pairingOffer.qr) }}
-            />
-            <code>{pairingOffer.qr}</code>
-            <code>code {pairingOffer.code} · expires {formatTime(pairingOffer.expiresAt)} · fingerprint {pairingOffer.fingerprint}</code>
+        </Panel>
+        <Panel title="Data">
+          <p className="panel-note">Export the workspace ledger, notes and config as one signed JSON file. Restore it into a fresh workspace with the same checksum.</p>
+          <div className="form-row">
+            <button type="button" className="btn" data-testid="export-workspace" disabled={busy || !workspace} onClick={() => void exportWorkspace()}>Export workspace</button>
           </div>
-        )}
-        <div className="workspace-list">
-          {devices.length === 0 ? <Empty loading={polling.loading}>No paired devices.</Empty> : devices.map((device) => (
-            <div key={device.id} data-testid="pairing-device">
-              <strong>{device.name}</strong><span>{device.fingerprint}</span>
-              <span className="meta-faint">{device.revokedAt ? "revoked" : "paired"} · {formatTime(device.createdAt)}</span>
-              <button type="button" className="btn btn-small" data-testid="pairing-revoke" onClick={() => void revokeDevice(device.id)}>Revoke</button>
-            </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Data">
-        <p className="panel-note">Export the workspace ledger, notes and config as one signed JSON file. Restore it into a fresh workspace with the same checksum.</p>
-        <div className="form-row">
-          <button type="button" className="btn" data-testid="export-workspace" disabled={busy || !workspace} onClick={() => void exportWorkspace()}>Export workspace</button>
-        </div>
-        {exportInfo && (
-          <div className="token-secret" data-testid="export-info">
-            <strong>Download and checksum</strong>
-            <code>{exportInfo.url}</code>
-            <code>{exportInfo.sha256}</code>
-          </div>
-        )}
-        <div className="form-row">
-          <input value={importUrl} aria-label="Export URL" placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
-          <input value={importSha} aria-label="Export sha256" placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
-          <input value={importName} aria-label="Imported workspace name" placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
-          <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import</button>
-        </div>
-      </Panel>
-      <Panel title="Usage">
-        <div className="key-value"><span>Window</span><span>{usage ? `${usage.period.from.slice(0, 10)} → ${usage.period.to.slice(0, 10)}` : "—"}</span></div>
-        <div className="key-value"><span>Runs / router decisions</span><span data-testid="settings-usage">{usage?.router.decisions ?? 0} · p95 {usage?.router.p95Ms ?? 0} ms</span></div>
-        <div className="key-value"><span>Cost</span><span>{usage ? `$${usage.total.amount.toFixed(4)} ${usage.total.currency}` : "—"}</span></div>
-        <div className="component-list">
-          {usage?.byAgent.slice(0, 6).map((row) => <div key={row.agent}><span>{row.agent}</span><span>{row.runs} runs</span><span>${row.cost.amount.toFixed(4)}</span></div>)}
-        </div>
-        <div className="budget-block">
-          <div className="key-value">
-            <span>Monthly budget</span>
-            <span data-testid="budget-state">{budgetRow ? `${Math.round(budgetRow.used * 100)}% · ${budgetRow.state}` : "none"}</span>
-          </div>
-          {budgetRow && (
-            <div className="budget-meter" role="progressbar" aria-label="Budget used"
-              aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetRow.used * 100)}>
-              <span style={{ width: `${Math.min(100, Math.round(budgetRow.used * 100))}%` }} className={`budget-fill budget-${budgetRow.state}`} />
+          {exportInfo && (
+            <div className="token-secret" data-testid="export-info">
+              <strong>Download and checksum</strong>
+              <code>{exportInfo.url}</code>
+              <code>{exportInfo.sha256}</code>
             </div>
           )}
           <div className="form-row">
-            <input data-testid="budget-amount" aria-label="Monthly budget in USD" inputMode="decimal" value={budgetAmount} placeholder="USD per month" onChange={(event) => setBudgetAmount(event.target.value)} />
-            <input data-testid="budget-warn" aria-label="Warn at percent" inputMode="numeric" value={budgetWarn} placeholder="Warn at %" onChange={(event) => setBudgetWarn(event.target.value)} />
-            <select data-testid="budget-mode" aria-label="When the budget is exhausted" value={budgetMode} onChange={(event) => setBudgetMode(event.target.value === "notify" ? "notify" : "pause")}>
-              <option value="pause">Pause new work</option>
-              <option value="notify">Keep going and notify</option>
+            <input value={importUrl} aria-label="Export URL" placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
+            <input value={importSha} aria-label="Export sha256" placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
+            <input value={importName} aria-label="Imported workspace name" placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
+            <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import</button>
+          </div>
+        </Panel>
+        <Panel title="Usage">
+          <div className="key-value"><span>Window</span><span>{usage ? `${usage.period.from.slice(0, 10)} → ${usage.period.to.slice(0, 10)}` : "—"}</span></div>
+          <div className="key-value"><span>Runs / router decisions</span><span data-testid="settings-usage">{usage?.router.decisions ?? 0} · p95 {usage?.router.p95Ms ?? 0} ms</span></div>
+          <div className="key-value"><span>Cost</span><span>{usage ? `$${usage.total.amount.toFixed(4)} ${usage.total.currency}` : "—"}</span></div>
+          <div className="component-list">
+            {usage?.byAgent.slice(0, 6).map((row) => <div key={row.agent}><span>{row.agent}</span><span>{row.runs} runs</span><span>${row.cost.amount.toFixed(4)}</span></div>)}
+          </div>
+          <div className="budget-block">
+            <div className="key-value">
+              <span>Monthly budget</span>
+              <span data-testid="budget-state">{budgetRow ? `${Math.round(budgetRow.used * 100)}% · ${budgetRow.state}` : "none"}</span>
+            </div>
+            {budgetRow && (
+              <div className="budget-meter" role="progressbar" aria-label="Budget used"
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetRow.used * 100)}>
+                <span style={{ width: `${Math.min(100, Math.round(budgetRow.used * 100))}%` }} className={`budget-fill budget-${budgetRow.state}`} />
+              </div>
+            )}
+            <div className="form-row">
+              <input data-testid="budget-amount" aria-label="Monthly budget in USD" inputMode="decimal" value={budgetAmount} placeholder="USD per month" onChange={(event) => setBudgetAmount(event.target.value)} />
+              <input data-testid="budget-warn" aria-label="Warn at percent" inputMode="numeric" value={budgetWarn} placeholder="Warn at %" onChange={(event) => setBudgetWarn(event.target.value)} />
+              <select data-testid="budget-mode" aria-label="When the budget is exhausted" value={budgetMode} onChange={(event) => setBudgetMode(event.target.value === "notify" ? "notify" : "pause")}>
+                <option value="pause">Pause new work</option>
+                <option value="notify">Keep going and notify</option>
+              </select>
+              <button type="button" className="btn btn-primary" data-testid="budget-save" disabled={busy || !workspace || !budgetAmount.trim()} onClick={() => void saveBudget()}>Save budget</button>
+              <button type="button" className="btn" data-testid="budget-clear" disabled={busy || !budgetRow} onClick={() => void clearBudget()}>Clear</button>
+            </div>
+            <p className="panel-note">Cost is estimated from tokens at the configured price. Above the warn threshold the cheap model answers; at the limit the budget either pauses new turns and runs or keeps going and writes one notice.</p>
+          </div>
+        </Panel>
+        <Panel title="Metrics"><pre className="metrics" data-testid="settings-metrics">{metrics || "No metrics loaded."}</pre></Panel>
+        </div>
+        <div className="settings-col">
+        <Panel title="Health">
+          <div className="key-value"><span>Backend</span><StateBadge state={health?.status ?? "unknown"} /></div>
+          <div className="key-value"><span>Open attention / stuck runs</span><span>{health?.openAttention ?? "—"} / {health?.stuckRuns ?? "—"}</span></div>
+          <div className="component-list" data-testid="settings-health">{health?.components.map((component) => <div key={`${component.kind}-${component.id}`}><StateBadge state={component.status} /><span>{component.kind}</span><span>{component.detail}</span></div>)}</div>
+        </Panel>
+        <Panel title="Workspaces">
+          <form className="form-row" onSubmit={create}><input data-testid="workspace-name" aria-label="New workspace name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
+          <div className="workspace-list">{workspaces.length === 0 ? <Empty loading={polling.loading}>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
+        </Panel>
+        <Panel title="Connections">
+          <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
+          <div className="form-row">
+            <select data-testid="source-plugin" aria-label="Source plugin" value={pluginId} onChange={(event) => {
+              setPluginId(event.target.value);
+              setConfigFields({});
+            }}>
+              {plugins.length === 0 && <option value="">No plugins loaded</option>}
+              {plugins.map((plugin) => (
+                <option key={plugin.id} value={plugin.id}>{plugin.name} · {plugin.mode}</option>
+              ))}
             </select>
-            <button type="button" className="btn btn-primary" data-testid="budget-save" disabled={busy || !workspace || !budgetAmount.trim()} onClick={() => void saveBudget()}>Save budget</button>
-            <button type="button" className="btn" data-testid="budget-clear" disabled={busy || !budgetRow} onClick={() => void clearBudget()}>Clear</button>
+            <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace || !selectedPlugin} onClick={() => void connect()}>Connect</button>
           </div>
-          <p className="panel-note">Cost is estimated from tokens at the configured price. Above the warn threshold the cheap model answers; at the limit the budget either pauses new turns and runs or keeps going and writes one notice.</p>
-        </div>
-      </Panel>
-      <Panel title="Outbound webhooks">
-        <p className="panel-note">Every published server event is queued before it is POSTed, signed as standard webhooks: <code>HMAC-SHA256(secret, id.timestamp.body)</code>. A failed delivery retries with backoff and can be retried by hand.</p>
-        <div className="component-list" data-testid="webhook-list">
-          {webhooks.length === 0 ? <Empty loading={polling.loading}>No webhooks. Events stay local.</Empty> : webhooks.map((hook) => (
-            <div key={hook.id} data-testid="webhook-row">
-              <StateBadge state={hook.state === "active" ? "ok" : hook.state === "failing" ? "degraded" : "unknown"} />
-              <span>{hook.url}</span>
-              <span>{hook.events.join(", ")}</span>
-              <code>{hook.secretFingerprint}</code>
-              <button type="button" className="btn btn-small" data-testid="webhook-remove" disabled={busy} onClick={() => void removeWebhook(hook.id)}>Remove</button>
-            </div>
-          ))}
-        </div>
-        <div className="form-row">
-          <input data-testid="webhook-url" aria-label="Webhook URL" value={webhookUrl} placeholder="https://example.com/hook" onChange={(event) => setWebhookUrl(event.target.value)} />
-          <input data-testid="webhook-events" aria-label="Webhook event types" value={webhookEvents} placeholder="entry.appended, task.updated" onChange={(event) => setWebhookEvents(event.target.value)} />
-          <button type="button" className="btn btn-primary" data-testid="webhook-create" disabled={busy || !webhookUrl.trim()} onClick={() => void addWebhook()}>Add webhook</button>
-        </div>
-        {webhookSecret && (
-          <div className="token-secret" data-testid="webhook-secret">
-            <strong>Signing secret, shown once</strong>
-            <code>{webhookSecret}</code>
+          {selectedPlugin && (
+            <>
+              {selectedPlugin.description && <p className="panel-note">{selectedPlugin.description}</p>}
+              <div className="form-row">
+                {selectedPlugin.config.map((field) => (
+                  <input
+                    key={field.key}
+                    data-testid={`source-config-${field.key}`}
+                    aria-label={field.label ?? field.key}
+                    type={field.secret ? "password" : "text"}
+                    value={configFields[field.key] ?? ""}
+                    placeholder={field.placeholder ?? field.label ?? field.key}
+                    onChange={(event) => setConfigFields((current) => ({ ...current, [field.key]: event.target.value }))}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          <div className="workspace-list">
+            {sources.length === 0 ? <Empty loading={polling.loading}>No connected sources.</Empty> : sources.map((source) => (
+              <div key={source.id}>
+                <strong>{source.plugin}</strong><span>{Object.values(source.config).join(" · ")}</span>
+                <code className="ingest-url">{`${api.base}/v1/sources/${source.id}/ingest${wsToken() ? `?token=${encodeURIComponent(wsToken()!)}` : ""}`}</code>
+                <div className="form-row">
+                  <button type="button" className="btn btn-small" data-testid={`source-test-${source.plugin}`} onClick={() => void test(source)}>Send test event</button>
+                  <button type="button" className="btn btn-small" onClick={() => void disconnect(source)}>Remove</button>
+                </div>
+              </div>
+            ))}
           </div>
-        )}
-        <div className="component-list" data-testid="outbox-list">
-          {deliveries.length === 0 ? <Empty loading={polling.loading}>Nothing has been sent yet.</Empty> : deliveries.map((delivery) => (
-            <div key={delivery.id} data-testid="outbox-row">
-              <StateBadge state={delivery.state} />
-              <span>{delivery.text}</span>
-              <span>{delivery.channel.address}</span>
-              <span>{delivery.attempts} attempts</span>
-              {delivery.state !== "delivered" && (
-                <button type="button" className="btn btn-small" data-testid="outbox-retry" disabled={busy} onClick={() => void retryDelivery(delivery.id)}>Retry</button>
-              )}
+          {sample && <div className="token-secret" data-testid="source-sample">{sample}</div>}
+        </Panel>
+        <Panel title="Channels">
+          <p className="panel-note">A channel message becomes a room turn only after its sender claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
+          <div className="form-row">
+            <select data-testid="channel-plugin" aria-label="Channel plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
+              {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
+              {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
+            </select>
+            <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace || !channelPlugin} onClick={() => void issueLink()}>Generate link code</button>
+          </div>
+          {issuedLink && (
+            <div className="token-secret" data-testid="channel-link-code">
+              <strong>{issuedLink.code}</strong>
+              <code>expires {formatTime(issuedLink.expiresAt)}</code>
             </div>
-          ))}
-        </div>
-      </Panel>
-      <Panel title="Notifications">
-        <p className="panel-note">Where urgent work reaches the owner. Channels are plugins; quiet hours suppress everything except urgent items.</p>
-        <div className="component-list" data-testid="channel-list">
-          {prefs.channels.length === 0 ? <Empty loading={polling.loading}>No notification channels.</Empty> : prefs.channels.map((channel, index) => (
-            <div key={`${channel.plugin}-${channel.target}`} data-testid="channel-row">
-              <span>{channel.plugin}</span>
-              <span>{channel.target}</span>
-              <span>{channel.minUrgency}</span>
-              <button type="button" className="btn btn-small" disabled={busy}
-                onClick={() => void saveChannels(prefs.channels.filter((_, position) => position !== index))}>Remove</button>
+          )}
+          <form className="form-row" onSubmit={claimLink}>
+            <input value={claimCode} aria-label="Channel link code" placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
+            <input value={claimHandle} aria-label="Channel user id" placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
+            <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
+          </form>
+          <div className="workspace-list">
+            {links.length === 0 ? <Empty loading={polling.loading}>No channel links.</Empty> : links.map((link) => (
+              <div key={link.code} data-testid="channel-link-row">
+                <strong>{link.plugin}</strong><span>{link.handle ?? "unclaimed"}</span><code>{link.code}</code>
+                <span className="meta-faint">{link.claimedAt ? "claimed" : "open"} · {formatTime(link.expiresAt)}</span>
+                <button type="button" className="btn btn-small" data-testid="channel-link-revoke" onClick={() => void revokeLink(link.code)}>Revoke</button>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="Outbound webhooks">
+          <p className="panel-note">Every published server event is queued before it is POSTed, signed as standard webhooks: <code>HMAC-SHA256(secret, id.timestamp.body)</code>. A failed delivery retries with backoff and can be retried by hand.</p>
+          <div className="component-list" data-testid="webhook-list">
+            {webhooks.length === 0 ? <Empty loading={polling.loading}>No webhooks. Events stay local.</Empty> : webhooks.map((hook) => (
+              <div key={hook.id} data-testid="webhook-row">
+                <StateBadge state={hook.state === "active" ? "ok" : hook.state === "failing" ? "degraded" : "unknown"} />
+                <span>{hook.url}</span>
+                <span>{hook.events.join(", ")}</span>
+                <code>{hook.secretFingerprint}</code>
+                <button type="button" className="btn btn-small" data-testid="webhook-remove" disabled={busy} onClick={() => void removeWebhook(hook.id)}>Remove</button>
+              </div>
+            ))}
+          </div>
+          <div className="form-row">
+            <input data-testid="webhook-url" aria-label="Webhook URL" value={webhookUrl} placeholder="https://example.com/hook" onChange={(event) => setWebhookUrl(event.target.value)} />
+            <input data-testid="webhook-events" aria-label="Webhook event types" value={webhookEvents} placeholder="entry.appended, task.updated" onChange={(event) => setWebhookEvents(event.target.value)} />
+            <button type="button" className="btn btn-primary" data-testid="webhook-create" disabled={busy || !webhookUrl.trim()} onClick={() => void addWebhook()}>Add webhook</button>
+          </div>
+          {webhookSecret && (
+            <div className="token-secret" data-testid="webhook-secret">
+              <strong>Signing secret, shown once</strong>
+              <code>{webhookSecret}</code>
             </div>
-          ))}
+          )}
+          <div className="component-list" data-testid="outbox-list">
+            {deliveries.length === 0 ? <Empty loading={polling.loading}>Nothing has been sent yet.</Empty> : deliveries.map((delivery) => (
+              <div key={delivery.id} data-testid="outbox-row">
+                <StateBadge state={delivery.state} />
+                <span>{delivery.text}</span>
+                <span>{delivery.channel.address}</span>
+                <span>{delivery.attempts} attempts</span>
+                {delivery.state !== "delivered" && (
+                  <button type="button" className="btn btn-small" data-testid="outbox-retry" disabled={busy} onClick={() => void retryDelivery(delivery.id)}>Retry</button>
+                )}
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="Notifications">
+          <p className="panel-note">Where urgent work reaches the owner. Channels are plugins; quiet hours suppress everything except urgent items.</p>
+          <div className="component-list" data-testid="channel-list">
+            {prefs.channels.length === 0 ? <Empty loading={polling.loading}>No notification channels.</Empty> : prefs.channels.map((channel, index) => (
+              <div key={`${channel.plugin}-${channel.target}`} data-testid="channel-row">
+                <span>{channel.plugin}</span>
+                <span>{channel.target}</span>
+                <span>{channel.minUrgency}</span>
+                <button type="button" className="btn btn-small" disabled={busy}
+                  onClick={() => void saveChannels(prefs.channels.filter((_, position) => position !== index))}>Remove</button>
+              </div>
+            ))}
+          </div>
+          <div className="form-row">
+            <input data-testid="notify-plugin" aria-label="Notification plugin" value={notifyPlugin} placeholder="slack" onChange={(event) => setNotifyPlugin(event.target.value)} />
+            <input data-testid="notify-target" aria-label="Notification target" value={notifyTarget} placeholder="D1 or an address" onChange={(event) => setNotifyTarget(event.target.value)} />
+            <button type="button" className="btn" data-testid="notify-add" disabled={busy || !notifyPlugin.trim() || !notifyTarget.trim()}
+              onClick={() => void saveChannels([...prefs.channels, { plugin: notifyPlugin.trim(), target: notifyTarget.trim(), minUrgency: "action" }])}>Add channel</button>
+          </div>
+        </Panel>
         </div>
-        <div className="form-row">
-          <input data-testid="notify-plugin" aria-label="Notification plugin" value={notifyPlugin} placeholder="slack" onChange={(event) => setNotifyPlugin(event.target.value)} />
-          <input data-testid="notify-target" aria-label="Notification target" value={notifyTarget} placeholder="D1 or an address" onChange={(event) => setNotifyTarget(event.target.value)} />
-          <button type="button" className="btn" data-testid="notify-add" disabled={busy || !notifyPlugin.trim() || !notifyTarget.trim()}
-            onClick={() => void saveChannels([...prefs.channels, { plugin: notifyPlugin.trim(), target: notifyTarget.trim(), minUrgency: "action" }])}>Add channel</button>
-        </div>
-      </Panel>
-      <Panel title="Metrics"><pre className="metrics" data-testid="settings-metrics">{metrics || "No metrics loaded."}</pre></Panel>
+      </div>
     </div>
   );
 }

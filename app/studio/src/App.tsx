@@ -232,6 +232,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           </select>
         </div>
         <nav className="main-nav" data-testid="nav-primary" aria-label="Studio navigation">
+          <div className="nav-label">Workspace</div>
           {PRIMARY.map((item) => (
             <button
               key={item.id}
@@ -281,7 +282,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
             <span className="topbar-page">{current.label}</span>
           </div>
           <div className="topbar-status">
-            <span className={`status-dot status-${ahpStatus}`} />
+            <span className={`status-dot status-${ahpStatus}`} title={ahpDetail || "AHP session channel"} />
             <span className="topbar-live" data-testid="ahp-status">{ahpStatus === "connected" ? "Live" : ahpStatus}</span>
           </div>
         </header>
@@ -301,7 +302,6 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
               rooms={rooms}
               ahp={ahp}
               ahpStatus={ahpStatus}
-              ahpDetail={ahpDetail}
               root={root}
               chat={chat}
               stream={streamEnabled}

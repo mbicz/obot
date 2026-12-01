@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "capturedAt": "2026-12-01T02:44:02.565Z",
-  "screenHash": "sha256:2f7cc359b51236568fae82380411a9b57d2e93b4c32a2c470afcfb2640ed3490",
+  "capturedAt": "2026-12-01T20:37:35.518Z",
+  "screenHash": "sha256:478f027a1da566deaca680a77fcaa2a8a9e58a4524c3d956b7bca4c9bbf026ed",
   "command": "bun run --cwd app/studio proofs",
   "harness": "Chromium via Playwright, built Studio, real server, deterministic model stub",
   "flows": [
@@ -23,8 +23,8 @@
             "obot",
             "Create demo workspace"
           ],
-          "bytes": 159042,
-          "sha256": "588db7de773ee7c390fd715097cf7bd97775b6d51e48943b9165a79771724cd9"
+          "bytes": 216107,
+          "sha256": "e5c437505815db01cd7187066508ae55123f83e0891481d269a5c55216779688"
         },
         {
           "file": "02-room.png",
@@ -34,8 +34,8 @@
             "Ava",
             "bots"
           ],
-          "bytes": 41200,
-          "sha256": "fcc982b9c60c0058af567690cbfd4dd399cfc2b56f6b287744b22383b891e153"
+          "bytes": 69316,
+          "sha256": "0ecfd04f07d189586d2340db593a8aad0469ce2497b8d86c3169fd11f3a9c9fd"
         },
         {
           "file": "03-owner-turn.png",
@@ -44,8 +44,8 @@
             "always use staging",
             "Staging is the deploy target"
           ],
-          "bytes": 64689,
-          "sha256": "fb13deb87c327607e356b491cc4d588e839b64475640f2c4707dd68705be57bd"
+          "bytes": 93794,
+          "sha256": "a802835c61e9293d0941b25615c84ac873fec4d39eeaabde493775bcd2f4f888"
         },
         {
           "file": "04-memory.png",
@@ -54,8 +54,8 @@
             "Memory",
             "Always use staging"
           ],
-          "bytes": 74546,
-          "sha256": "0a79a71e5627e9eaa64f3d6781fffb28f4570bdac2ce379e388f44044000ea86"
+          "bytes": 109084,
+          "sha256": "113198838e77e1437d4464cebcb170b0a6b913c73b2d81ad55fb646489fd4d5a"
         },
         {
           "file": "05-learned.png",
@@ -63,13 +63,13 @@
           "asserted": [
             "Learned"
           ],
-          "bytes": 39877,
-          "sha256": "84a9f21285db16048113033f1d91590d2db06f90ae7b7411a0bf22e86f6e702a"
+          "bytes": 69412,
+          "sha256": "66907742cf4bd4bd1c19e47122d4046e9f3dea5b40b4c92b4660a43311f05b14"
         }
       ],
       "videoFile": "room-remembers.webm",
-      "videoBytes": 348305,
-      "videoSha256": "3c8281cda1bfcbd913acf43d88c93e3193023aa5e59f959414c2c49f15a09320"
+      "videoBytes": 293693,
+      "videoSha256": "e59c429152cda80bc62ec2bff0dd57e31be59a154421763d85b7f9faf0ecfb25"
     },
     {
       "id": "ambient-wake",
@@ -89,8 +89,8 @@
             "Settings",
             "Management API"
           ],
-          "bytes": 161971,
-          "sha256": "af3370b28f5b227252299aad648e12e3d47ef17dbd43468f9d852502a6aa8050"
+          "bytes": 137400,
+          "sha256": "6ba488ea3aea7363e368190d5618931b060a8251bdadef4287b4f53c71a0757e"
         },
         {
           "file": "02-connection.png",
@@ -99,8 +99,8 @@
             "GitHub",
             "Send test event"
           ],
-          "bytes": 167914,
-          "sha256": "7f0f5a780738ffd46c95a8bd9093168cc235e75852dfb5283f9f6ba40f4401b6"
+          "bytes": 144511,
+          "sha256": "ef33e96248ae2761aea15dcb8630c2ca09c0516bae8c928286503dda453e45af"
         },
         {
           "file": "03-test-event.png",
@@ -109,8 +109,8 @@
             "github:",
             "accepted"
           ],
-          "bytes": 164535,
-          "sha256": "1aa37a2557f8ed72c031f6e185941ddedd289a6837f11018aaf9a2e09ef6fbbe"
+          "bytes": 139585,
+          "sha256": "bedf45d1b050f6528adbc550d9d0e468d67954eaa3829827bc95866e5d91b9ce"
         },
         {
           "file": "04-activity.png",
@@ -118,13 +118,13 @@
           "asserted": [
             "acme/obot"
           ],
-          "bytes": 92332,
-          "sha256": "d8df184a92cbc39e4c33b1ada34178ccb4e9b052e4408337aef7cf89597f8f9f"
+          "bytes": 114139,
+          "sha256": "eb1cba242a840de47ba01c06f80bfebe2798e7bbd504915059d897492b8ac24a"
         }
       ],
       "videoFile": "ambient-wake.webm",
-      "videoBytes": 443625,
-      "videoSha256": "10e4ed2aee36c2e975078959573e994d77d87cf4d4ef0ec2211f00138bd50d96"
+      "videoBytes": 387508,
+      "videoSha256": "fab8efb7b805d3b9eb659a28b1b21c3d9bf9a72feb0075cbf44fea3e8c1d29c1"
     },
     {
       "id": "durable-work",
@@ -145,8 +145,8 @@
             "Tasks",
             "launch checklist"
           ],
-          "bytes": 66620,
-          "sha256": "c693dcd18f1c17847fc613952ba6a238018a0274f31abb1a6623668b43835239"
+          "bytes": 98941,
+          "sha256": "59303ef2b8bca92201e12bd1424b3f4aa2667674446d8482e51f403e41abecaa"
         },
         {
           "file": "02-task-detail.png",
@@ -154,8 +154,8 @@
           "asserted": [
             "Prepare the launch checklist"
           ],
-          "bytes": 80608,
-          "sha256": "1046fb8a47147a5a9f29bce889e26ec4ceabc17a1131a1e1a7bcc5ee9be42b4e"
+          "bytes": 108138,
+          "sha256": "f2c6463a6a4e4fc4743ad54d5d55b6f2584d6489c7e3dc132ba19b07ecab18e3"
         },
         {
           "file": "03-needs-you.png",
@@ -164,8 +164,8 @@
             "Needs you",
             "Approve the launch checklist"
           ],
-          "bytes": 49359,
-          "sha256": "75c4d4db9d6c26dbe9e370310ece0164dbf569182d8bf77285444f258165036e"
+          "bytes": 79820,
+          "sha256": "54654d4b23b4e73b9c06b599c6417b4682363f7e38878557d297da1bd9d0af5c"
         },
         {
           "file": "04-answered.png",
@@ -173,8 +173,8 @@
           "asserted": [
             "Needs you"
           ],
-          "bytes": 49261,
-          "sha256": "a07e98eee5e059ec63367722276f920080add1153a39188394b32702a2f0fc0a"
+          "bytes": 79958,
+          "sha256": "7aef3647085bc8f527376f8276610594536d6dfe96a916af315ccc7863c98eb6"
         },
         {
           "file": "05-settled.png",
@@ -182,13 +182,13 @@
           "asserted": [
             "Tasks"
           ],
-          "bytes": 132985,
-          "sha256": "fb46296f36c90659a20b79e3b5b9fc9f92df64e7338ebf9254376f0e99f39a3f"
+          "bytes": 114988,
+          "sha256": "18d60c3651eb6c5acc2bff0ea9c81f63b904471afcc25930d8d8955628b34a6b"
         }
       ],
       "videoFile": "durable-work.webm",
-      "videoBytes": 1133369,
-      "videoSha256": "d649e70bd888de21e16509322ae194b2dc5241f083d3d8e30055dd3de780e198"
+      "videoBytes": 868779,
+      "videoSha256": "ee3fb0ed537efaf80548bce6eb7468f3272dd6d44b953ad275e0dd329fce4f3e"
     },
     {
       "id": "team-and-wakes",
@@ -209,8 +209,8 @@
             "Milo",
             "Nia"
           ],
-          "bytes": 81029,
-          "sha256": "68458ac88c78eb7c0f72ad653e37c1d8bffb752062d1a79c0edad148ca0eeb1e"
+          "bytes": 113420,
+          "sha256": "79afbf5a2b4698ad978cf2263e780de1b3723dfa0572a030679addeec40fe794"
         },
         {
           "file": "02-profile.png",
@@ -219,8 +219,8 @@
             "About",
             "Working on"
           ],
-          "bytes": 81039,
-          "sha256": "26644e0d905a8a7508cfe8f41ccf403d03dc1e5427f2a160d40a4f9ddc04c0b5"
+          "bytes": 113420,
+          "sha256": "79afbf5a2b4698ad978cf2263e780de1b3723dfa0572a030679addeec40fe794"
         },
         {
           "file": "03-wakes.png",
@@ -228,8 +228,8 @@
           "asserted": [
             "Wakes"
           ],
-          "bytes": 77965,
-          "sha256": "f0e7dff2b193d9377e79b582f8303303d5b9485745211d0f862547b40e31e216"
+          "bytes": 90519,
+          "sha256": "ac83889b5d47dae6ac3f1be74ad5ccb8c34fc28ee22341a04d4025ae36c32908"
         }
       ]
     },
@@ -248,8 +248,8 @@
           "asserted": [
             "Schedules & triggers"
           ],
-          "bytes": 51901,
-          "sha256": "a93112daa132c6cc0869d136b67b7d81557b9994562b189820b3b960660521e0"
+          "bytes": 84683,
+          "sha256": "9c66272dfce00b2d1b3cfd0dc84bcf49decd8ecc0401e9a008057523243ec22b"
         },
         {
           "file": "02-created.png",
@@ -257,8 +257,8 @@
           "asserted": [
             "0 8 * * 1-5"
           ],
-          "bytes": 64184,
-          "sha256": "04c496308ed58046161d3d240463f28ce24dc79eac9817f4eb9c3fe3c22a9346"
+          "bytes": 97650,
+          "sha256": "e5c881c832fd5ae994bf22e743ac42ea14ed5fcff68b209b525207a98884d0d8"
         },
         {
           "file": "03-event-shape.png",
@@ -266,8 +266,8 @@
           "asserted": [
             "Create event trigger"
           ],
-          "bytes": 64579,
-          "sha256": "8e8ee2b23a1215a305bc5d0df4d34ee74996ee440eb2ea6f0a8dd1ca844ce79c"
+          "bytes": 97893,
+          "sha256": "102cb40b2bdabdfe11cdb2b094148bf752510ad25065fcfe0a2a785b80b4e254"
         }
       ]
     },
@@ -290,8 +290,8 @@
             "Home server",
             "obot.example.com"
           ],
-          "bytes": 168620,
-          "sha256": "86ebbbf9a0f599e76abdd7a70b0eacf660e508e8638a691aefe63a10df01576b"
+          "bytes": 143649,
+          "sha256": "246f134e5985a61c3e181f08d8e51628c4c44502961cc78394495067c6f52b34"
         },
         {
           "file": "02-pairing.png",
@@ -300,8 +300,8 @@
             "code",
             "fingerprint"
           ],
-          "bytes": 128265,
-          "sha256": "de8037a4883bbe7880a07b593dd770e0a4d0ff59c6544abcd146c5c5f56525fa"
+          "bytes": 152020,
+          "sha256": "df8c9f7ae3fbd217e899808a68bfe1f15262966f5426cec793aaf96409b70f8e"
         },
         {
           "file": "03-export.png",
@@ -309,8 +309,8 @@
           "asserted": [
             "Download and checksum"
           ],
-          "bytes": 146353,
-          "sha256": "6793a262730e5cf99ecfb997d98158f91d4a65f2bbf252fad791bddffd85cbfa"
+          "bytes": 127881,
+          "sha256": "507a88254767850b1af5417667eba883f5e91871dd28f1e402a866c3335094c1"
         },
         {
           "file": "04-token.png",
@@ -318,8 +318,8 @@
           "asserted": [
             "Bearer token"
           ],
-          "bytes": 149546,
-          "sha256": "ce4e481e56d0830fff9e6cde82b3160eca622ed2886d07168d605b070f90fd3d"
+          "bytes": 138459,
+          "sha256": "296f167fd9aee3e0e883cc78226b848098548125a5c9d630ce78865e4ae24ae4"
         }
       ]
     }

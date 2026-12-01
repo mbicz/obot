@@ -10,14 +10,13 @@ import { Avatar, ErrorLine, Loading, Markdown, agentName, formatTime, partSpeake
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
-export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetail, root, chat, stream, initialDraft, draftKey, onSeedConsumed, onOpenBot, onOpenBots, onOpenDM, onSelectRoom, onCreateRoom, onCreateAsk, onRenameRoom, onUpdateMembers }: {
+export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, root, chat, stream, initialDraft, draftKey, onSeedConsumed, onOpenBot, onOpenBots, onOpenDM, onSelectRoom, onCreateRoom, onCreateAsk, onRenameRoom, onUpdateMembers }: {
   api: ApiClient;
   workspace: Workspace;
   room: Room;
   rooms: Room[];
   ahp?: AhpConnection;
   ahpStatus: AhpStatus;
-  ahpDetail: string;
   root?: RootState;
   chat?: ChatState;
   stream?: boolean;
@@ -224,6 +223,13 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
   };
   const live = Boolean(active || pending);
   const liveAhp = Boolean(ahp && ahpStatus === "connected" && !preferRest);
+
+  // A steering note describes a turn that was live. Once the turn settles the
+  // note is history, not a status line; leaving it under an idle composer reads
+  // as if the room were still busy.
+  useEffect(() => {
+    if (!live) setRestNote((note) => (/^(Steering|Stopping)/.test(note) ? "" : note));
+  }, [live]);
 
   const attachImage = (file?: File) => {
     if (!file) return;
@@ -447,7 +453,6 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, ahpDetai
                 </div>
               </div>
             </details>
-            <span className={`status-dot status-${ahpStatus}`} title={ahpDetail || "session channel"} />
           </div>
         </div>
 

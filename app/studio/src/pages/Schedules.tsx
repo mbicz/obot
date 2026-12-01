@@ -72,7 +72,7 @@ export function SchedulesPage({ api, workspace, epoch, onChanged }: { api: ApiCl
 
   return (
     <div className="content-page">
-      <div className="page-intro"><div><h2>Schedules & triggers</h2><p>Cron, CEL events, task checks and signed webhook entry points.</p></div><span className="count-pill">{triggers.length}</span></div>
+      <div className="page-intro"><div><div className="page-title"><h2>Schedules & triggers</h2><span className="count-pill">{triggers.length}</span></div><p>Cron, CEL events, task checks and signed webhook entry points.</p></div></div>
       <form className="creation-panel" onSubmit={create} data-testid="schedule-form">
         <div className="form-row">
           <select aria-label="Trigger kind" data-testid="schedule-kind" value={kind} onChange={(e) => setKind(e.target.value as TriggerKind)}>

@@ -55,10 +55,9 @@ export function AuditPage({ api, workspace }: { api: ApiClient; workspace: Works
     <div className="audit-page" data-testid="audit-page">
       <div className="page-intro">
         <div>
-          <h2>Audit</h2>
+          <div className="page-title"><h2>Audit</h2><span className="count-pill">{entries.length}</span></div>
           <p>Every ledger entry, in sequence order. Nothing is edited; redactions keep the hash.</p>
         </div>
-        <span className="count-pill">{entries.length}</span>
       </div>
 
       <div className="form-row audit-filters">

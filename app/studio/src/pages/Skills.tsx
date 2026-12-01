@@ -90,7 +90,7 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
   };
 
   return (
-    <div className="skills-page" data-testid="page-skills">
+    <div className="skills-page">
       <header className="memory-header">
         <div>
           <h1>Skills</h1>

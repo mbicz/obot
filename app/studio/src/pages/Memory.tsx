@@ -96,7 +96,7 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
   const visible = filter === "pinned" ? pinned : filter === "learned" ? learned : notes;
 
   return (
-    <div className="memory-page" data-testid="page-memory">
+    <div className="memory-page">
       <header className="memory-header">
         <div>
           <h1>Memory</h1>
@@ -256,14 +256,16 @@ function NoteCard({ note, busy, onPin, onForget }: {
         <span className="meta-faint">{formatTime(note.updatedAt)}</span>
       </div>
       <p>{note.text}</p>
-      {note.cites.length > 0 && (
-        <div className="memory-cites" data-testid="memory-cites">
-          <span className="meta-faint">cited by</span>
-          {note.cites.map((cite) => <code key={cite}>{cite}</code>)}
-        </div>
-      )}
       <div className="memory-note-foot">
-        <span className="meta-faint">{note.writtenBy.kind === "owner" ? "owner" : "dream"} · v{note.version}</span>
+        <div className="memory-note-meta">
+          {note.cites.length > 0 && (
+            <div className="memory-cites" data-testid="memory-cites">
+              <span className="meta-faint">cited by</span>
+              {note.cites.map((cite) => <code key={cite}>{cite}</code>)}
+            </div>
+          )}
+          <span className="meta-faint">{note.writtenBy.kind === "owner" ? "owner" : "dream"} · v{note.version}</span>
+        </div>
         <div className="form-row">
           <button type="button" className="btn btn-small" disabled={busy} onClick={onPin}>{note.pinned ? "Unpin" : "Pin"}</button>
           <button type="button" className="btn btn-small" disabled={busy} onClick={onForget}>Forget</button>
