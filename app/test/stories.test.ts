@@ -72,6 +72,8 @@ async function waitFor(url: string, timeoutMs = 20_000): Promise<void> {
 async function boot(input: {
   stub?: InferenceStub;
   runtime: "completion" | "fake";
+  /** Tick interval for the supervisor; a short one exercises lease races. */
+  supervisorMs?: number;
 }): Promise<Backend> {
   const dir = fixture();
   const port = reservePort();
@@ -89,7 +91,7 @@ async function boot(input: {
       OBOT_LITELLM_BASE: input.stub?.url ?? "http://127.0.0.1:1",
       OBOT_LITELLM_KEY: "story",
       OBOT_MODEL: "story-model",
-      OBOT_SUPERVISOR_MS: "50",
+      OBOT_SUPERVISOR_MS: String(input.supervisorMs ?? 50),
     },
     stdout: "ignore",
     stderr: "inherit",
@@ -279,7 +281,9 @@ async function scheduledCheck(story: Story): Promise<void> {
 }
 
 async function templateWithAGate(story: Story): Promise<void> {
-  const { api } = await boot({ runtime: "fake" });
+  // A 5ms tick makes the supervisor lease the ungated child while the story is
+  // still reading the tree, so the assertion must not depend on "queued".
+  const { api } = await boot({ runtime: "fake", supervisorMs: 5 });
   const workspace = await newWorkspace(api, "Release");
   const roles = await get(api, "/v1/roles");
   const role = roles.data.find((item: any) => item.id === "role_worker")?.id ?? roles.data[0].id;
@@ -303,8 +307,13 @@ async function templateWithAGate(story: Story): Promise<void> {
   story.ok("instantiating starts a parent task", instantiated.status === 201 && /^task_/.test(started.id), String(instantiated.status));
 
   const children = await get(api, `/v1/tasks?workspace=${workspace.id}&parent=${started.id}`);
-  story.ok("only the ungated step is queued", children.data.find((task: any) => task.goal === "Build 1.2.3")?.state === "queued");
-  story.ok("the gated step waits for the owner", children.data.find((task: any) => task.goal === "Ship 1.2.3")?.state === "waiting");
+  const build = children.data.find((task: any) => task.goal === "Build 1.2.3");
+  const ship = children.data.find((task: any) => task.goal === "Ship 1.2.3");
+  // The supervisor leases the ungated step within a tick, so its state is
+  // queued, running or done by the time the tree is read. The invariant is
+  // that it was released and the gated step was not.
+  story.ok("the ungated step is released", Boolean(build) && build.state !== "waiting", build?.state);
+  story.ok("the gated step waits for the owner", ship?.state === "waiting", ship?.state);
 
   const gateTask = children.data.find((task: any) => task.goal === "Ship 1.2.3?");
   story.ok("the gate is a waiting step, not a run", gateTask?.state === "waiting", JSON.stringify(gateTask));
