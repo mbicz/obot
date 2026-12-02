@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Attention, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
-import { Empty, ErrorLine, Markdown, formatTime, shortId, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, Markdown, formatTime, humanize, usePolling } from "../ui.tsx";
 
 interface AttentionPageProps {
   api: ApiClient;
@@ -44,7 +44,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
             <h2>Needs you</h2>
             <span className="count-pill" data-testid="attention-count">{items.length}</span>
           </div>
-          <p>One concrete question per item. Your answer becomes an owner input and wakes the task.</p>
+          <p>One question per item. Your answer becomes an owner input and wakes the task.</p>
         </div>
       </div>
       <ErrorLine>{error ?? polling.error}</ErrorLine>
@@ -61,8 +61,8 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
               data-testid="attention-item"
             >
               <div className="attention-head">
-                <span className="attention-kind">{item.kind}</span>
-                <span className={`pill pill-${item.urgency}`}>{item.urgency}</span>
+                <span className="attention-kind">{humanize(item.kind)}</span>
+                <span className={`pill pill-${item.urgency}`}>{humanize(item.urgency)}</span>
                 <span className="attention-time">{formatTime(item.createdAt)}</span>
               </div>
               <Markdown text={item.question} />
@@ -77,7 +77,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
                       disabled={busy === item.id}
                       onClick={() => void answer(item, option, option)}
                     >
-                      {option}
+                      {humanize(option)}
                     </button>
                   ))}
                 </div>
@@ -109,8 +109,7 @@ export function AttentionPage({ api, workspace, onOpenTask }: AttentionPageProps
                 </button>
               </div>
               <div className="attention-foot">
-                <span className="meta-faint">task {shortId(item.task)}</span>
-                <button type="button" className="btn btn-small" onClick={() => onOpenTask(item.task)}>
+                <button type="button" className="btn btn-small" title={item.task} onClick={() => onOpenTask(item.task)}>
                   Open task
                 </button>
               </div>

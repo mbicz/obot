@@ -6,7 +6,7 @@ import { ahpInputId, turnError, type AhpConnection, type AhpStatus } from "../ah
 import { surfacesFrom, surfaceToMessages, type A2uiAction, type A2uiEnvelope } from "../a2ui.ts";
 import { A2uiSurfaces } from "../A2ui.tsx";
 import { hasSubtleCrypto, randomId } from "../ids.ts";
-import { Avatar, ErrorLine, Loading, Markdown, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
+import { Avatar, BrandMark, ErrorLine, Loading, Markdown, agentName, formatTime, partSpeaker, usePolling } from "../ui.tsx";
 
 interface PendingTurn { id: string; text: string; startedAt: string }
 
@@ -460,12 +460,12 @@ export function ChatPage({ api, workspace, room, rooms, ahp, ahpStatus, root, ch
           {firstLoad && <Loading>Loading the room</Loading>}
           {empty && !firstLoad && (
             <div className="chat-empty">
-              <div className="chat-empty-mark">⬡</div>
+              <BrandMark size="md" />
               <h2>{room.kind === "dm" ? `Direct message with ${coordinator}` : "Say something to the room"}</h2>
               <p>
                 {room.kind === "dm"
                   ? "Only the two of you are here. This is a private thread with that bot."
-                  : <>Everyone in this room can see the thread. Mention a bot with <code>@</code>, or just talk to {coordinator}.</>}
+                  : <>Everyone in this room can see the thread. Mention a bot with @, or just talk to {coordinator}.</>}
               </p>
             </div>
           )}

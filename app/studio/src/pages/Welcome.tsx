@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { Workspace } from "../../../../contract/index.ts";
 import { type ApiClient } from "../api.ts";
-import { ErrorLine } from "../ui.tsx";
+import { BrandMark, ErrorLine } from "../ui.tsx";
 
 export function WelcomePage({ api, onReady }: {
   api: ApiClient;
@@ -38,11 +38,11 @@ export function WelcomePage({ api, onReady }: {
 
   return (
     <main className="welcome" data-testid="welcome">
-      <div className="welcome-mark">⬡</div>
+      <BrandMark size="lg" />
       <h1>obot</h1>
       <p className="welcome-lede">
-        A room where your agents remember the work, wake on events and schedules,
-        and keep durable tasks until they are done.
+        A room where your agents remember the work, wake on events, and finish
+        what they start.
       </p>
       <form className="welcome-form" onSubmit={(event) => void create(event, true)}>
         <label htmlFor="welcome-name">Workspace name</label>

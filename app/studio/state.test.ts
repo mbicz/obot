@@ -13,7 +13,7 @@ GlobalRegistrator.register({ url: "http://localhost/" });
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
-const { Empty, ErrorLine, Loading, usePolling } = await import("./src/ui.tsx");
+const { Empty, ErrorLine, Loading, StateBadge, count, humanize, usePolling, visibleCards } = await import("./src/ui.tsx");
 
 type Node = import("react").ReactNode;
 
@@ -107,5 +107,34 @@ function Harness({ load }: { load: () => Promise<void> | void }): Node {
   await act(async () => { mounted.root.unmount(); });
 }
 
-console.log("state: 4/4 checks passed");
+{
+  const mounted = await mount(React.createElement("div", null,
+    React.createElement(StateBadge, { state: "in_review" }),
+    React.createElement(StateBadge, { state: "queued" }),
+    React.createElement("span", null, humanize("approve")),
+    React.createElement("span", null, count(1, "edge")),
+    React.createElement("span", null, count(2, "edge")),
+  ));
+  const shown = text(mounted.container);
+  assert.ok(shown.includes("In review"), "in_review renders as two words");
+  assert.ok(shown.includes("Queued"), "queued stays capitalised");
+  assert.ok(shown.includes("Approve"), "an option value renders as a word");
+  assert.ok(shown.includes("1 edge") && shown.includes("2 edges"), "counts agree with their noun");
+  await act(async () => { mounted.root.unmount(); });
+}
+
+// 6. A markdown card never repeats text the item already shows.
+{
+  const cards = [
+    { kind: "markdown" as const, text: "Already in the body." },
+    { kind: "markdown" as const, text: "A separate note." },
+    { kind: "diff" as const, files: [{ path: "a.ts", patch: "+x" }] },
+  ];
+  const kept = visibleCards("Already in the body. And more.", cards);
+  assert.equal(kept.length, 2, "a markdown card that repeats the body is not rendered twice");
+  assert.equal(kept[0]?.kind, "markdown");
+  assert.equal(kept[1]?.kind, "diff");
+}
+
+console.log("state: 6/6 checks passed");
 await GlobalRegistrator.unregister();

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Agent, Attention, FeedItem, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient } from "../api.ts";
-import { CardView, Empty, ErrorLine, Markdown, formatTime, shortId, usePolling } from "../ui.tsx";
+import { CardView, Empty, ErrorLine, Markdown, formatTime, shortId, usePolling, visibleCards } from "../ui.tsx";
 
 interface FeedPageProps {
   api: ApiClient;
@@ -45,7 +45,7 @@ export function FeedPage({ api, workspace, onOpenTask, onAnswerAttention }: Feed
                 <span className="feed-time">{formatTime(item.at)}</span>
               </div>
               <Markdown text={item.text} />
-              {(item.cards ?? []).map((card, index) => (
+              {visibleCards(item.text, item.cards ?? []).map((card, index) => (
                 <CardView
                   key={index}
                   card={card}

@@ -3,7 +3,7 @@ import type { RootState, SessionState, ChatState } from "@microsoft/agent-host-p
 import type { Agent, Health, Room, RoomId, Task, Workspace } from "../../../contract/index.ts";
 import { ApiClient, defaultAhpUrl, defaultApiBase, wsToken } from "./api.ts";
 import { AhpConnection, type AhpStatus } from "./ahp.ts";
-import { Icon, setAttachmentSrc, usePolling } from "./ui.tsx";
+import { BrandMark, Icon, setAttachmentSrc, usePolling } from "./ui.tsx";
 import { ChatPage } from "./pages/Chat.tsx";
 import { AttentionPage } from "./pages/Attention.tsx";
 import { TasksPage } from "./pages/Tasks.tsx";
@@ -27,7 +27,7 @@ type NavItem = { id: Page; label: string; icon: Parameters<typeof Icon>[0]["name
 const PRIMARY: NavItem[] = [
   { id: "room", label: "Room", icon: "room" },
   { id: "memory", label: "Memory", icon: "memory" },
-  { id: "tasks", label: "Work", icon: "task" },
+  { id: "tasks", label: "Tasks", icon: "task" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -202,6 +202,7 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
 
   useEffect(() => {
     if (SECONDARY.some((item) => item.id === page)) setMoreOpen(true);
+    else setMoreOpen(false);
   }, [page]);
 
   if (workspacesLoaded && workspaces.length === 0 && !bootError) {
@@ -222,8 +223,9 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
       <div className="studio-shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true" />
+          <BrandMark />
           <div className="brand-text"><strong>obot</strong><span>studio</span></div>
+          <span className={`nav-live status-${ahpStatus}`} title={ahpDetail || "AHP session channel"} aria-hidden="true" />
         </div>
         <div className="workspace-block">
           <select aria-label="Workspace" id="workspace-select" data-testid="workspace-select" value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value); setTaskFocus(undefined); }}>
@@ -232,7 +234,6 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           </select>
         </div>
         <nav className="main-nav" data-testid="nav-primary" aria-label="Studio navigation">
-          <div className="nav-label">Workspace</div>
           {PRIMARY.map((item) => (
             <button
               key={item.id}
@@ -254,8 +255,8 @@ export function App({ apiBase = defaultApiBase(), ahpUrl, initialWorkspaceId }: 
           open={moreOpen}
           onToggle={(event) => setMoreOpen((event.target as HTMLDetailsElement).open)}
         >
-          <summary>
-            <span>More</span>
+          <summary aria-label="More">
+            <span className="nav-text">More</span>
             {navCount("attention") && <span className="nav-count">{navCount("attention")}</span>}
           </summary>
           <div className="more-nav">

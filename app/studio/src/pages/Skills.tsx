@@ -96,9 +96,12 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
           <h1>Skills</h1>
           <p>Bundles the bots can read. The server injects SKILL.md and never runs a skill's domain code.</p>
         </div>
-        <button type="button" className="btn btn-small" data-testid="skills-refresh" onClick={() => void refresh()} disabled={busy}>
-          {busy ? "Refreshing…" : "Refresh"}
-        </button>
+        <div className="form-row">
+          <button type="button" className="btn btn-small" data-testid="skill-new-open" onClick={() => setShowNew((value) => !value)}>New skill</button>
+          <button type="button" className="btn btn-small" data-testid="skills-refresh" onClick={() => void refresh()} disabled={busy}>
+            {busy ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
       </header>
 
       <ErrorLine>{error ?? commitError ?? polling.error}</ErrorLine>
@@ -115,7 +118,7 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
       )}
 
       <section className="skills-list" data-testid="skills-list">
-        {bundles.length === 0 && <Empty loading={polling.loading}>No bundles in this root yet.</Empty>}
+        {bundles.length === 0 && <Empty loading={polling.loading}>No skills yet. A skill is a folder with SKILL.md; bots read it, the server never runs its code.</Empty>}
         {bundles.map((bundle) => (
           <details
             className="skill-bundle"
@@ -206,9 +209,6 @@ export function SkillsPage({ api, epoch }: { api: ApiClient; epoch: number }) {
         ))}
       </details>
 
-      <button type="button" className="btn btn-small" data-testid="skill-new-open" onClick={() => setShowNew((value) => !value)}>
-        New skill
-      </button>
       {showNew && (
         <form className="skill-new" data-testid="skill-new" onSubmit={(event) => { event.preventDefault(); void create(); }}>
           <input value={form.id} aria-label="Skill id" placeholder="id, e.g. reserve-california" data-testid="skill-id" onChange={(event) => setForm((current) => ({ ...current, id: event.target.value }))} />

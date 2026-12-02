@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Run, Task, Workspace } from "../../../../contract/index.ts";
 import type { ApiClient, TaskBrief, TaskDetail, TranscriptEntry } from "../api.ts";
-import { Empty, ErrorLine, StateBadge, formatTime, shortId, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, StateBadge, count, formatTime, humanize, shortId, usePolling } from "../ui.tsx";
 
 interface TasksPageProps {
   api: ApiClient;
@@ -24,12 +24,24 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
 
   const load = async () => {
     const page = await api.tasks(workspace.id);
     setTasks([...page.data].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   };
   const polling = usePolling(load, 1500, [workspace.id, epoch]);
+
+  // Names make a task row readable; the roster is metadata, not part of the
+  // task load, so a failed lookup falls back to the short id.
+  useEffect(() => {
+    let cancelled = false;
+    void api.agents(workspace.id).then((page) => {
+      if (!cancelled) setAgentNames(Object.fromEntries(page.data.map((agent) => [agent.id, agent.name])));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [api, workspace.id]);
+  const agentLabel = (id: string): string => agentNames[id] ?? shortId(id);
 
   // On one-column layouts the selected task is rendered above the list, so
   // bring the inspector into view instead of leaving the owner at the row.
@@ -115,25 +127,41 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
   };
 
   return (
-    <div className="split-page">
-      <section className="list-column">
-        <div className="page-intro">
-          <div>
-            <div className="page-title"><h2>Tasks</h2><span className="count-pill">{tasks.length}</span></div>
-            <p>Durable outcomes with leased runs and typed dispositions.</p>
-          </div>
+    <div className="tasks-page">
+      <div className="page-intro">
+        <div>
+          <div className="page-title"><h2>Tasks</h2><span className="count-pill">{tasks.length}</span></div>
+          <p>Durable outcomes with leased runs and typed dispositions.</p>
         </div>
+      </div>
+      <div className="split-page">
+      <section className="list-column">
         <form className="stack-form" onSubmit={create}>
-          <input data-testid="task-goal" aria-label="Task goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
-          <input data-testid="task-input" aria-label="Optional first input" value={input} placeholder="Optional first input" onChange={(e) => setInput(e.target.value)} />
-          <input data-testid="task-until" aria-label="Optional loop condition" value={until} placeholder="Optional: keep going until… (e.g. CI is green)" onChange={(e) => setUntil(e.target.value)} />
-          <div className="form-row">
-            <select aria-label="Task priority" value={priority} onChange={(e) => setPriority(e.target.value as Task["priority"])}>
-              {(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value}>{value}</option>)}
-            </select>
-            <input aria-label="Maximum loop rounds" data-testid="task-rounds" value={maxRounds} inputMode="numeric" placeholder="max rounds" onChange={(e) => setMaxRounds(e.target.value)} />
-            <button className="btn btn-primary" data-testid="task-create" disabled={busy || !goal.trim()}>Create task</button>
+          <div className="field">
+            <label htmlFor="task-goal">Goal</label>
+            <input id="task-goal" data-testid="task-goal" value={goal} placeholder="What should an agent accomplish?" onChange={(e) => setGoal(e.target.value)} />
           </div>
+          <div className="field">
+            <label htmlFor="task-input">First input <span className="field-optional">optional</span></label>
+            <input id="task-input" data-testid="task-input" value={input} placeholder="Context or a link to start with" onChange={(e) => setInput(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="task-until">Keep going until <span className="field-optional">optional</span></label>
+            <input id="task-until" data-testid="task-until" value={until} placeholder="A stop condition, e.g. CI is green" onChange={(e) => setUntil(e.target.value)} />
+          </div>
+          <div className="field-row task-form-fields">
+            <div className="field">
+              <label htmlFor="task-priority">Priority</label>
+              <select id="task-priority" value={priority} onChange={(e) => setPriority(e.target.value as Task["priority"])}>
+                {(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="task-rounds">Max rounds</label>
+              <input id="task-rounds" aria-label="Maximum loop rounds" data-testid="task-rounds" value={maxRounds} inputMode="numeric" placeholder="5" onChange={(e) => setMaxRounds(e.target.value)} />
+            </div>
+          </div>
+          <button className="btn btn-primary" data-testid="task-create" disabled={busy || !goal.trim()}>Create task</button>
         </form>
         <ErrorLine>{error ?? polling.error}</ErrorLine>
         <div className="item-list" data-testid="tasks-list">
@@ -142,35 +170,37 @@ export function TasksPage({ api, workspace, selectedTask, onSelectTask, epoch, o
               <button type="button" className="item-main" onClick={() => onSelectTask(task.id)}>
                 <span className="item-top"><StateBadge state={task.state} /><span className="item-priority">{task.priority}</span><span className="item-time">{formatTime(task.updatedAt)}</span></span>
                 <span className="item-title">{task.goal}</span>
-                <span className="item-meta">{shortId(task.agent)} · {task.usage.runs} runs · {task.followed ? "following" : "not followed"}{loopLabel(task) ? ` · ${loopLabel(task)}` : ""}</span>
+                <span className="item-meta">{agentLabel(task.agent)} · {count(task.usage.runs, "run")} · {task.followed ? "following" : "not followed"}{loopLabel(task) ? ` · ${loopLabel(task)}` : ""}</span>
               </button>
               <div className="item-actions">
                 {(["queued", "running", "waiting"] as Task["state"][]).includes(task.state) && <button className="btn btn-small" onClick={() => void action(task, "pause")}>Pause</button>}
                 {(["paused", "blocked", "failed"] as Task["state"][]).includes(task.state) && <button className="btn btn-small" onClick={() => void action(task, "resume")}>Resume</button>}
                 <button className="btn btn-small" onClick={() => void action(task, "follow")}>{task.followed ? "Unfollow" : "Follow"}</button>
-                <button className="btn btn-small" onClick={() => void action(task, "rollover")}>Rollover</button>
+                <button className="btn btn-small" onClick={() => void action(task, "rollover")}>Restart</button>
                 {task.state !== "done" && task.state !== "cancelled" && <button className="btn btn-small btn-danger" onClick={() => void action(task, "cancel")}>Cancel</button>}
               </div>
             </article>
           ))}
         </div>
       </section>
-      <TaskInspector detail={detail} brief={brief} transcript={transcript} onClose={() => onSelectTask(undefined)} />
+      <TaskInspector detail={detail} brief={brief} transcript={transcript} agent={detail ? agentLabel(detail.agent) : ""} onClose={() => onSelectTask(undefined)} />
+      </div>
     </div>
   );
 }
 
-function TaskInspector({ detail, brief, transcript, onClose }: {
+function TaskInspector({ detail, brief, transcript, agent, onClose }: {
   detail?: TaskDetail;
   brief?: TaskBrief;
   transcript: TranscriptEntry[];
+  agent: string;
   onClose: () => void;
 }) {
   if (!detail) return <aside className="inspector"><Empty>Select a task for runs, session and transcript.</Empty></aside>;
   return (
-    <aside className="inspector" data-testid="task-detail">
+    <aside className="inspector" data-testid="task-detail" title={detail.id}>
       <div className="inspector-head"><div><StateBadge state={detail.state} /><h3>{detail.goal}</h3></div><button className="icon-btn" onClick={onClose} aria-label="Close task">×</button></div>
-      <p className="item-meta">{shortId(detail.id)} · {shortId(detail.agent)} · {detail.role}</p>
+      <p className="item-meta">{agent} · {humanize(detail.role)}</p>
       {loopLabel(detail) && <div className="key-value"><span>Loop</span><span>{loopLabel(detail)}</span></div>}
       {detail.session && <div className="key-value"><span>Session</span><span>{shortId(detail.session.ref)} · {detail.session.runtime.kind}</span></div>}
 
@@ -179,7 +209,7 @@ function TaskInspector({ detail, brief, transcript, onClose }: {
           <summary>Brief <span className="meta-faint">{brief.entries.length} entries</span></summary>
           <div className="key-value"><span>Goal</span><span>{brief.goal}</span></div>
           <div className="key-value"><span>State</span><span>{brief.state}</span></div>
-          <div className="key-value"><span>Role</span><span>{brief.role}</span></div>
+          <div className="key-value"><span>Role</span><span>{humanize(brief.role)}</span></div>
           <h4>Contracts</h4>
           {brief.contracts.length === 0 ? <Empty>No completion contract.</Empty> : brief.contracts.map((contract, index) => (
             <div className="key-value" key={index}><span>{contract.kind}</span><code>{JSON.stringify(contract)}</code></div>

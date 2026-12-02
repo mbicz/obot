@@ -74,15 +74,56 @@ export function SchedulesPage({ api, workspace, epoch, onChanged }: { api: ApiCl
     <div className="content-page">
       <div className="page-intro"><div><div className="page-title"><h2>Schedules & triggers</h2><span className="count-pill">{triggers.length}</span></div><p>Cron, CEL events, task checks and signed webhook entry points.</p></div></div>
       <form className="creation-panel" onSubmit={create} data-testid="schedule-form">
-        <div className="form-row">
-          <select aria-label="Trigger kind" data-testid="schedule-kind" value={kind} onChange={(e) => setKind(e.target.value as TriggerKind)}>
-            <option value="schedule">Schedule</option><option value="event">Event (CEL)</option><option value="check">Task check</option><option value="webhook">Webhook</option>
-          </select>
-          {kind !== "check" && <input data-testid="schedule-goal" aria-label="Goal for each firing" value={goal} placeholder="Goal for each firing" onChange={(e) => setGoal(e.target.value)} />}
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="schedule-kind">Trigger</label>
+            <select id="schedule-kind" data-testid="schedule-kind" value={kind} onChange={(e) => setKind(e.target.value as TriggerKind)}>
+              <option value="schedule">Schedule</option><option value="event">Event (CEL)</option><option value="check">Task check</option><option value="webhook">Webhook</option>
+            </select>
+          </div>
+          {kind !== "check" && (
+            <div className="field">
+              <label htmlFor="schedule-goal">Goal for each firing</label>
+              <input id="schedule-goal" data-testid="schedule-goal" value={goal} placeholder="What should the bot do?" onChange={(e) => setGoal(e.target.value)} />
+            </div>
+          )}
         </div>
-        {kind === "schedule" && <div className="form-row"><input data-testid="schedule-cron" value={cron} aria-label="Cron schedule" onChange={(e) => setCron(e.target.value)} /><input value={tz} aria-label="Timezone" onChange={(e) => setTz(e.target.value)} /></div>}
-        {kind === "event" && <input value={when} aria-label="CEL condition" onChange={(e) => setWhen(e.target.value)} />}
-        {kind === "check" && <><div className="form-row"><select aria-label="Check task" value={taskId} onChange={(e) => setTaskId(e.target.value)}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.goal}</option>)}</select><input value={checkAt} aria-label="Check time" onChange={(e) => setCheckAt(e.target.value)} /></div><input value={reason} aria-label="Check reason" onChange={(e) => setReason(e.target.value)} /></>}
+        {kind === "schedule" && (
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="schedule-cron">Cron</label>
+              <input id="schedule-cron" data-testid="schedule-cron" value={cron} aria-label="Cron schedule" placeholder="*/15 * * * *" onChange={(e) => setCron(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="schedule-tz">Timezone</label>
+              <input id="schedule-tz" value={tz} aria-label="Timezone" onChange={(e) => setTz(e.target.value)} />
+            </div>
+          </div>
+        )}
+        {kind === "event" && (
+          <div className="field">
+            <label htmlFor="schedule-when">When</label>
+            <input id="schedule-when" value={when} aria-label="CEL condition" placeholder={'e.kind == "pull_request"'} onChange={(e) => setWhen(e.target.value)} />
+          </div>
+        )}
+        {kind === "check" && (
+          <>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="schedule-task">Task</label>
+                <select id="schedule-task" value={taskId} onChange={(e) => setTaskId(e.target.value)}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.goal}</option>)}</select>
+              </div>
+              <div className="field">
+                <label htmlFor="schedule-at">Check at</label>
+                <input id="schedule-at" value={checkAt} aria-label="Check time" onChange={(e) => setCheckAt(e.target.value)} />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="schedule-reason">Why</label>
+              <input id="schedule-reason" value={reason} aria-label="Check reason" onChange={(e) => setReason(e.target.value)} />
+            </div>
+          </>
+        )}
         <button className="btn btn-primary" data-testid="schedule-create">Create {kind} trigger</button>
       </form>
       <ErrorLine>{error ?? polling.error}</ErrorLine>

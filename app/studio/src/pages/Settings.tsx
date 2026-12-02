@@ -4,7 +4,7 @@ import { wsToken, type ApiClient, type ChannelLink, type PairedDevice, type Pair
 import { qrSvg } from "../qr.ts";
 import { randomId } from "../ids.ts";
 import { addServer, loadServerStore, normalizeApi, removeServer, saveServerStore, setActive, type ServerProfile } from "../servers.ts";
-import { Empty, ErrorLine, Panel, StateBadge, formatTime, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, Panel, StateBadge, formatTime, humanize, usePolling } from "../ui.tsx";
 
 export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorkspaceCreated }: { api: ApiClient; ahpUrl: string; ahpStatus: string; epoch: number; workspace?: Workspace; onWorkspaceCreated: (workspace: Workspace) => void }) {
   const [health, setHealth] = useState<Health>();
@@ -382,7 +382,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           <div className="key-value"><span>AHP transport</span><StateBadge state={ahpStatus} /></div>
         </Panel>
         <Panel title="Security">
-          <div className="key-value"><span>Bearer token</span><input value={tokenDraft} aria-label="Bearer token" placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
+          <div className="key-value"><span><label htmlFor="owner-token">Bearer token</label></span><input id="owner-token" value={tokenDraft} aria-label="Bearer token" placeholder="Paste a token or leave empty for local open mode" onChange={(event) => setTokenDraft(event.target.value)} /></div>
           <div className="form-row">
             <button type="button" className="btn" data-testid="token-save" onClick={saveToken}>Save & reload</button>
             <button type="button" className="btn" data-testid="token-create" disabled={busy} onClick={() => void mintToken()}>Create owner token</button>
@@ -405,11 +405,22 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <Panel title="Servers">
           <p className="panel-note">Run this Studio against a server on another host. A profile is a base URL and an optional bearer token; nothing is discovered or proxied by a third party.</p>
           <div className="key-value"><span>Current API</span><code data-testid="server-current">{api.base}</code></div>
-          <div className="form-row">
-            <input value={serverName} aria-label="Server name" placeholder="Name, e.g. Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
-            <input value={serverApi} aria-label="Server API URL" placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
-            <input value={serverToken} aria-label="Server bearer token" placeholder="Bearer token (optional on loopback)" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
-            <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add</button>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="server-name">Name</label>
+              <input id="server-name" value={serverName} placeholder="Home server" data-testid="server-name" onChange={(event) => setServerName(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="server-api">API URL</label>
+              <input id="server-api" value={serverApi} placeholder="https://obot.example.com" data-testid="server-api" onChange={(event) => setServerApi(event.target.value)} />
+            </div>
+          </div>
+          <div className="form-row field-action">
+            <div className="field field-grow">
+              <label htmlFor="server-token">Bearer token <span className="field-optional">optional on loopback</span></label>
+              <input id="server-token" value={serverToken} placeholder="Paste a token" type="password" data-testid="server-token" onChange={(event) => setServerToken(event.target.value)} />
+            </div>
+            <button type="button" className="btn" data-testid="server-add" disabled={!serverApi.trim()} onClick={addServerProfile}>Add server</button>
           </div>
           {serverNote && (
             <div className="token-secret" data-testid="server-note">
@@ -430,8 +441,11 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         </Panel>
         <Panel title="Devices">
           <p className="panel-note">Pair a native app with a one-time QR link. The code is single-use; the app and server derive an X25519 key and seal frames with AES-256-GCM, so a relay or discovery service sees only ciphertext. Server fingerprint <code data-testid="pairing-fingerprint">{pairingFingerprint || "…"}</code>.</p>
-          <div className="form-row">
-            <input value={pairingName} aria-label="Device name" placeholder="Device name, e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
+          <div className="form-row field-action">
+            <div className="field field-grow">
+              <label htmlFor="pairing-name">Device name</label>
+              <input id="pairing-name" value={pairingName} placeholder="e.g. iPhone" data-testid="pairing-name" onChange={(event) => setPairingName(event.target.value)} />
+            </div>
             <button type="button" className="btn" data-testid="pairing-create" disabled={busy} onClick={() => void createPairing()}>Pair a device</button>
           </div>
           {pairingOffer && (
@@ -467,11 +481,22 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
               <code>{exportInfo.sha256}</code>
             </div>
           )}
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="import-url">Snapshot URL</label>
+              <input id="import-url" value={importUrl} placeholder="https://…/snapshot.json" onChange={(event) => setImportUrl(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="import-sha">SHA-256</label>
+              <input id="import-sha" value={importSha} placeholder="Checksum from export" onChange={(event) => setImportSha(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="import-name">Workspace name</label>
+              <input id="import-name" value={importName} placeholder="Restored workspace" onChange={(event) => setImportName(event.target.value)} />
+            </div>
+          </div>
           <div className="form-row">
-            <input value={importUrl} aria-label="Export URL" placeholder="Export URL" onChange={(event) => setImportUrl(event.target.value)} />
-            <input value={importSha} aria-label="Export sha256" placeholder="sha256" onChange={(event) => setImportSha(event.target.value)} />
-            <input value={importName} aria-label="Imported workspace name" placeholder="New workspace name" onChange={(event) => setImportName(event.target.value)} />
-            <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import</button>
+            <button type="button" className="btn" data-testid="import-workspace" disabled={busy || !importUrl.trim() || !importSha.trim() || !importName.trim()} onClick={() => void importWorkspace()}>Import workspace</button>
           </div>
         </Panel>
         <Panel title="Usage">
@@ -483,7 +508,7 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
           </div>
           <div className="budget-block">
             <div className="key-value">
-              <span>Monthly budget</span>
+              <span>Budget used</span>
               <span data-testid="budget-state">{budgetRow ? `${Math.round(budgetRow.used * 100)}% · ${budgetRow.state}` : "none"}</span>
             </div>
             {budgetRow && (
@@ -492,13 +517,24 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
                 <span style={{ width: `${Math.min(100, Math.round(budgetRow.used * 100))}%` }} className={`budget-fill budget-${budgetRow.state}`} />
               </div>
             )}
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="budget-amount">Monthly budget (USD)</label>
+                <input id="budget-amount" data-testid="budget-amount" inputMode="decimal" value={budgetAmount} placeholder="e.g. 250" onChange={(event) => setBudgetAmount(event.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="budget-warn">Warn at (%)</label>
+                <input id="budget-warn" data-testid="budget-warn" inputMode="numeric" value={budgetWarn} placeholder="80" onChange={(event) => setBudgetWarn(event.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="budget-mode">At the limit</label>
+                <select id="budget-mode" data-testid="budget-mode" value={budgetMode} onChange={(event) => setBudgetMode(event.target.value === "notify" ? "notify" : "pause")}>
+                  <option value="pause">Pause new work</option>
+                  <option value="notify">Keep going and notify</option>
+                </select>
+              </div>
+            </div>
             <div className="form-row">
-              <input data-testid="budget-amount" aria-label="Monthly budget in USD" inputMode="decimal" value={budgetAmount} placeholder="USD per month" onChange={(event) => setBudgetAmount(event.target.value)} />
-              <input data-testid="budget-warn" aria-label="Warn at percent" inputMode="numeric" value={budgetWarn} placeholder="Warn at %" onChange={(event) => setBudgetWarn(event.target.value)} />
-              <select data-testid="budget-mode" aria-label="When the budget is exhausted" value={budgetMode} onChange={(event) => setBudgetMode(event.target.value === "notify" ? "notify" : "pause")}>
-                <option value="pause">Pause new work</option>
-                <option value="notify">Keep going and notify</option>
-              </select>
               <button type="button" className="btn btn-primary" data-testid="budget-save" disabled={busy || !workspace || !budgetAmount.trim()} onClick={() => void saveBudget()}>Save budget</button>
               <button type="button" className="btn" data-testid="budget-clear" disabled={busy || !budgetRow} onClick={() => void clearBudget()}>Clear</button>
             </div>
@@ -510,41 +546,55 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         <div className="settings-col">
         <Panel title="Health">
           <div className="key-value"><span>Backend</span><StateBadge state={health?.status ?? "unknown"} /></div>
-          <div className="key-value"><span>Open attention / stuck runs</span><span>{health?.openAttention ?? "—"} / {health?.stuckRuns ?? "—"}</span></div>
+          <div className="key-value"><span>Needs you</span><span>{health?.openAttention ?? "—"}</span></div>
+          <div className="key-value"><span>Stuck runs</span><span>{health?.stuckRuns ?? "—"}</span></div>
           <div className="component-list" data-testid="settings-health">{health?.components.map((component) => <div key={`${component.kind}-${component.id}`}><StateBadge state={component.status} /><span>{component.kind}</span><span>{component.detail}</span></div>)}</div>
         </Panel>
         <Panel title="Workspaces">
-          <form className="form-row" onSubmit={create}><input data-testid="workspace-name" aria-label="New workspace name" value={name} placeholder="New workspace name" onChange={(e) => setName(e.target.value)} /><button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button><button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button></form>
+          <form className="form-row field-action" onSubmit={create}>
+            <div className="field field-grow">
+              <label htmlFor="workspace-name">New workspace</label>
+              <input id="workspace-name" data-testid="workspace-name" value={name} placeholder="Name" onChange={(e) => setName(e.target.value)} />
+            </div>
+            <button className="btn btn-primary" data-testid="workspace-create" disabled={busy || !name.trim()}>Create</button>
+            <button type="button" className="btn" data-testid="workspace-demo" disabled={busy} onClick={() => void demo()}>Load demo</button>
+          </form>
           <div className="workspace-list">{workspaces.length === 0 ? <Empty loading={polling.loading}>No workspaces.</Empty> : workspaces.map((workspace) => <div key={workspace.id}><strong>{workspace.name}</strong><span>{workspace.kind}</span><code>{workspace.id}</code></div>)}</div>
         </Panel>
         <Panel title="Connections">
           <p className="panel-note">Sources are plugins. A plugin turns its own input into generic context; the core only routes that context through the ambient loop. Drop a module in the plugins directory to add one.</p>
-          <div className="form-row">
-            <select data-testid="source-plugin" aria-label="Source plugin" value={pluginId} onChange={(event) => {
-              setPluginId(event.target.value);
-              setConfigFields({});
-            }}>
-              {plugins.length === 0 && <option value="">No plugins loaded</option>}
-              {plugins.map((plugin) => (
-                <option key={plugin.id} value={plugin.id}>{plugin.name} · {plugin.mode}</option>
-              ))}
-            </select>
+          <div className="form-row field-action">
+            <div className="field field-grow">
+              <label htmlFor="source-plugin">Source</label>
+              <select id="source-plugin" data-testid="source-plugin" aria-label="Source plugin" value={pluginId} onChange={(event) => {
+                setPluginId(event.target.value);
+                setConfigFields({});
+              }}>
+                {plugins.length === 0 && <option value="">No plugins loaded</option>}
+                {plugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>{plugin.name} · {plugin.mode}</option>
+                ))}
+              </select>
+            </div>
             <button type="button" className="btn btn-primary" data-testid="source-connect" disabled={busy || !workspace || !selectedPlugin} onClick={() => void connect()}>Connect</button>
           </div>
           {selectedPlugin && (
             <>
               {selectedPlugin.description && <p className="panel-note">{selectedPlugin.description}</p>}
-              <div className="form-row">
+              <div className="field-row">
                 {selectedPlugin.config.map((field) => (
-                  <input
-                    key={field.key}
-                    data-testid={`source-config-${field.key}`}
-                    aria-label={field.label ?? field.key}
-                    type={field.secret ? "password" : "text"}
-                    value={configFields[field.key] ?? ""}
-                    placeholder={field.placeholder ?? field.label ?? field.key}
-                    onChange={(event) => setConfigFields((current) => ({ ...current, [field.key]: event.target.value }))}
-                  />
+                  <div className="field" key={field.key}>
+                    <label htmlFor={`source-config-${field.key}`}>{field.label ?? humanize(field.key)}</label>
+                    <input
+                      id={`source-config-${field.key}`}
+                      data-testid={`source-config-${field.key}`}
+                      aria-label={field.label ?? field.key}
+                      type={field.secret ? "password" : "text"}
+                      value={configFields[field.key] ?? ""}
+                      placeholder={field.placeholder ?? field.label ?? field.key}
+                      onChange={(event) => setConfigFields((current) => ({ ...current, [field.key]: event.target.value }))}
+                    />
+                  </div>
                 ))}
               </div>
             </>
@@ -565,11 +615,14 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
         </Panel>
         <Panel title="Channels">
           <p className="panel-note">A channel message becomes a room turn only after its sender claims a one-time code. The reply lands in that bot's DM and is returned to the bridge.</p>
-          <div className="form-row">
-            <select data-testid="channel-plugin" aria-label="Channel plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
-              {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
-              {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
-            </select>
+          <div className="form-row field-action">
+            <div className="field field-grow">
+              <label htmlFor="channel-plugin">Channel</label>
+              <select id="channel-plugin" data-testid="channel-plugin" value={channelPlugin} onChange={(event) => setChannelPlugin(event.target.value)}>
+                {channelPlugins.length === 0 && <option value="">No channel plugins</option>}
+                {channelPlugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
+              </select>
+            </div>
             <button type="button" className="btn" data-testid="channel-link-create" disabled={busy || !workspace || !channelPlugin} onClick={() => void issueLink()}>Generate link code</button>
           </div>
           {issuedLink && (
@@ -578,10 +631,18 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
               <code>expires {formatTime(issuedLink.expiresAt)}</code>
             </div>
           )}
-          <form className="form-row" onSubmit={claimLink}>
-            <input value={claimCode} aria-label="Channel link code" placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
-            <input value={claimHandle} aria-label="Channel user id" placeholder="Channel user id" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
-            <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
+          <form className="field-row" onSubmit={claimLink}>
+            <div className="field">
+              <label htmlFor="channel-claim-code">Link code</label>
+              <input id="channel-claim-code" value={claimCode} placeholder="obot-…" data-testid="channel-claim-code" onChange={(event) => setClaimCode(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="channel-claim-handle">Channel user id</label>
+              <input id="channel-claim-handle" value={claimHandle} placeholder="e.g. U0123ABC" data-testid="channel-claim-handle" onChange={(event) => setClaimHandle(event.target.value)} />
+            </div>
+            <div className="form-row">
+              <button type="submit" className="btn btn-primary" data-testid="channel-claim" disabled={busy || !claimCode.trim() || !claimHandle.trim()}>Claim</button>
+            </div>
           </form>
           <div className="workspace-list">
             {links.length === 0 ? <Empty loading={polling.loading}>No channel links.</Empty> : links.map((link) => (
@@ -606,9 +667,17 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
               </div>
             ))}
           </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="webhook-url">Endpoint URL</label>
+              <input id="webhook-url" data-testid="webhook-url" value={webhookUrl} placeholder="https://example.com/hook" onChange={(event) => setWebhookUrl(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="webhook-events">Events</label>
+              <input id="webhook-events" data-testid="webhook-events" value={webhookEvents} placeholder="entry.appended, task.updated" onChange={(event) => setWebhookEvents(event.target.value)} />
+            </div>
+          </div>
           <div className="form-row">
-            <input data-testid="webhook-url" aria-label="Webhook URL" value={webhookUrl} placeholder="https://example.com/hook" onChange={(event) => setWebhookUrl(event.target.value)} />
-            <input data-testid="webhook-events" aria-label="Webhook event types" value={webhookEvents} placeholder="entry.appended, task.updated" onChange={(event) => setWebhookEvents(event.target.value)} />
             <button type="button" className="btn btn-primary" data-testid="webhook-create" disabled={busy || !webhookUrl.trim()} onClick={() => void addWebhook()}>Add webhook</button>
           </div>
           {webhookSecret && (
@@ -644,9 +713,17 @@ export function SettingsPage({ api, ahpUrl, ahpStatus, epoch, workspace, onWorks
               </div>
             ))}
           </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="notify-plugin">Plugin</label>
+              <input id="notify-plugin" data-testid="notify-plugin" value={notifyPlugin} placeholder="slack" onChange={(event) => setNotifyPlugin(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="notify-target">Target</label>
+              <input id="notify-target" data-testid="notify-target" value={notifyTarget} placeholder="D1 or an address" onChange={(event) => setNotifyTarget(event.target.value)} />
+            </div>
+          </div>
           <div className="form-row">
-            <input data-testid="notify-plugin" aria-label="Notification plugin" value={notifyPlugin} placeholder="slack" onChange={(event) => setNotifyPlugin(event.target.value)} />
-            <input data-testid="notify-target" aria-label="Notification target" value={notifyTarget} placeholder="D1 or an address" onChange={(event) => setNotifyTarget(event.target.value)} />
             <button type="button" className="btn" data-testid="notify-add" disabled={busy || !notifyPlugin.trim() || !notifyTarget.trim()}
               onClick={() => void saveChannels([...prefs.channels, { plugin: notifyPlugin.trim(), target: notifyTarget.trim(), minUrgency: "action" }])}>Add channel</button>
           </div>

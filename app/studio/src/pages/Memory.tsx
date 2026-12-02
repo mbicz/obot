@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Consolidation, Note, RecallHit, Workspace } from "../../../../contract/index.ts";
 import { type ApiClient, type MemoryGraph } from "../api.ts";
-import { Empty, ErrorLine, formatTime, usePolling } from "../ui.tsx";
+import { Empty, ErrorLine, count, formatTime, usePolling } from "../ui.tsx";
 
 export function MemoryPage({ api, workspace, epoch, onChanged }: {
   api: ApiClient;
@@ -164,7 +164,7 @@ export function MemoryPage({ api, workspace, epoch, onChanged }: {
         <summary>
           <span>Graph</span>
           <span className="meta-faint">
-            {graph ? `${graph.nodes.length} nodes · ${graph.edges.length} edges` : "loading"}
+            {graph ? `${count(graph.nodes.length, "node")} · ${count(graph.edges.length, "edge")}` : "loading"}
           </span>
         </summary>
         <div className="memory-graph-roots" data-testid="memory-graph-roots">
@@ -264,7 +264,7 @@ function NoteCard({ note, busy, onPin, onForget }: {
               {note.cites.map((cite) => <code key={cite}>{cite}</code>)}
             </div>
           )}
-          <span className="meta-faint">{note.writtenBy.kind === "owner" ? "owner" : "dream"} · v{note.version}</span>
+          <span className="meta-faint">{note.writtenBy.kind === "owner" ? `v${note.version}` : `${note.writtenBy.kind} · v${note.version}`}</span>
         </div>
         <div className="form-row">
           <button type="button" className="btn btn-small" disabled={busy} onClick={onPin}>{note.pinned ? "Unpin" : "Pin"}</button>

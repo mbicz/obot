@@ -49,6 +49,28 @@ export function shortId(value: string): string {
   return value.length > 18 ? `${value.slice(0, 10)}…${value.slice(-4)}` : value;
 }
 
+/** Readable form of an enum or slug: `in_review` → `In review`. */
+export function humanize(value: string): string {
+  const text = value.replace(/[_-]+/g, " ").trim();
+  return text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
+}
+
+/** `1 node` / `2 nodes`, so counts never read like a broken template. */
+export function count(value: number, singular: string, plural = `${singular}s`): string {
+  return `${value} ${value === 1 ? singular : plural}`;
+}
+
+/** Drop a markdown card that only repeats text already shown as the item body. */
+export function visibleCards(text: string, cards: Card[]): Card[] {
+  const body = text.trim();
+  return cards.filter((card) => !(card.kind === "markdown" && body.includes(card.text.trim())));
+}
+
+/** The one obot mark: the sidebar, the welcome screen and the empty room. */
+export function BrandMark({ size = "sm" }: { size?: "sm" | "md" | "lg" }): ReactNode {
+  return <span className={`brand-mark brand-mark-${size}`} aria-hidden="true" />;
+}
+
 /** A person-shaped avatar: initials, a stable hue, and a presence dot. */
 export function Avatar({ name, id, size = "md", state }: {
   name: string;
@@ -300,7 +322,7 @@ export function CardView({ card, actions }: { card: Card; actions?: CardActions 
 }
 
 export function StateBadge({ state }: { state: string }): ReactNode {
-  return <span className={`state-badge state-${state}`}>{state}</span>;
+  return <span className={`state-badge state-${state}`}>{humanize(state)}</span>;
 }
 
 /**
