@@ -1266,11 +1266,11 @@ label { color: var(--muted); font-size: 12px; }
   border-radius: var(--r-xl);
   background: var(--surface);
 }
-.profile-hero { display: flex; align-items: flex-start; gap: 16px; padding: 26px; border-bottom: 1px solid var(--line); }
-.profile-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.profile-hero { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 26px; border-bottom: 1px solid var(--line); }
+.profile-copy { display: flex; flex: 1 1 120px; flex-direction: column; gap: 4px; min-width: 0; }
 .profile-copy h2 { font-size: 23px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; }
 .profile-status { color: var(--faint); font-size: 12px; }
-.profile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.profile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .profile-section { padding: 20px 26px; border-bottom: 1px solid var(--line); }
 .profile-section:last-child { border-bottom: 0; }
 .profile-section > h3, .profile-section > summary {

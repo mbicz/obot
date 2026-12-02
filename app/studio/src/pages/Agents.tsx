@@ -259,10 +259,10 @@ function Profile({ api, workspace, agent, agents, roles, sources, tasks, trigger
         <div className="profile-copy">
           <h2>{agent.name}</h2>
           <p className="profile-status">{presenceLabel(agent.state)} · {role} · @{agent.chat.handles[0] ?? agent.id}</p>
-          <div className="profile-actions">
-            <button type="button" className="btn btn-primary" onClick={() => onMessage(agent)}>Message {agent.name}</button>
-            <button type="button" className="btn" onClick={() => onCustomize(agent)}>Customize profile</button>
-          </div>
+        </div>
+        <div className="profile-actions">
+          <button type="button" className="btn btn-primary" onClick={() => onMessage(agent)}>Message {agent.name}</button>
+          <button type="button" className="btn" onClick={() => onCustomize(agent)}>Customize profile</button>
         </div>
       </div>
 

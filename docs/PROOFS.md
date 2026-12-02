@@ -5,7 +5,7 @@ browser session against a real server; the model is stubbed so the run needs
 no network. `docs/CONSTITUTION.md` explains why this exists and
 `app/test/proof.test.ts` refuses a stale or missing artifact.
 
-Captured 2026-12-02T07:06:42.567Z · screen source `sha256:4c442255170891d279fb68410868aa4809b8faf94977e39bdd1982ef6ce6de06`
+Captured 2026-12-02T07:29:24.219Z · screen source `sha256:f6fbe382c8bf3371d122196387778b2ea790c1909b73fd426b692894cf8e8577`
 
 | Code | Flow | Gates | Video | Screenshots |
 |---|---|---|---|---|
